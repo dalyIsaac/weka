@@ -1,0 +1,46 @@
+{
+  "name": "weka",
+  "version": "0.0.1",
+  "description": "weka command-line tool",
+  "license": "MIT",
+  "author": "Isaac Daly",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dalyIsaac/weka.git"
+  },
+  "bugs": "https://github.com/dalyIsaac/weka/issues",
+  "homepage": "https://github.com/dalyIsaac/weka#readme",
+  "type": "module",
+  "bin": {
+    "weka": "dist/cli.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node src/cli.mts",
+    "test": "node --test \"test/**/*.test.mts\"",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --type-aware --deny-warnings && prettier --check .",
+    "format": "prettier --write .",
+    "prepack": "npm run build",
+    "release": "node scripts/release.mts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2"
+  }
+}

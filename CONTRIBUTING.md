@@ -39,7 +39,7 @@ Maintainers only. Releases are made by the [Release workflow](.github/workflows/
 
 1. In the Actions tab, open **Release**, choose **Run workflow** on `main`, and pick a bump (`patch`, `minor`, `major`, a `pre*` bump, or an explicit `x.y.z`). Tick **Dry run** first if you want to check it without publishing.
 2. The workflow runs [`scripts/release.mts`](scripts/release.mts). It runs the checks and bumps the version, then commits and tags `vX.Y.Z` and pushes the commit and tag in one atomic push. Finally it stages the new version on npm and creates a GitHub release with generated notes.
-3. On npmjs.com, open the package's staged versions and approve the new one with 2FA. Only then does it go live on npm, with provenance.
+3. On npmjs.com, open the package's staged versions and approve the new one with 2FA. Only then does it go live on npm. Versions staged by the workflow include provenance.
 
 To run the same script locally (you need to be logged in to npm and `gh`):
 

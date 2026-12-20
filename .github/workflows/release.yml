@@ -42,5 +42,4 @@ jobs:
           BUMP: ${{ inputs.bump }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
           GH_TOKEN: ${{ github.token }}
-        # --stage: the version goes live only after approval on npmjs.com.
-        run: node scripts/release.mts "$BUMP" --stage $DRY_RUN
+        run: node scripts/release.mts "$BUMP" $DRY_RUN

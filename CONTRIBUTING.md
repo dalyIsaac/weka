@@ -35,10 +35,8 @@ CI runs the type check, the linter and the tests on every pull request. The test
 
 ## Releasing
 
-Maintainers only. `main` only accepts signed commits made through pull requests, so a release starts as a version bump PR:
+1. On an up-to-date `main`, run `npm run release -- patch` (or `minor`, `major`, `x.y.z`; add `--dry-run` to check first). This opens a version bump PR.
+2. Merge it. The [Release workflow](.github/workflows/release.yml) tags the version, stages it on npm and creates a GitHub release.
+3. Approve the staged version on npmjs.com.
 
-1. On an up-to-date `main`, run `npm run release -- <bump>`, where `<bump>` is `patch`, `minor`, `major`, a `pre*` bump, or an explicit `x.y.z`. Add `--dry-run` first to check the release without pushing anything. The script runs the checks, bumps the version, commits it to a `release/vX.Y.Z` branch (signed with your key) and opens a pull request.
-2. Merge the pull request once CI passes. That runs the [Release workflow](.github/workflows/release.yml), which tags `vX.Y.Z`, stages the package on npm with provenance and creates a GitHub release with generated notes.
-3. On npmjs.com, approve the staged version with 2FA. It goes live on npm only once you approve it.
-
-If the Release workflow fails, fix the cause and start it again from the Actions tab. It skips any version that already has a GitHub release.
+If the workflow fails, re-run it from the Actions tab. Versions that already have a GitHub release are skipped.

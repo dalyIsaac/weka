@@ -1,5 +1,5 @@
 {
-  "name": "weka",
+  "name": "@dalyisaac/weka",
   "version": "0.1.0",
   "description": "weka command-line tool",
   "license": "MIT",
@@ -23,6 +23,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.18.0"
   },

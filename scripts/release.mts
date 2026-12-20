@@ -41,18 +41,23 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function readVersion(): string {
+function readPackageField(field: "name" | "version"): string {
   const pkg: unknown = JSON.parse(readFileSync("package.json", "utf8"));
-  if (
-    typeof pkg !== "object" ||
-    pkg === null ||
-    !("version" in pkg) ||
-    typeof pkg.version !== "string"
-  ) {
-    return fail("package.json has no version");
+  if (typeof pkg !== "object" || pkg === null || !(field in pkg)) {
+    return fail(`package.json has no ${field}`);
   }
-  return pkg.version;
+  const value: unknown = Reflect.get(pkg, field);
+  if (typeof value !== "string") {
+    return fail(`package.json has no ${field}`);
+  }
+  return value;
 }
+
+function readVersion(): string {
+  return readPackageField("version");
+}
+
+const packageName = readPackageField("name");
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
@@ -144,4 +149,4 @@ exec("gh", [
   ...prerelease,
 ]);
 
-console.log(`release: published weka@${version}`);
+console.log(`release: published ${packageName}@${version}`);

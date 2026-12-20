@@ -35,14 +35,10 @@ CI runs the type check, the linter and the tests on every pull request. The test
 
 ## Releasing
 
-Maintainers only. Releases are made by the [Release workflow](.github/workflows/release.yml), which you start by hand:
+Maintainers only. `main` only accepts signed commits made through pull requests, so a release starts as a version bump PR:
 
-1. In the Actions tab, open **Release**, choose **Run workflow** on `main`, and pick a bump (`patch`, `minor`, `major`, a `pre*` bump, or an explicit `x.y.z`). Tick **Dry run** first if you want to check it without publishing.
-2. The workflow runs [`scripts/release.mts`](scripts/release.mts). It runs the checks and bumps the version, then commits and tags `vX.Y.Z` and pushes the commit and tag in one atomic push. Finally it stages the new version on npm and creates a GitHub release with generated notes.
-3. On npmjs.com, open the package's staged versions and approve the new one with 2FA. Only then does it go live on npm. Versions staged by the workflow include provenance.
+1. On an up-to-date `main`, run `npm run release -- <bump>`, where `<bump>` is `patch`, `minor`, `major`, a `pre*` bump, or an explicit `x.y.z`. Add `--dry-run` first to check the release without pushing anything. The script runs the checks, bumps the version, commits it to a `release/vX.Y.Z` branch (signed with your key) and opens a pull request.
+2. Merge the pull request once CI passes. That runs the [Release workflow](.github/workflows/release.yml), which tags `vX.Y.Z`, stages the package on npm with provenance and creates a GitHub release with generated notes.
+3. On npmjs.com, approve the staged version with 2FA. It goes live on npm only once you approve it.
 
-To run the same script locally (you need to be logged in to npm and `gh`):
-
-```sh
-npm run release -- patch --dry-run
-```
+If the Release workflow fails, fix the cause and start it again from the Actions tab. It skips any version that already has a GitHub release.

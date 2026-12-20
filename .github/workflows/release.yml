@@ -1,19 +1,16 @@
 name: Release
 
+# Runs when a version bump (opened by `npm run release`) is merged to main, and
+# can be started by hand to retry. scripts/publish.mts does nothing if the
+# version in package.json has already been released.
 on:
+  push:
+    branches: [main]
+    paths: [package.json]
   workflow_dispatch:
-    inputs:
-      bump:
-        description: "Version bump: patch, minor, major, prepatch, preminor, premajor, prerelease, or an explicit x.y.z"
-        required: true
-        default: patch
-      dry_run:
-        description: "Dry run: run the checks and pack, but don't commit, push or publish"
-        type: boolean
-        default: false
 
 permissions:
-  contents: write # push the release commit and tag, create the GitHub release
+  contents: write # push the tag and create the GitHub release
   id-token: write # npm trusted publishing (OIDC) and provenance
 
 concurrency:
@@ -33,13 +30,10 @@ jobs:
           registry-url: https://registry.npmjs.org
           cache: npm
       - run: npm ci
-      - name: Configure git
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      - name: Release
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Publish
         env:
-          BUMP: ${{ inputs.bump }}
-          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/release.mts "$BUMP" $DRY_RUN
+        run: node scripts/publish.mts

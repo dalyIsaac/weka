@@ -1,6 +1,9 @@
-// Bumps the version, tags it, pushes, publishes to npm and creates a GitHub release.
+// Bumps the version, tags it, pushes, stages it on npm and creates a GitHub release.
 //
 // Usage: node scripts/release.mts <major|minor|patch|premajor|preminor|prepatch|prerelease|x.y.z> [--dry-run]
+//
+// The new version is staged with `npm stage publish`. It goes live only after a
+// maintainer approves it on npmjs.com with 2FA.
 //
 // With --dry-run it runs the checks, bumps the version, packs the package with
 // `npm publish --dry-run` and then restores package.json and package-lock.json.
@@ -132,10 +135,8 @@ exec("npm", ["publish", "--dry-run"]);
 
 exec("git", ["push", "--atomic", "origin", `HEAD:${RELEASE_BRANCH}`, tag]);
 
-// Provenance can only be generated in a supported CI environment.
-const provenance =
-  process.env.GITHUB_ACTIONS === "true" ? ["--provenance"] : [];
-exec("npm", ["publish", "--access", "public", ...provenance]);
+// Access comes from publishConfig. Trusted publishing adds provenance itself.
+exec("npm", ["stage", "publish"]);
 
 const prerelease = version.includes("-") ? ["--prerelease"] : [];
 exec("gh", [
@@ -149,4 +150,6 @@ exec("gh", [
   ...prerelease,
 ]);
 
-console.log(`release: published ${packageName}@${version}`);
+console.log(
+  `release: staged ${packageName}@${version}; approve it on npmjs.com to publish it`,
+);

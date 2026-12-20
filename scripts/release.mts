@@ -20,17 +20,16 @@ const BUMPS = new Set([
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const RELEASE_BRANCH = "main";
 
-function exec(command: string, args: readonly string[]): string {
+function exec(command: string, args: readonly string[]): void {
   console.log(`$ ${[command, ...args].join(" ")}`);
-  // npm is a .cmd shim on Windows, which can only be spawned through a shell.
-  // Every argument passed here is a fixed string or a validated version.
-  const output = execFileSync(command, args, {
-    encoding: "utf8",
-    stdio: ["inherit", "pipe", "inherit"],
+  execFileSync(command, args, {
+    // Inherit the terminal so interactive prompts work, such as npm's 2FA
+    // web login, which fails with EOTP when stdout is not a TTY.
+    stdio: "inherit",
+    // npm is a .cmd shim on Windows, which can only be spawned through a shell.
+    // Every argument passed here is a fixed string or a validated version.
     shell: process.platform === "win32" && command === "npm",
   });
-  process.stdout.write(output);
-  return output.trim();
 }
 
 function quiet(command: string, args: readonly string[]): string {

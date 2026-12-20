@@ -1,6 +1,6 @@
 {
   "name": "weka",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "weka command-line tool",
   "license": "MIT",
   "author": "Isaac Daly",

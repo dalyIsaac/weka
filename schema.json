@@ -20,6 +20,22 @@
       "type": "string",
       "minLength": 1
     },
+    "updateCheck": {
+      "description": "How often weka commands check that the primary clone is up to date with its remote. Defaults to once every 1440 minutes (24 hours).",
+      "type": "object",
+      "properties": {
+        "intervalMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "The minimum number of minutes between checks."
+        }
+      },
+      "required": [
+        "intervalMinutes"
+      ],
+      "additionalProperties": false
+    },
     "ports": {
       "description": "Named ports the dev container listens on, as name: container port. weka reserves a different host port for each one per worktree, and sets WEKA_PORT_<NAME> and WEKA_HOST_PORT_<NAME> inside the container.",
       "type": "object",

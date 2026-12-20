@@ -12,6 +12,8 @@ import {
 } from "./config.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
 import { installSchema } from "./schema.mts";
+import { primaryCloneRoot, setup } from "./setup.mts";
+import { DEFAULT_INTERVAL_MINUTES, checkPrimaryClone } from "./update.mts";
 
 export interface RunResult {
   exitCode: number;
@@ -105,7 +107,18 @@ export const COMMANDS: readonly Command[] = [
     aliases: ["list"],
     args: "",
   }),
-  placeholder("setup", "Clone or adopt the primary clone", [3], { args: "" }),
+  {
+    name: "setup",
+    aliases: [],
+    args: "[<url> [<dir>]]",
+    summary:
+      "Clone a repository, or adopt the clone you are in, and create its worktrees folder",
+    maxPositionals: 2,
+    passthrough: false,
+    issues: [],
+    refreshesSchema: false,
+    handler: setup,
+  },
 ];
 
 export function findCommand(name: string): Command | undefined {
@@ -151,6 +164,11 @@ export function commandHelp(command: Command): string {
   if (command.args.includes("<branch or name>")) {
     sections.push(
       "Arguments:\n  <branch or name>  A branch or worktree name. Defaults to the current worktree.",
+    );
+  }
+  if (command.name === "setup") {
+    sections.push(
+      "Arguments:\n  <url>  The repository to clone. Omit it to adopt the clone containing the current folder.\n  <dir>  The folder to clone into. Defaults to the repository's name.",
     );
   }
   if (command.passthrough) {
@@ -214,8 +232,10 @@ export function runCommand(
     );
   }
 
-  // init creates weka.json, so there is nothing to check yet.
-  if (command.name !== "init") {
+  // init creates weka.json, and setup reads it after cloning, so neither has anything to check yet.
+  const standalone = command.name === "init" || command.name === "setup";
+  let updateWarnings: string[] = [];
+  if (!standalone) {
     const loaded = loadConfig(context.cwd, context.version);
     if (loaded.status === "outdated") {
       return failure(
@@ -237,8 +257,32 @@ export function runCommand(
         );
       }
     }
+    if (loaded.status === "ok") {
+      const primary = primaryCloneRoot(loaded.root);
+      if (primary !== undefined) {
+        updateWarnings = checkPrimaryClone(primary, {
+          now: Date.now(),
+          intervalMinutes:
+            loaded.config.updateCheck?.intervalMinutes ??
+            DEFAULT_INTERVAL_MINUTES,
+        });
+      }
+    }
   }
 
+  const result = dispatch(command, parsed, context);
+  if (updateWarnings.length === 0) return result;
+  return {
+    ...result,
+    stderr: `${updateWarnings.join("\n")}\n${result.stderr}`,
+  };
+}
+
+function dispatch(
+  command: Command,
+  parsed: Parsed,
+  context: Context,
+): RunResult {
   if (command.handler !== undefined) return command.handler(parsed, context);
 
   const links = command.issues

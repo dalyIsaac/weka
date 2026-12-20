@@ -173,7 +173,10 @@ describe("minimum version", () => {
   });
 
   it("refuses every command except init exactly when the running version is older", () => {
-    const names = namesOf(COMMANDS.filter((c) => c.name !== "init"));
+    // setup also checks prerequisites, and has end-to-end tests of its own.
+    const names = namesOf(
+      COMMANDS.filter((c) => c.name !== "init" && c.name !== "setup"),
+    );
     hegel.test(
       (tc) => {
         const version = tc.draw(semverVersion());

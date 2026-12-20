@@ -19,6 +19,34 @@ It defaults to the current worktree, except for `weka new`.
 | `weka rm [<branch or name>]`                | Remove a worktree and its container (alias `remove`; not implemented yet)          |
 | `weka prune`                                | Prune merged or deleted worktrees (not implemented yet)                            |
 | `weka ls`                                   | List worktrees, containers and forwarded ports (alias `list`; not implemented yet) |
-| `weka setup`                                | Clone or adopt the primary clone (not implemented yet)                             |
+| `weka setup [<url> [<dir>]]`                | Clone or adopt the primary clone and create its worktrees folder                   |
 
 Commands that aren't implemented yet print a message with a link to the issue that tracks them, and exit with a non-zero code.
+
+## setup
+
+`weka setup` prepares a repository for worktrees.
+
+- `weka setup <url> [<dir>]` clones the repository into `./<repo-name>` (or `<dir>`), as `git clone` does.
+  The URL is an argument because `weka.json` is inside the repository, so weka can't read it before cloning.
+- `weka setup` with no arguments adopts the primary clone containing the current folder.
+  Nothing is moved or re-cloned.
+
+Either way it creates the worktrees folder beside the clone: `<repo-name>.worktrees/`, or `worktreesFolder` from `weka.json`.
+
+```text
+polymath/            the primary clone
+polymath.worktrees/  the worktrees folder
+```
+
+Running it again is safe.
+On a repository that is already set up it prints `already set up` and changes nothing.
+
+It exits with an error when:
+
+- Any prerequisite is missing: `git`, `docker`, Node.js 22.18.0 or later, or the dev container CLI (`npm install --global @devcontainers/cli`).
+- There is no URL and the current folder isn't in a git repository.
+- It is run from a linked worktree rather than the primary clone.
+- The clone target exists and isn't a git clone.
+- The running weka is older than `minimumVersion` in the cloned `weka.json`.
+  The clone is kept.

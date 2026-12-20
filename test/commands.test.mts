@@ -42,7 +42,7 @@ const EXPECTED: Expected[] = [
   { name: "rm", aliases: ["remove"], args: BRANCH, issues: [4] },
   { name: "prune", args: "", issues: [4] },
   { name: "ls", aliases: ["list"], args: "", issues: [4, 5] },
-  { name: "setup", args: "", issues: [3] },
+  { name: "setup", args: "[<url> [<dir>]]", issues: [] },
 ];
 
 /** Arguments that make each command reach its placeholder. */
@@ -113,7 +113,9 @@ describe("help", () => {
 });
 
 describe("placeholder commands", () => {
-  for (const expected of EXPECTED.filter((c) => c.name !== "init")) {
+  for (const expected of EXPECTED.filter(
+    (c) => c.name !== "init" && c.name !== "setup",
+  )) {
     for (const name of [expected.name, ...(expected.aliases ?? [])]) {
       it(`${name} is not implemented and links its issues`, () => {
         withTempDir((dir) => {

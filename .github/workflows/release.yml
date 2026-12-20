@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump: patch, minor, major, prepatch, preminor, premajor, prerelease, or an explicit x.y.z"
+        required: true
+        default: patch
+      dry_run:
+        description: "Dry run: run the checks and pack, but don't commit, push or publish"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # push the release commit and tag, create the GitHub release
+  id-token: write # npm trusted publishing (OIDC) and provenance
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      - run: npm ci
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Release
+        env:
+          BUMP: ${{ inputs.bump }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          GH_TOKEN: ${{ github.token }}
+          # Only needed until trusted publishing is configured on npmjs.com;
+          # after that, delete the NPM_TOKEN secret and OIDC is used instead.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: node scripts/release.mts "$BUMP" $DRY_RUN

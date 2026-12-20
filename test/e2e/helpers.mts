@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
@@ -164,4 +165,23 @@ export function packageVersion(): string {
     throw new Error("package.json has no version");
   }
   return pkg.version;
+}
+
+/** A map from each file under `dir` (relative, with `/` separators) to the SHA-256 of its bytes. */
+export function hashTree(dir: string): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  const walk = (current: string, prefix: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name);
+      const name = `${prefix}${entry.name}`;
+      if (entry.isDirectory()) walk(path, `${name}/`);
+      else {
+        hashes[name] = createHash("sha256")
+          .update(readFileSync(path))
+          .digest("hex");
+      }
+    }
+  };
+  walk(dir, "");
+  return hashes;
 }

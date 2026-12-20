@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  readFileSync,
-  statSync,
-  mkdirSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -30,8 +24,12 @@ import {
   MUTATIONS,
   REJECTED_DEVCONTAINER_KEYS,
   drawDevcontainer,
+  drawInvalidPortName,
   editedWekaConfig,
   mutateConfig,
+  portName,
+  portNumber,
+  semverVersion,
   wekaConfig,
 } from "./support/generators.mts";
 import { withTempDir } from "./support/temp.mts";
@@ -65,15 +63,16 @@ describe("schema and validator equivalence", () => {
     hegel.test(
       (tc) => {
         const value = tc.draw(editedWekaConfig());
-        // The devcontainer section is checked by the embedded schema, not by
-        // zod, so it is out of scope here (see the devcontainer tests).
+        // zod only enforces the list of unsupported devcontainer keys, which
+        // the mutation test below covers. The embedded schema is stricter, so
+        // the devcontainer section is out of scope here (see its own tests).
         delete value["devcontainer"];
         const result = parseConfigValue(value);
         const schemaOk = schemaAccepts(value);
         if (result.ok) accepted++;
         else rejected++;
         if (!result.ok && onlyDuplicatePorts(result.errors)) {
-          // The schema can't express unique port numbers; see the example test below.
+          // The schema can't express unique port numbers; see the duplicate-port test below.
           assert.equal(schemaOk, true, JSON.stringify(value));
           return;
         }
@@ -120,17 +119,46 @@ describe("schema and validator equivalence", () => {
   });
 
   it("rejects duplicate port numbers in the validator only", () => {
-    const config = {
-      minimumVersion: "0.1.0",
-      ports: { web: 3000, api: 3000 },
-    };
-    const result = parseConfigValue(config);
-    assert.equal(result.ok, false);
-    assert.match(
-      result.ok ? "" : result.errors.join("\n"),
-      /already named 'web'/,
+    hegel.test(
+      (tc) => {
+        const [first, second] = tc.draw(
+          gs.arrays(portName(), { minSize: 2, maxSize: 2, unique: true }),
+        );
+        const port = tc.draw(portNumber());
+        const config = {
+          minimumVersion: tc.draw(semverVersion()),
+          ports: { [first ?? "a"]: port, [second ?? "b"]: port },
+        };
+        const result = parseConfigValue(config);
+        assert.equal(result.ok, false, JSON.stringify(config));
+        assert.match(
+          result.ok ? "" : result.errors.join("\n"),
+          /already named/,
+        );
+        assert.equal(schemaAccepts(config), true, JSON.stringify(config));
+      },
+      { testCases: 100 },
     );
-    assert.equal(schemaAccepts(config), true);
+  });
+
+  it("rejects a port name that is not kebab-case in both", () => {
+    hegel.test(
+      (tc) => {
+        const valid = tc.draw(portName());
+        const invalid = drawInvalidPortName(tc, valid);
+        const config = {
+          minimumVersion: "0.1.0",
+          ports: { [invalid]: tc.draw(portNumber()) },
+        };
+        assert.equal(
+          parseConfigValue(config).ok,
+          false,
+          JSON.stringify(config),
+        );
+        assert.equal(schemaAccepts(config), false, JSON.stringify(config));
+      },
+      { testCases: 100 },
+    );
   });
 });
 
@@ -348,14 +376,6 @@ describe("schema copy", () => {
       },
       { testCases: 60 },
     );
-  });
-
-  it("installSchema creates the .weka folder", () => {
-    withTempDir((root) => {
-      assert.equal(existsSync(join(root, ".weka")), false);
-      assert.equal(installSchema(root), true);
-      assert.equal(existsSync(join(root, ".weka", "schema.json")), true);
-    });
   });
 });
 

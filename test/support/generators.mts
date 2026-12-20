@@ -1,6 +1,7 @@
 import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
+import { findCommand } from "../../src/commands.mts";
 import { objectOrEmpty } from "./json.mts";
 
 /** Port names as weka.json accepts them: lowercase kebab-case. */
@@ -157,54 +158,6 @@ export function mutateConfig(
       };
       return copy;
   }
-}
-
-/** Arbitrary JSON values, with keys drawn from the weka.json vocabulary. */
-export function drawJson(tc: TestCase, depth = 0): unknown {
-  const kinds = depth >= 2 ? 4 : 6;
-  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: kinds - 1 }));
-  switch (kind) {
-    case 0:
-      return null;
-    case 1:
-      return tc.draw(gs.booleans());
-    case 2:
-      return tc.draw(gs.integers({ minValue: -5, maxValue: 70000 }));
-    case 3:
-      return tc.draw(
-        gs.sampledFrom(["0.1.0", "web", "1.2.3-rc.1", "", "a/b", "x"]),
-      );
-    case 4: {
-      const count = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
-      return Array.from({ length: count }, () => drawJson(tc, depth + 1));
-    }
-    default: {
-      const count = tc.draw(gs.integers({ minValue: 0, maxValue: 4 }));
-      const out: Record<string, unknown> = {};
-      for (let i = 0; i < count; i++) {
-        const key = tc.draw(
-          gs.sampledFrom([
-            "minimumVersion",
-            "ports",
-            "worktreesFolder",
-            "$schema",
-            "web",
-            "web-app",
-            "WebApp",
-            "image",
-            "x",
-          ]),
-        );
-        out[key] = drawJson(tc, depth + 1);
-      }
-      return out;
-    }
-  }
-}
-
-/** Arbitrary JSON values (objects heavy with weka.json keys). */
-export function arbitraryJson(): gs.PrintableGenerator<unknown> {
-  return gs.composite((tc) => drawJson(tc));
 }
 
 const BIG_PARTS = [
@@ -410,4 +363,46 @@ export function editedWekaConfig(): gs.PrintableGenerator<
     for (let i = 0; i < edits; i++) config = drawConfigEdit(tc, config);
     return config;
   });
+}
+
+/** Mutations of a port name that always make it invalid. */
+const INVALID_PORT_NAME_MUTATIONS = [
+  "add uppercase",
+  "uppercase first",
+  "trailing hyphen",
+  "leading digit",
+  "double hyphen",
+  "underscore",
+  "empty",
+  "leading hyphen",
+  "space",
+] as const;
+
+/** Draws a name derived from the valid port name `name` that is not valid kebab-case. */
+export function drawInvalidPortName(tc: TestCase, name: string): string {
+  return mutatePortName(
+    name,
+    tc.draw(gs.sampledFrom([...INVALID_PORT_NAME_MUTATIONS])),
+  );
+}
+
+const HELP_AND_VERSION = new Set(["-h", "--help", "-v", "--version"]);
+
+/**
+ * Words that are neither a command, an alias nor a flag weka handles. With
+ * `dashes` they start with `-`, so weka reports an unknown option.
+ */
+export function drawUnknownCommandName(tc: TestCase, dashes: boolean): string {
+  const name = tc.draw(
+    gs.fromRegex(dashes ? "-{1,2}[a-z][a-z0-9-]{0,8}" : "[a-z][a-z0-9-]{0,8}", {
+      fullmatch: true,
+    }),
+  );
+  tc.assume(findCommand(name) === undefined && !HELP_AND_VERSION.has(name));
+  return name;
+}
+
+/** Words that parse as positional arguments: no leading dash. */
+export function positionalWord(): gs.PrintableGenerator<string> {
+  return gs.fromRegex("[a-z0-9][a-z0-9._]{0,8}", { fullmatch: true });
 }

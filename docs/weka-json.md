@@ -103,7 +103,7 @@ Port reservation, `weka ls` output and the variables are part of `weka up` (not 
 `devcontainer` is an ordinary `devcontainer.json` object.
 Put the same properties here that you would put in a `devcontainer.json` file.
 
-weka writes `.devcontainer/devcontainer.json` in each worktree from this section.
+Once `weka up` and `weka new` are implemented (see [#5](https://github.com/dalyIsaac/weka/issues/5)), weka will write `.devcontainer/devcontainer.json` in each worktree from this section.
 Don't edit the generated file by hand.
 It is regenerated, and your changes are lost.
 
@@ -120,7 +120,7 @@ These properties are also removed from the schema, so editors flag them.
 
 The two checks differ in strictness.
 At runtime weka enforces only the list above.
-The JSON Schema is stricter: it validates the full dev container shape, so an editor may flag something weka accepts. weka passes the section to the dev container CLI, which does its own validation.
+The JSON Schema is stricter: it validates the full dev container shape, so an editor may flag something weka accepts. weka will pass the section to the dev container CLI, which does its own validation (not implemented yet, see [#5](https://github.com/dalyIsaac/weka/issues/5)).
 
 ## JSON Schema
 
@@ -142,7 +142,7 @@ Editors don't check a rule that the schema can't express, so weka checks it and 
 ## Editor and GitHub settings
 
 `weka init` writes the schema copy and these settings first, and `weka.json` last.
-It only refuses to run when `<repository root>/weka.json` already exists.
+It refuses to run when `<repository root>/weka.json` already exists, or when the current directory isn't inside a git repository.
 If `.vscode/settings.json` is malformed (syntax errors, or a root that isn't an object), init leaves it untouched and prints a warning.
 A `.gitattributes` failure is handled the same way.
 Init still exits 0.
@@ -155,7 +155,8 @@ The settings make the file JSON with comments everywhere it is viewed:
 
 ## Generated dev container config
 
-Each worktree gets a `.devcontainer/devcontainer.json`, generated from `devcontainer`.
+Each worktree will get a `.devcontainer/devcontainer.json`, generated from `devcontainer`.
+Generating it isn't implemented yet (see [#5](https://github.com/dalyIsaac/weka/issues/5)).
 Add the generated file to `.gitignore` in the repository.
 `weka init` prints a reminder to do this, unless a `.devcontainer/devcontainer.json` already exists (then it warns about the collision instead).
 

@@ -28,15 +28,41 @@ function quote(path: string): string {
 }
 
 let registryReachable = false;
+let skipReason = "";
 let tarball = "";
 let project = "";
 
 function skipOffline(t: TestContext): boolean {
   if (registryReachable) return false;
-  t.skip("registry unreachable");
+  t.skip(skipReason);
   return true;
 }
 let installedRoot = "";
+
+/** The `weka` entry of the installed package's `bin`, relative to its folder. */
+function binPath(): string {
+  const pkg: unknown = JSON.parse(
+    readFileSync(join(installedRoot, "package.json"), "utf8"),
+  );
+  const bin =
+    typeof pkg === "object" && pkg !== null && "bin" in pkg
+      ? pkg.bin
+      : undefined;
+  const entry =
+    typeof bin === "object" && bin !== null && "weka" in bin ? bin.weka : bin;
+  assert.equal(typeof entry, "string", "package.json bin.weka");
+  return String(entry);
+}
+
+/** The launcher npm creates in node_modules/.bin: weka.cmd on Windows, a symlink elsewhere. */
+function binShim(): string {
+  return join(
+    project,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "weka.cmd" : "weka",
+  );
+}
 
 describe("packed package", () => {
   before(
@@ -44,10 +70,13 @@ describe("packed package", () => {
       ensureBuilt();
 
       // npm install needs the registry; skip the tests when it is unreachable.
-      registryReachable =
-        shell("npm view zod version --fetch-retries=0", REPO_ROOT, 20_000)
-          .status === 0;
-      if (!registryReachable) return;
+      const ping = shell("npm ping --fetch-retries=0", REPO_ROOT, 20_000);
+      registryReachable = ping.status === 0;
+      if (!registryReachable) {
+        skipReason = `the npm registry is unreachable (npm ping exited ${ping.status}), so the pack tests need network access`;
+        console.log(`SKIPPING pack tests: ${skipReason}`);
+        return;
+      }
 
       const packDir = track(makeTempDir("weka-pack-"));
       // Built by ensureBuilt above, so the pack doesn't need to run prepack.
@@ -112,22 +141,39 @@ describe("packed package", () => {
     },
   );
 
-  it("runs the installed bin for --help", { timeout: TIMEOUT }, (t) => {
-    if (skipOffline(t)) return;
-    const cli = join(installedRoot, "dist", "cli.mjs");
-    const result = shell(`node ${quote(cli)} --help`, project, TIMEOUT);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /^Usage: weka <command>/);
-  });
+  it(
+    "runs the bin shim npm installed for --help",
+    { timeout: TIMEOUT },
+    (t) => {
+      if (skipOffline(t)) return;
+      const result = shell(`${quote(binShim())} --help`, project, TIMEOUT);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /^Usage: weka <command>/);
+    },
+  );
 
   it(
-    "runs weka init successfully in a git repository",
+    "runs the bin path from package.json for --help",
+    { timeout: TIMEOUT },
+    (t) => {
+      if (skipOffline(t)) return;
+      const result = shell(
+        `node ${quote(join(installedRoot, binPath()))} --help`,
+        project,
+        TIMEOUT,
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /^Usage: weka <command>/);
+    },
+  );
+
+  it(
+    "runs weka init through the bin shim in a git repository",
     { timeout: TIMEOUT },
     (t) => {
       if (skipOffline(t)) return;
       const repo = track(emptyRepo());
-      const cli = join(installedRoot, "dist", "cli.mjs");
-      const result = shell(`node ${quote(cli)} init`, repo, TIMEOUT);
+      const result = shell(`${quote(binShim())} init`, repo, TIMEOUT);
       assert.equal(result.status, 0, result.stderr);
       assert.ok(existsSync(join(repo, "weka.json")));
       assert.ok(existsSync(join(repo, ".weka", "schema.json")));

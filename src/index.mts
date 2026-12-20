@@ -52,7 +52,7 @@ export function run(
     ? undefined
     : findCommand(first);
   if (command === undefined) {
-    const kind = first.startsWith("-") ? "option" : "command";
+    const kind = first.startsWith("-") && first !== "-" ? "option" : "command";
     return {
       exitCode: 1,
       stdout: "",

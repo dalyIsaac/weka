@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { COMMANDS, findCommand } from "../src/commands.mts";
+import { tmpdir } from "node:os";
+
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+
+import {
+  COMMANDS,
+  findCommand,
+  rootHelp,
+  usageLine,
+} from "../src/commands.mts";
 import { run } from "../src/index.mts";
+import {
+  drawUnknownCommandName,
+  positionalWord,
+} from "./support/generators.mts";
 import { withTempDir } from "./support/temp.mts";
 
 const REPO = "https://github.com/dalyIsaac/weka";
@@ -120,37 +134,93 @@ describe("placeholder commands", () => {
       });
     }
   }
+});
 
-  it("exec requires -- <command>", () => {
-    withTempDir((dir) => {
-      for (const args of [["exec"], ["exec", "main"], ["exec", "--"]]) {
-        const result = run(args, { cwd: dir });
+/** Every name and alias of the commands that take no arguments. */
+const NO_ARGUMENT_NAMES = COMMANDS.flatMap((command) =>
+  command.args === "" ? [command.name].concat(command.aliases) : [],
+);
+
+describe("argument errors", () => {
+  it("rejects any extra argument for commands that take none", () => {
+    hegel.test(
+      (tc) => {
+        const name = tc.draw(gs.sampledFrom(NO_ARGUMENT_NAMES));
+        const words = tc.draw(
+          gs.arrays(positionalWord(), { minSize: 1, maxSize: 3 }),
+        );
+        const dashAt = tc.draw(gs.integers({ minValue: -1, maxValue: 3 }));
+        const args = [...words];
+        if (dashAt >= 0) args.splice(Math.min(dashAt, args.length), 0, "--");
+        const result = run([name, ...args], { cwd: tmpdir() });
+        const command = findCommand(name);
+        assert.ok(command);
         assert.equal(result.exitCode, 1, JSON.stringify(args));
-        assert.match(result.stderr, /missing command; pass it after `--`/);
-      }
-    });
+        assert.equal(result.stdout, "");
+        // The parser stops at the first `--`, which no such command accepts.
+        const offender = args.includes("--") ? "--" : args[0];
+        assert.ok(
+          result.stderr.startsWith(
+            `weka ${command.name}: unexpected argument '${offender}'`,
+          ),
+          result.stderr,
+        );
+        assert.ok(result.stderr.includes(`Usage: ${usageLine(command)}`));
+      },
+      { testCases: 100 },
+    );
   });
 
-  it("rejects -- for commands that don't take a command", () => {
-    const result = run(["ls", "--"]);
-    assert.equal(result.exitCode, 1);
-    assert.match(result.stderr, /unexpected argument '--'/);
-  });
-
-  it("rejects extra positional arguments", () => {
-    const result = run(["ls", "extra"]);
-    assert.equal(result.exitCode, 1);
-    assert.match(result.stderr, /unexpected argument 'extra'/);
+  it("rejects exec without a command after --", () => {
+    hegel.test(
+      (tc) => {
+        const words = tc.draw(
+          gs.arrays(
+            gs.oneOf(
+              positionalWord(),
+              gs.fromRegex("-[a-z]{1,5}", { fullmatch: true }),
+            ),
+            { maxSize: 3 },
+          ),
+        );
+        tc.assume(!words.includes("-h"));
+        const trailingDash = tc.draw(gs.booleans());
+        const args = trailingDash ? [...words, "--"] : words;
+        const result = run(["exec", ...args], { cwd: tmpdir() });
+        const command = findCommand("exec");
+        assert.ok(command);
+        assert.equal(result.exitCode, 1, JSON.stringify(args));
+        assert.ok(result.stderr.includes(`Usage: ${usageLine(command)}`));
+        const onlyOnePositional =
+          words.length <= 1 && words.every((word) => !word.startsWith("-"));
+        if (onlyOnePositional) {
+          assert.match(result.stderr, /missing command; pass it after `--`/);
+        }
+      },
+      { testCases: 100 },
+    );
   });
 });
 
 describe("unknown commands", () => {
-  it("fails with the command list", () => {
-    const result = run(["nope"]);
-    assert.equal(result.exitCode, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /^weka: unknown command 'nope'/);
-    assert.match(result.stderr, /Commands:/);
-    assert.match(result.stderr, /new \[<branch or name>\]/);
+  it("fail with the root help, naming the argument", () => {
+    hegel.test(
+      (tc) => {
+        const dashes = tc.draw(gs.booleans());
+        const name = drawUnknownCommandName(tc, dashes);
+        const extra = tc.draw(gs.arrays(positionalWord(), { maxSize: 2 }));
+        const result = run([name, ...extra], { cwd: tmpdir() });
+        assert.equal(result.exitCode, 1, name);
+        assert.equal(result.stdout, "");
+        const kind = dashes ? "option" : "command";
+        assert.ok(
+          result.stderr.startsWith(`weka: unknown ${kind} '${name}'`),
+          result.stderr,
+        );
+        assert.ok(result.stderr.includes(rootHelp()), name);
+        assert.match(result.stderr, /Commands:/);
+      },
+      { testCases: 100 },
+    );
   });
 });

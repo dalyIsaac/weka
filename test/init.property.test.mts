@@ -14,9 +14,9 @@ import * as gs from "@hegeldev/hegel/generators";
 import { parse, type ParseError } from "jsonc-parser";
 
 import { parseConfigText, stripBom } from "../src/config.mts";
-import { getVersion, run } from "../src/index.mts";
+import { run } from "../src/index.mts";
 import { objectOrEmpty } from "./support/json.mts";
-import { gitInit, withTempDir } from "./support/temp.mts";
+import { withTempDir } from "./support/temp.mts";
 
 /** A directory weka treats as a repository root, without the cost of `git init`. */
 function fakeRepo(dir: string): void {
@@ -79,9 +79,11 @@ describe("weka init properties", () => {
           assert.equal(existsSync(join(dir, "weka.json")), true);
 
           const errors: ParseError[] = [];
-          const before: unknown = parse(stripBom(content), errors, {
-            allowTrailingComma: true,
-          });
+          // An empty or blank settings file means an empty object.
+          const blank = stripBom(content).trim() === "";
+          const before: unknown = blank
+            ? {}
+            : parse(stripBom(content), errors, { allowTrailingComma: true });
           const associations = objectOrEmpty(before)["files.associations"];
           const editable =
             errors.length === 0 &&
@@ -216,16 +218,4 @@ describe("weka init properties", () => {
         assert.equal(parsed.config.minimumVersion, version);
       });
     }));
-
-  it("the default version is the package version", () => {
-    withTempDir((dir) => {
-      gitInit(dir);
-      run(["init"], { cwd: dir });
-      const parsed = parseConfigText(
-        readFileSync(join(dir, "weka.json"), "utf8"),
-      );
-      assert.ok(parsed.ok);
-      assert.equal(parsed.config.minimumVersion, getVersion());
-    });
-  });
 });

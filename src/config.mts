@@ -16,10 +16,6 @@ export const CONFIG_FILE = "weka.json";
 export const LOCAL_SCHEMA_DIR = ".weka";
 export const LOCAL_SCHEMA_PATH = `${LOCAL_SCHEMA_DIR}/schema.json`;
 
-/**
- * The shape of weka.json, and the single source of truth for both the
- * validator and the published JSON Schema (see src/schema.mts).
- */
 const PORTS_MESSAGE =
   "weka manages ports; declare them in the top-level 'ports' section";
 
@@ -85,6 +81,10 @@ function checkPorts(ports: Record<string, number>, ctx: z.RefinementCtx): void {
   }
 }
 
+/**
+ * The shape of weka.json, and the single source of truth for both the
+ * validator and the published JSON Schema (see src/schema.mts).
+ */
 export const configSchema = z.strictObject({
   $schema: z
     .string()

@@ -15,7 +15,8 @@ import {
   drawNearbyVersion,
   semverVersion,
 } from "./support/generators.mts";
-import { withTempDir } from "./support/temp.mts";
+import { referenceIsOlder } from "./support/semver.mts";
+import { tempDirInsideRepoReason, withTempDir } from "./support/temp.mts";
 
 const VERSION = "0.1.2";
 const HELP_FLAGS = new Set(["-h", "--help"]);
@@ -62,7 +63,13 @@ function expectsSuccess(args: readonly string[]): boolean {
 }
 
 describe("run() over arbitrary arguments", () => {
-  it("never throws, and exits 0 only for help, version or command help", () => {
+  it("never throws, and exits 0 only for help, version or command help", (t) => {
+    const reason = tempDirInsideRepoReason();
+    if (reason !== undefined) {
+      // init would succeed, and write files, inside the enclosing repository.
+      t.skip(reason);
+      return;
+    }
     withTempDir((dir) => {
       hegel.test(
         (tc) => {
@@ -104,45 +111,6 @@ describe("command names", () => {
     );
   });
 });
-
-/**
- * An independent reading of semver precedence, written out separately from
- * src/version.mts: numbers compare numerically, a prerelease is below its
- * release, and identifiers compare one by one.
- */
-function splitVersion(text: string): { core: number[]; pre: string[] } {
-  const [main, ...pre] = text.split("-");
-  const prerelease = pre.join("-");
-  return {
-    core: (main ?? "").split(".").map(Number),
-    pre: prerelease === "" ? [] : prerelease.split("."),
-  };
-}
-
-function referenceIsOlder(version: string, minimum: string): boolean {
-  const a = splitVersion(version);
-  const b = splitVersion(minimum);
-  for (let i = 0; i < 3; i++) {
-    const x = a.core[i] ?? 0;
-    const y = b.core[i] ?? 0;
-    if (x !== y) return x < y;
-  }
-  if (a.pre.length === 0) return false;
-  if (b.pre.length === 0) return true;
-  for (let i = 0; ; i++) {
-    const x = a.pre[i];
-    const y = b.pre[i];
-    if (x === undefined) return y !== undefined;
-    if (y === undefined) return false;
-    if (x === y) continue;
-    const xNumeric = /^\d+$/.test(x);
-    const yNumeric = /^\d+$/.test(y);
-    if (xNumeric && yNumeric) return Number(x) < Number(y);
-    if (xNumeric) return true;
-    if (yNumeric) return false;
-    return x < y;
-  }
-}
 
 const parts = (version: string): bigint[] =>
   version.split(".").map((part) => BigInt(part));

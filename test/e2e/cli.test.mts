@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { parse, type ParseError } from "jsonc-parser";
+import { applyEdits, modify, parse, type ParseError } from "jsonc-parser";
 import type { SchemaObject } from "ajv";
 
+import { objectOrEmpty } from "../support/json.mts";
 import {
   FIXTURE_REPO,
   ROOT_SCHEMA,
@@ -22,6 +23,7 @@ import {
   emptyRepo,
   ensureBuilt,
   git,
+  hashTree,
   makeTempDir,
   packageVersion,
   readText,
@@ -41,15 +43,20 @@ function track(dir: string): string {
 function fixtureRequiring(minimumVersion: string): string {
   const dir = track(copyFixture());
   const file = join(dir, "weka.json");
-  writeText(
-    file,
-    readText(file).replace(
-      '"minimumVersion": "0.1.0"',
-      `"minimumVersion": "${minimumVersion}"`,
-    ),
+  const original = readText(file);
+  const edited = applyEdits(
+    original,
+    modify(original, ["minimumVersion"], minimumVersion, {}),
   );
+  assert.notEqual(edited, original, "the edit changed weka.json");
+  writeText(file, edited);
+  const config = objectOrEmpty(parse(edited, [], { allowTrailingComma: true }));
+  assert.equal(config["minimumVersion"], minimumVersion);
   return dir;
 }
+
+/** The fixture as it was before any test ran. */
+const fixtureBefore = hashTree(FIXTURE_REPO);
 
 before(() => {
   ensureBuilt();
@@ -163,22 +170,11 @@ describe("weka init output and robustness", () => {
     assert.equal(init.status, 0, init.stderr);
     assert.ok(existsSync(join(inner, "weka.json")));
 
-    const up = runCli(inner, ["up"]);
-    assert.equal(up.status, 1);
-    assert.match(up.stderr, /isn't implemented yet/);
-    assert.doesNotMatch(up.stderr, /99\.0\.0/);
-  });
-
-  it("ignores a weka.json outside the repository for other commands", () => {
-    const outer = track(makeTempDir("weka-outer-"));
-    writeText(join(outer, "weka.json"), '{ "minimumVersion": "99.0.0" }\n');
-    const inner = join(outer, "inner");
-    mkdirSync(inner);
-    git(inner, ["init", "-q"]);
-
-    const result = runCli(inner, ["ls"]);
-    assert.match(result.stderr, /isn't implemented yet/);
-    assert.doesNotMatch(result.stderr, /99\.0\.0/);
+    for (const command of ["up", "ls"]) {
+      const result = runCli(inner, [command]);
+      assert.doesNotMatch(result.stderr, /99\.0\.0/, command);
+      assert.doesNotMatch(result.stderr, /is older than/, command);
+    }
   });
 
   it("reports an unreadable weka.json without a stack trace", () => {
@@ -194,42 +190,27 @@ describe("weka init output and robustness", () => {
 });
 
 describe("schema copy", () => {
-  it("restores a deleted .weka/schema.json on new", () => {
-    const dir = track(copyFixture());
-    const target = join(dir, ".weka", "schema.json");
-    assert.equal(runCli(dir, ["new"]).status, 1);
-    rmSync(target);
+  for (const command of ["up", "new"]) {
+    it(`restores a deleted .weka/schema.json on ${command}`, () => {
+      const dir = track(copyFixture());
+      const target = join(dir, ".weka", "schema.json");
+      assert.notEqual(runCli(dir, [command]).status, 0);
+      assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
+      rmSync(target);
 
-    const result = runCli(dir, ["new"]);
+      assert.notEqual(runCli(dir, [command]).status, 0);
+      assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
+    });
 
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /isn't implemented yet/);
-    assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
-  });
+    it(`replaces a corrupted .weka/schema.json on ${command}`, () => {
+      const dir = track(copyFixture());
+      const target = join(dir, ".weka", "schema.json");
+      writeText(target, "{ not the schema");
 
-  it("restores a deleted .weka/schema.json on up", () => {
-    const dir = track(copyFixture());
-    const target = join(dir, ".weka", "schema.json");
-
-    const result = runCli(dir, ["up"]);
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /isn't implemented yet/);
-    assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
-
-    rmSync(target);
-    runCli(dir, ["up"]);
-    assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
-  });
-
-  it("replaces a corrupted .weka/schema.json on up", () => {
-    const dir = track(copyFixture());
-    const target = join(dir, ".weka", "schema.json");
-    writeText(target, "{ not the schema");
-
-    runCli(dir, ["up"]);
-
-    assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
-  });
+      assert.notEqual(runCli(dir, [command]).status, 0);
+      assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
+    });
+  }
 
   it("leaves an up-to-date .weka/schema.json untouched", () => {
     const dir = track(copyFixture());
@@ -275,14 +256,6 @@ describe("fixture weka.json", () => {
     assert.deepEqual(errors, []);
     assert.equal(validate(config), true, JSON.stringify(validate.errors));
   });
-
-  it("rejects a port name that isn't kebab-case", () => {
-    const config = {
-      minimumVersion: "0.1.0",
-      ports: { Web: 3000 },
-    };
-    assert.equal(validate(config), false);
-  });
 });
 
 describe("minimum version", () => {
@@ -321,16 +294,21 @@ describe("minimum version", () => {
 });
 
 describe("help", () => {
-  it("prints the root help for --help", () => {
-    const result = runCli(process.cwd(), ["--help"]);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /^Usage: weka <command>/);
-    assert.match(result.stdout, /\binit\b/);
-  });
+  it("prints the root help for --help, and command help for init --help", () => {
+    const dir = track(makeTempDir());
+    const root = runCli(dir, ["--help"]);
+    assert.equal(root.status, 0, root.stderr);
+    assert.match(root.stdout, /^Usage: weka <command>/);
+    assert.match(root.stdout, /\binit\b/);
 
-  it("prints command help for init --help", () => {
-    const result = runCli(process.cwd(), ["init", "--help"]);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /^Usage: weka init/);
+    const init = runCli(dir, ["init", "--help"]);
+    assert.equal(init.status, 0, init.stderr);
+    assert.match(init.stdout, /^Usage: weka init/);
+  });
+});
+
+describe("the fixture repository", () => {
+  it("is byte-identical after every other test in this file", () => {
+    assert.deepEqual(hashTree(FIXTURE_REPO), fixtureBefore);
   });
 });

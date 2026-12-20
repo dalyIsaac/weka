@@ -39,7 +39,8 @@ export function associateJsonc(root: string): EditorResult {
   try {
     const raw = existsSync(path) ? readFileSync(path, "utf8") : "{}\n";
     const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
-    const original = stripBom(raw);
+    // An empty settings file is valid for VS Code, and means an empty object.
+    const original = stripBom(raw).trim() === "" ? "{}\n" : stripBom(raw);
     const errors: ParseError[] = [];
     const initial: unknown = parse(original, errors, {
       allowTrailingComma: true,

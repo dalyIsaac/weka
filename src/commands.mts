@@ -44,7 +44,6 @@ export interface Command {
   issues: number[];
   /** Whether the command refreshes the schema copy before doing anything. */
   refreshesSchema: boolean;
-  /** Whether the command needs an existing weka.json (and so checks it). */
   handler?: (parsed: Parsed, context: Context) => RunResult;
 }
 
@@ -229,7 +228,14 @@ export function runCommand(
       );
     }
     if (loaded.status === "ok" && command.refreshesSchema) {
-      installSchema(loaded.root);
+      try {
+        installSchema(loaded.root);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return failure(
+          `weka ${command.name}: can't write ${LOCAL_SCHEMA_PATH}: ${reason}\n`,
+        );
+      }
     }
   }
 

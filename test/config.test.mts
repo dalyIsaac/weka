@@ -14,28 +14,45 @@ import {
   parseConfigText,
   portEnvName,
 } from "../src/config.mts";
-import { isOlderThan } from "../src/version.mts";
-import { drawWekaConfig, semverVersion } from "./support/generators.mts";
+import {
+  drawWekaConfig,
+  portName,
+  semverVersion,
+} from "./support/generators.mts";
+import { referenceIsOlder } from "./support/semver.mts";
 import { withTempDir } from "./support/temp.mts";
 
-describe("parseConfigText", () => {
-  it("accepts comments and trailing commas", () => {
-    const text = `// weka.json
-{
-  /* the oldest weka allowed */
-  "minimumVersion": "0.1.0",
-  "ports": {
-    "web-app": 3000, // the dev server
-    "api": 8080,
-  },
+/** Adds comments and trailing commas to pretty-printed JSON, without changing its meaning. */
+function decorate(text: string, comments: boolean[], commas: boolean): string {
+  const lines = text.split("\n");
+  const out = lines.map((line, i) => {
+    let result = line;
+    const next = (lines[i + 1] ?? "").trim();
+    const endsValue = !/[,{[]$/.test(line.trimEnd());
+    if (commas && endsValue && /^[}\]]/.test(next)) result += ",";
+    if (comments[i % comments.length]) result += " // note";
+    return result;
+  });
+  return `// weka.json\n/* the oldest weka allowed */\n${out.join("\n")}\n`;
 }
-`;
-    const result = parseConfigText(text);
-    assert.equal(result.ok, true, result.ok ? "" : result.errors.join("\n"));
-    assert.deepEqual(result.ok ? result.config.ports : undefined, {
-      "web-app": 3000,
-      api: 8080,
-    });
+
+describe("parseConfigText", () => {
+  it("parses a config with comments and trailing commas like the plain form", () => {
+    hegel.test(
+      (tc) => {
+        const config = tc.draw(gs.composite(drawWekaConfig));
+        const comments = tc.draw(
+          gs.arrays(gs.booleans(), { minSize: 1, maxSize: 4 }),
+        );
+        const commas = tc.draw(gs.booleans());
+        const plain = JSON.stringify(config, null, 2);
+        const decorated = decorate(plain, comments, commas);
+        const expected = parseConfigText(plain);
+        assert.equal(expected.ok, true, plain);
+        assert.deepEqual(parseConfigText(decorated), expected, decorated);
+      },
+      { testCases: 100 },
+    );
   });
 
   it("reports invalid JSON", () => {
@@ -43,19 +60,21 @@ describe("parseConfigText", () => {
     assert.equal(result.ok, false);
     assert.match(result.ok ? "" : result.errors.join("\n"), /invalid JSON/);
   });
-
-  it("rejects a missing minimumVersion", () => {
-    const result = parseConfigText("{}");
-    assert.equal(result.ok, false);
-    assert.match(result.ok ? "" : result.errors.join("\n"), /minimumVersion/);
-  });
 });
 
 describe("portEnvName", () => {
-  it("turns kebab-case names into upper snake case", () => {
-    assert.equal(portEnvName("web-app"), "WEB_APP");
-    assert.equal(portEnvName("api"), "API");
-    assert.equal(portEnvName("admin-api-v2"), "ADMIN_API_V2");
+  it("gives upper snake case, and never maps two names to one variable", () => {
+    hegel.test(
+      (tc) => {
+        const name = tc.draw(portName());
+        const other = tc.draw(portName());
+        const env = portEnvName(name);
+        assert.match(env, /^[A-Z][A-Z0-9_]*$/, name);
+        assert.ok(!env.includes("-"), name);
+        if (name !== other) assert.notEqual(env, portEnvName(other));
+      },
+      { testCases: 200 },
+    );
   });
 });
 
@@ -71,7 +90,7 @@ describe("loadConfig", () => {
             JSON.stringify({ minimumVersion: minimum, fromTheFuture: [1] }),
           );
           const withVersion = loadConfig(dir, version);
-          if (isOlderThan(version, minimum)) {
+          if (referenceIsOlder(version, minimum)) {
             assert.equal(withVersion.status, "outdated");
             assert.equal(
               withVersion.status === "outdated" && withVersion.minimumVersion,

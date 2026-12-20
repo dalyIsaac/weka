@@ -1,15 +1,13 @@
-// Bumps the version, tags it, pushes, stages it on npm and creates a GitHub release.
+// Opens a pull request that bumps the version. When it merges, the Release
+// workflow (scripts/publish.mts) tags it, stages it on npm and creates the
+// GitHub release.
 //
 // Usage: node scripts/release.mts <major|minor|patch|premajor|preminor|prepatch|prerelease|x.y.z> [--dry-run]
 //
-// The new version is staged with `npm stage publish`. It goes live only after a
-// maintainer approves it on npmjs.com with 2FA.
-//
 // With --dry-run it runs the checks, bumps the version, packs the package with
 // `npm publish --dry-run` and then restores package.json and package-lock.json.
-// Nothing is committed, pushed or published.
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+// Nothing is committed or pushed.
+import { exec, fail as failWith, quiet, readPackageField } from "./lib.mts";
 
 const BUMPS = new Set([
   "major",
@@ -21,46 +19,10 @@ const BUMPS = new Set([
   "prerelease",
 ]);
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const RELEASE_BRANCH = "main";
+const MAIN = "main";
 
-function exec(command: string, args: readonly string[]): void {
-  console.log(`$ ${[command, ...args].join(" ")}`);
-  execFileSync(command, args, {
-    // Inherit the terminal so interactive prompts work, such as npm's 2FA
-    // web login, which fails with EOTP when stdout is not a TTY.
-    stdio: "inherit",
-    // npm is a .cmd shim on Windows, which can only be spawned through a shell.
-    // Every argument passed here is a fixed string or a validated version.
-    shell: process.platform === "win32" && command === "npm",
-  });
-}
-
-function quiet(command: string, args: readonly string[]): string {
-  return execFileSync(command, args, { encoding: "utf8" }).trim();
-}
-
-function fail(message: string): never {
-  console.error(`release: ${message}`);
-  process.exit(1);
-}
-
-function readPackageField(field: "name" | "version"): string {
-  const pkg: unknown = JSON.parse(readFileSync("package.json", "utf8"));
-  if (typeof pkg !== "object" || pkg === null || !(field in pkg)) {
-    return fail(`package.json has no ${field}`);
-  }
-  const value: unknown = Reflect.get(pkg, field);
-  if (typeof value !== "string") {
-    return fail(`package.json has no ${field}`);
-  }
-  return value;
-}
-
-function readVersion(): string {
-  return readPackageField("version");
-}
-
-const packageName = readPackageField("name");
+const fail: (message: string) => never = (message) =>
+  failWith("release", message);
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
@@ -72,26 +34,26 @@ if (bump === undefined || !(BUMPS.has(bump) || SEMVER.test(bump))) {
   );
 }
 
-// Preflight: release only a clean, up-to-date main.
+// Preflight: start from a clean, up-to-date main.
 if (quiet("git", ["status", "--porcelain"]) !== "") {
   fail("the working tree has uncommitted changes");
 }
 const branch = quiet("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
-if (branch !== RELEASE_BRANCH) {
+if (branch !== MAIN) {
   if (dryRun) {
     console.warn(
-      `release: on '${branch}', not '${RELEASE_BRANCH}' (allowed for --dry-run)`,
+      `release: on '${branch}', not '${MAIN}' (allowed for --dry-run)`,
     );
   } else {
-    fail(`releases must be made from '${RELEASE_BRANCH}', not '${branch}'`);
+    fail(`releases must start from '${MAIN}', not '${branch}'`);
   }
 } else {
-  exec("git", ["fetch", "--quiet", "origin", RELEASE_BRANCH]);
+  exec("git", ["fetch", "--quiet", "origin", MAIN]);
   if (
     quiet("git", ["rev-parse", "HEAD"]) !==
-    quiet("git", ["rev-parse", `origin/${RELEASE_BRANCH}`])
+    quiet("git", ["rev-parse", `origin/${MAIN}`])
   ) {
-    fail(`local '${RELEASE_BRANCH}' is not the same as origin`);
+    fail(`local '${MAIN}' is not the same as origin; run git pull --ff-only`);
   }
 }
 
@@ -99,57 +61,53 @@ exec("npm", ["run", "typecheck"]);
 exec("npm", ["run", "lint"]);
 exec("npm", ["test"]);
 
-const previous = readVersion();
+const previous = readPackageField("version");
 exec("npm", ["version", bump, "--no-git-tag-version"]);
-const version = readVersion();
+const version = readPackageField("version");
 const tag = `v${version}`;
+const releaseBranch = `release/${tag}`;
 console.log(`release: ${previous} -> ${version}`);
 
-// Build up front so npm can see the bin file when it validates package.json.
-exec("npm", ["run", "build"]);
-
-if (dryRun) {
-  try {
-    exec("npm", ["publish", "--dry-run"]);
-  } finally {
+// Build up front so npm can see the bin file when it validates package.json,
+// then catch packaging problems before anything is pushed.
+let packed = false;
+try {
+  exec("npm", ["run", "build"]);
+  exec("npm", ["publish", "--dry-run"]);
+  packed = true;
+} finally {
+  if (dryRun || !packed) {
     exec("git", ["checkout", "--", "package.json", "package-lock.json"]);
   }
-  console.log(
-    `release: dry run done; would commit, tag ${tag}, push, publish and create a release`,
-  );
-  process.exit(0);
 }
 
-exec("git", [
-  "commit",
-  "--message",
-  `Release ${tag}`,
-  "--",
-  "package.json",
-  "package-lock.json",
-]);
-exec("git", ["tag", "--annotate", tag, "--message", `Release ${tag}`]);
-
-// Catch packaging problems before anything leaves this machine.
-exec("npm", ["publish", "--dry-run"]);
-
-exec("git", ["push", "--atomic", "origin", `HEAD:${RELEASE_BRANCH}`, tag]);
-
-// Access comes from publishConfig. Trusted publishing adds provenance itself.
-exec("npm", ["stage", "publish"]);
-
-const prerelease = version.includes("-") ? ["--prerelease"] : [];
-exec("gh", [
-  "release",
-  "create",
-  tag,
-  "--verify-tag",
-  "--generate-notes",
-  "--title",
-  tag,
-  ...prerelease,
-]);
-
-console.log(
-  `release: staged ${packageName}@${version}; approve it on npmjs.com to publish it`,
-);
+if (dryRun) {
+  console.log(
+    `release: dry run done; would open a pull request from ${releaseBranch}`,
+  );
+} else {
+  exec("git", ["switch", "--create", releaseBranch]);
+  exec("git", [
+    "commit",
+    "--message",
+    `Release ${tag}`,
+    "--",
+    "package.json",
+    "package-lock.json",
+  ]);
+  exec("git", ["push", "--set-upstream", "origin", releaseBranch]);
+  exec("gh", [
+    "pr",
+    "create",
+    "--base",
+    MAIN,
+    "--head",
+    releaseBranch,
+    "--title",
+    `Release ${tag}`,
+    "--body",
+    `Bumps the version to ${version}. Merging this runs the Release workflow, which tags ${tag}, stages the package on npm and creates the GitHub release. Then approve the staged version on npmjs.com.`,
+  ]);
+  exec("git", ["switch", MAIN]);
+  console.log(`release: opened the pull request for ${tag}`);
+}

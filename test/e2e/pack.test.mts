@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 
@@ -137,7 +143,11 @@ describe("packed package", () => {
       );
       const result = shell(`node ${quote(script)}`, project, TIMEOUT);
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.stdout.trim(), join(installedRoot, "schema.json"));
+      // The temp directory can sit behind a symlink (macOS: /var -> /private/var).
+      assert.equal(
+        realpathSync(result.stdout.trim()),
+        realpathSync(join(installedRoot, "schema.json")),
+      );
     },
   );
 

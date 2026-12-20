@@ -42,7 +42,4 @@ jobs:
           BUMP: ${{ inputs.bump }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
           GH_TOKEN: ${{ github.token }}
-          # Only needed until trusted publishing is configured on npmjs.com;
-          # after that, delete the NPM_TOKEN secret and OIDC is used instead.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/release.mts "$BUMP" $DRY_RUN

@@ -42,5 +42,5 @@ jobs:
         shell: bash
         run: |
           npm pack
-          npm install --global ./weka-*.tgz
+          npm install --global ./dalyisaac-weka-*.tgz
           weka --version

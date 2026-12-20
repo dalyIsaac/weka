@@ -1,10 +1,13 @@
 # Contributing to weka
 
-Thanks for helping out. Bug reports and feature requests go in [GitHub issues](https://github.com/dalyIsaac/weka/issues). For anything larger than a small fix, open an issue to discuss it before you send a pull request.
+Thanks for helping out.
+Bug reports and feature requests go in [GitHub issues](https://github.com/dalyIsaac/weka/issues).
+For anything larger than a small fix, open an issue to discuss it before you send a pull request.
 
 ## Setup
 
-You need Node.js 22.18.0 or later. That is the first LTS release that runs TypeScript (`.mts`) files directly, and it is also the oldest version weka supports.
+You need Node.js 22.18.0 or later.
+That is the first LTS release that runs TypeScript (`.mts`) files directly, and it is also the oldest version weka supports.
 
 ```sh
 git clone https://github.com/dalyIsaac/weka.git
@@ -14,18 +17,112 @@ npm install
 
 ## Development
 
-Source files are TypeScript ES modules (`.mts`). Node runs them directly by stripping the types, so you don't need a build step during development. Because of that, source code may only use [erasable TypeScript syntax](https://nodejs.org/api/typescript.html#type-stripping): no `enum`, no `namespace` and no parameter properties. The `erasableSyntaxOnly` compiler option enforces this.
+Source files are TypeScript ES modules (`.mts`).
+Node runs them directly by stripping the types, so you don't need a build step during development.
+Because of that, source code may only use [erasable TypeScript syntax](https://nodejs.org/api/typescript.html#type-stripping): no `enum`, no `namespace` and no parameter properties.
+The `erasableSyntaxOnly` compiler option enforces this.
 
-| Command             | What it does                                     |
-| ------------------- | ------------------------------------------------ |
-| `npm start -- ...`  | Run the CLI from source                          |
-| `npm test`          | Run the tests with `node:test`                   |
-| `npm run typecheck` | Type-check with `tsc`                            |
-| `npm run lint`      | Lint with oxlint and check formatting (Prettier) |
-| `npm run format`    | Format all files with Prettier                   |
-| `npm run build`     | Compile to `dist/` (runs automatically on pack)  |
+| Command                | What it does                                                            |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `npm start -- ...`     | Run the CLI from source                                                 |
+| `npm test`             | Build, then run all tests (unit, Hegel and end-to-end) with `node:test` |
+| `npm run test:e2e`     | Run only the end-to-end tests. They rebuild `dist/` when it is stale    |
+| `npm run typecheck`    | Type-check with `tsc`                                                   |
+| `npm run lint`         | Lint with oxlint and check formatting (Prettier)                        |
+| `npm run format`       | Format all files with Prettier                                          |
+| `npm run build`        | Compile to `dist/` (runs automatically on pack)                         |
+| `npm run schema`       | Regenerate `schema.json` from `src/config.mts` and `schemas/`           |
+| `npm run schema:check` | Fail if `schema.json` is out of date                                    |
 
-CI runs the type check, the linter and the tests on every pull request. The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current LTS.
+CI runs the type check, the linter, the schema check and the tests on every pull request.
+The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current LTS.
+
+## Testing
+
+weka has two kinds of tests, and you should prefer them over example-based unit tests.
+Pick the one that matches what you are checking.
+Write a plain unit test only for a narrow case that neither can express, such as one exact message or one regression with a fixed input.
+
+### Hegel property tests
+
+Write a [Hegel](https://hegel.dev/typescript) property test when the rule should hold for many inputs.
+Hegel generates many values and reports the smallest one that breaks the rule.
+Good candidates:
+
+- Invariants, such as version comparison (for any pair of versions, the command refuses exactly when weka is older).
+- Argument parsing (arbitrary arguments never make the CLI throw).
+- Schema against validator (both accept and reject the same values).
+- Idempotence (a second run changes nothing).
+
+Example:
+
+```ts
+import { it } from "node:test";
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+import assert from "node:assert/strict";
+
+it("reversing an array twice gives the original array", () =>
+  hegel.test((tc) => {
+    const xs = tc.draw(gs.arrays(gs.integers()));
+    assert.deepEqual([...xs].reverse().reverse(), xs);
+  }));
+```
+
+`hegel.test(...)` throws when the property fails, so it runs inside an ordinary `it(...)`.
+
+Shared generators (semver versions, branch names, `weka.json` configs) live in `test/support/`.
+Add a generator there when a second test needs it, so tests don't copy it.
+
+Hegel ships native binaries for Linux x64 and arm64, macOS arm64, and Windows x64 and arm64.
+Intel Macs are not supported.
+
+#### Replaying a failure
+
+When a Hegel test fails, it prints the smallest failing example, then a line like this:
+
+```text
+To reproduce this failure, replay it with the Hegel builder:
+    .reproduceFailure("AXicY2BgYGQAAAAJAAI")
+```
+
+To replay it, change the test from `hegel.test(fn)` to the builder form, and add the blob:
+
+```ts
+new hegel.Hegel((tc) => {
+  // the same property body
+})
+  .reproduceFailure("AXicY2BgYGQAAAAJAAI")
+  .runSync();
+```
+
+Run the test again.
+It fails with the same example.
+Fix the bug, then put back the `hegel.test(...)` call.
+Don't commit the builder form.
+
+#### Changing the weka.json format
+
+Keys, types and rules for `weka.json` are defined in `src/config.mts`.
+After you change them, run `npm run schema` to regenerate `schema.json`, and commit the result.
+CI runs `npm run schema:check` and fails when `schema.json` is stale.
+
+### End-to-end tests
+
+Write an end-to-end test when the behaviour depends on the built CLI, its files, or the package.
+Use them for `weka init` and the schema copy, and for packaging (`exports`, `files`).
+
+An end-to-end test:
+
+1. Copies `test/fixtures/repo` into a new temporary directory.
+2. Runs `git init` there.
+3. Runs the built `dist/cli.mjs` as a user would.
+
+Never modify the fixture.
+Each test works in its own copy.
+
+The packaging test (`test/e2e/pack.test.mts`) installs the packed tarball with npm, so it needs the npm registry.
+It skips itself, and says so in the output, when the registry is unreachable.
 
 ## Pull requests
 
@@ -35,8 +132,12 @@ CI runs the type check, the linter and the tests on every pull request. The test
 
 ## Releasing
 
-1. On an up-to-date `main`, run `npm run release -- patch` (or `minor`, `major`, `x.y.z`; add `--dry-run` to check first). This opens a version bump PR.
-2. Merge it. The [Release workflow](.github/workflows/release.yml) tags the version, stages it on npm and creates a GitHub release.
+1. On an up-to-date `main`, run `npm run release -- patch` (or `minor`, `major`, `x.y.z`; add `--dry-run` to check first).
+   This opens a version bump PR.
+   The PR also updates `schema.json`, so its `$id` matches the new version.
+2. Merge it.
+   The [Release workflow](.github/workflows/release.yml) tags the version, stages it on npm and creates a GitHub release.
 3. Approve the staged version on npmjs.com.
 
-If the workflow fails, re-run it from the Actions tab. Versions that already have a GitHub release are skipped.
+If the workflow fails, re-run it from the Actions tab.
+Versions that already have a GitHub release are skipped.

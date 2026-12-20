@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
 
-export interface RunResult {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-}
+import {
+  findCommand,
+  rootHelp,
+  runCommand,
+  type RunResult,
+} from "./commands.mts";
+
+export type { RunResult } from "./commands.mts";
 
 export function getVersion(): string {
   const pkgUrl = new URL("../package.json", import.meta.url);
@@ -20,27 +23,45 @@ export function getVersion(): string {
   return pkg.version;
 }
 
-const HELP = `Usage: weka [options]
+export interface RunOptions {
+  /** The directory commands run in. Defaults to the current directory. */
+  cwd?: string;
+  /** The running weka version. Defaults to this package's version. */
+  version?: string;
+}
 
-Options:
-  -h, --help     Show this help
-  -v, --version  Show the version
-`;
-
-export function run(args: readonly string[]): RunResult {
-  const [first] = args;
+export function run(
+  args: readonly string[],
+  options: RunOptions = {},
+): RunResult {
+  const [first, ...rest] = args;
 
   if (first === undefined || first === "-h" || first === "--help") {
-    return { exitCode: 0, stdout: HELP, stderr: "" };
+    return { exitCode: 0, stdout: rootHelp(), stderr: "" };
   }
 
   if (first === "-v" || first === "--version") {
-    return { exitCode: 0, stdout: `${getVersion()}\n`, stderr: "" };
+    return {
+      exitCode: 0,
+      stdout: `${options.version ?? getVersion()}\n`,
+      stderr: "",
+    };
   }
 
-  return {
-    exitCode: 1,
-    stdout: "",
-    stderr: `weka: unknown option '${first}'\n\n${HELP}`,
-  };
+  const command = Object.hasOwn(Object.prototype, first)
+    ? undefined
+    : findCommand(first);
+  if (command === undefined) {
+    const kind = first.startsWith("-") && first !== "-" ? "option" : "command";
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr: `weka: unknown ${kind} '${first}'\n\n${rootHelp()}`,
+    };
+  }
+
+  return runCommand(command, rest, {
+    cwd: options.cwd ?? process.cwd(),
+    version: options.version ?? getVersion(),
+  });
 }

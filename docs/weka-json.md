@@ -1,0 +1,164 @@
+# weka.json
+
+`weka.json` configures weka for a repository.
+It lives at the repository root and is JSONC: comments and trailing commas are allowed.
+A UTF-8 byte order mark is accepted.
+
+weka looks for it in the current directory, then each parent directory up to the git repository root.
+It never looks outside the repository.
+
+`weka init` creates it.
+Commit it with the rest of the repository.
+
+## Example
+
+```jsonc
+{
+  "$schema": "./.weka/schema.json",
+  // The oldest weka that may run in this repository.
+  "minimumVersion": "0.1.2",
+  "worktreesFolder": "worktrees",
+  "ports": {
+    "web": 3000,
+    "api-server": 8080,
+  },
+  "devcontainer": {
+    "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+    "remoteUser": "node",
+    "postCreateCommand": "npm ci",
+    "customizations": {
+      "vscode": {
+        "extensions": ["dbaeumer.vscode-eslint"],
+      },
+    },
+  },
+}
+```
+
+## Keys
+
+Unknown keys are rejected (after the [minimum version](#minimum-version) check).
+The key `__proto__` is also rejected.
+An unreadable `weka.json` is reported as an error.
+
+| Key               | Required | Type             | Meaning                                                                                                                       |
+| ----------------- | -------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `$schema`         | No       | string           | The JSON Schema for the file. `weka init` sets it to `./.weka/schema.json`.                                                   |
+| `minimumVersion`  | Yes      | semver (`x.y.z`) | The oldest weka that may run in this repository. See [Minimum version](#minimum-version).                                     |
+| `worktreesFolder` | No       | string           | The folder that holds the worktrees, relative to the repository root. Must not be empty.                                      |
+| `ports`           | No       | object           | Named ports the dev container listens on. See [Ports](#ports).                                                                |
+| `devcontainer`    | No       | object           | A `devcontainer.json` object. weka generates each worktree's dev container config from it. See [devcontainer](#devcontainer). |
+
+### Minimum version
+
+`minimumVersion` is the oldest weka version that may work in the repository.
+
+Every command except `weka init` checks it first, when it finds a `weka.json`.
+The check runs before the rest of the file is validated, so a `weka.json` that needs a newer weka gets the upgrade message even if it has keys this weka doesn't know.
+`--help` and `--version` don't check it.
+If the running weka is older than `minimumVersion`, the command refuses to run.
+It prints the required version and the upgrade command:
+
+```sh
+npm install --global @dalyisaac/weka@latest
+```
+
+Versions are compared as semver.
+Numbers compare as numbers, so `0.10.0` is newer than `0.9.0`.
+
+### Ports
+
+`ports` maps a name to a container port:
+
+```jsonc
+"ports": {
+  "web": 3000,
+  "api-server": 8080,
+},
+```
+
+- Names are lowercase kebab-case: start with a letter, then letters, digits and single hyphens (for example `web`, `api-server`).
+- Each port is 1 to 65535.
+- A port number can have only one name.
+  `"web": 3000, "site": 3000` is an error.
+- Ports are declared only here.
+  Don't declare them anywhere else.
+
+For each port, weka reserves a different host port in each worktree.
+It shows the names in `weka ls`.
+Inside the container it sets two variables.
+The name is upper-cased and hyphens become underscores:
+
+| Name         | Variable                    | Value                         |
+| ------------ | --------------------------- | ----------------------------- |
+| `web`        | `WEKA_PORT_WEB`             | The container port (`3000`)   |
+| `web`        | `WEKA_HOST_PORT_WEB`        | The host port reserved for it |
+| `api-server` | `WEKA_PORT_API_SERVER`      | The container port (`8080`)   |
+| `api-server` | `WEKA_HOST_PORT_API_SERVER` | The host port reserved for it |
+
+Port reservation, `weka ls` output and the variables are part of `weka up` (not implemented yet).
+
+### devcontainer
+
+`devcontainer` is an ordinary `devcontainer.json` object.
+Put the same properties here that you would put in a `devcontainer.json` file.
+
+Once `weka up` and `weka new` are implemented (see [#5](https://github.com/dalyIsaac/weka/issues/5)), weka will write `.devcontainer/devcontainer.json` in each worktree from this section.
+Don't edit the generated file by hand.
+It is regenerated, and your changes are lost.
+
+The section rejects properties that weka owns or doesn't support:
+
+| Property                                                             | Why it is rejected                                         |
+| -------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `features`, `overrideFeatureInstallOrder`                            | Dev container features aren't supported.                   |
+| `forwardPorts`, `portsAttributes`, `otherPortsAttributes`, `appPort` | Use the top-level `ports` section instead.                 |
+| `name`                                                               | weka names each worktree's container.                      |
+| `workspaceMount`                                                     | weka mounts each worktree, and the git directory it needs. |
+
+These properties are also removed from the schema, so editors flag them.
+
+The two checks differ in strictness.
+At runtime weka enforces only the list above.
+The JSON Schema is stricter: it validates the full dev container shape, so an editor may flag something weka accepts. weka will pass the section to the dev container CLI, which does its own validation (not implemented yet, see [#5](https://github.com/dalyIsaac/weka/issues/5)).
+
+## JSON Schema
+
+weka publishes a JSON Schema for `weka.json`.
+It is generated from the same config definitions that weka uses to validate the file.
+The `devcontainer` section uses the official dev container schema, pinned to a fixed version and bundled, so it works offline.
+
+- In a Node project: `@dalyisaac/weka/schema.json`.
+
+`weka init` writes a copy of the schema to `.weka/schema.json` in the repository, and `$schema` points at that copy.
+Don't commit the copy: add `.weka/` to `.gitignore` (`weka init` reminds you).
+A fresh clone has no copy until `weka up` or `weka new` writes it, and until then editors can't find the schema.
+
+`weka up` and `weka new` refresh the copy to match the running weka.
+If the copy is already current, nothing changes.
+
+Editors don't check a rule that the schema can't express, so weka checks it and reports an error: two names can't refer to the same port number.
+
+## Editor and GitHub settings
+
+`weka init` writes the schema copy and these settings first, and `weka.json` last.
+It refuses to run when `<repository root>/weka.json` already exists, or when the current directory isn't inside a git repository.
+If `.vscode/settings.json` is malformed (syntax errors, or a root that isn't an object), init leaves it untouched and prints a warning.
+A `.gitattributes` failure is handled the same way.
+Init still exits 0.
+
+The settings make the file JSON with comments everywhere it is viewed:
+
+- `.vscode/settings.json` gets a `files.associations` entry that maps `weka.json` and `*.weka.json` to `jsonc`.
+  Existing settings and comments are kept.
+- `.gitattributes` gets `weka.json linguist-language=JSON-with-Comments`, so GitHub highlights it as JSON with comments.
+
+## Generated dev container config
+
+Each worktree will get a `.devcontainer/devcontainer.json`, generated from `devcontainer`.
+Generating it isn't implemented yet (see [#5](https://github.com/dalyIsaac/weka/issues/5)).
+Add the generated file to `.gitignore` in the repository.
+`weka init` prints a reminder to do this, unless a `.devcontainer/devcontainer.json` already exists (then it warns about the collision instead).
+
+If `.devcontainer/devcontainer.json` or `.devcontainer.json` is already committed, `weka init` warns about the collision.
+Move its contents into the `devcontainer` section of `weka.json`, then delete the file.

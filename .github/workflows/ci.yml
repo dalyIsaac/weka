@@ -20,6 +20,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run schema:check
 
   test:
     name: test (node ${{ matrix.node }}, ${{ matrix.os }})
@@ -44,3 +45,13 @@ jobs:
           npm pack
           npm install --global ./dalyisaac-weka-*.tgz
           weka --version
+      - name: Smoke test weka init in a temporary repository
+        shell: bash
+        run: |
+          repo="$(mktemp -d)"
+          cd "$repo"
+          git init --quiet
+          weka --help
+          weka init
+          test -f weka.json
+          test -f .weka/schema.json

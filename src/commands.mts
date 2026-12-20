@@ -1,0 +1,322 @@
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  CONFIG_FILE,
+  LOCAL_SCHEMA_DIR,
+  LOCAL_SCHEMA_PATH,
+  findRepoRoot,
+  loadConfig,
+  outdatedMessage,
+  type Config,
+} from "./config.mts";
+import { addGitAttribute, associateJsonc } from "./editor.mts";
+import { installSchema } from "./schema.mts";
+
+export interface RunResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface Context {
+  cwd: string;
+  version: string;
+}
+
+export interface Parsed {
+  positionals: string[];
+  /** Everything after `--`, for commands that pass it on. */
+  rest: string[];
+}
+
+export interface Command {
+  name: string;
+  aliases: string[];
+  /** Arguments as shown in usage, for example `[<branch or name>]`. */
+  args: string;
+  summary: string;
+  /** Maximum positional arguments before `--`. */
+  maxPositionals: number;
+  /** Whether `-- <command>` is required. */
+  passthrough: boolean;
+  /** Issues that track the unimplemented behaviour. */
+  issues: number[];
+  /** Whether the command refreshes the schema copy before doing anything. */
+  refreshesSchema: boolean;
+  /** Whether the command needs an existing weka.json (and so checks it). */
+  handler?: (parsed: Parsed, context: Context) => RunResult;
+}
+
+const BRANCH = "[<branch or name>]";
+const REPO = "https://github.com/dalyIsaac/weka";
+
+function placeholder(
+  name: string,
+  summary: string,
+  issues: number[],
+  options: Partial<
+    Pick<Command, "aliases" | "args" | "passthrough" | "refreshesSchema">
+  > = {},
+): Command {
+  return {
+    name,
+    aliases: options.aliases ?? [],
+    args: options.args ?? BRANCH,
+    summary,
+    maxPositionals: options.args === "" ? 0 : 1,
+    passthrough: options.passthrough ?? false,
+    issues,
+    refreshesSchema: options.refreshesSchema ?? false,
+  };
+}
+
+export const COMMANDS: readonly Command[] = [
+  {
+    name: "init",
+    aliases: [],
+    args: "",
+    summary: `Create ${CONFIG_FILE} and the schema copy in the current repository`,
+    maxPositionals: 0,
+    passthrough: false,
+    issues: [],
+    refreshesSchema: false,
+    handler: (_parsed, context) => init(context),
+  },
+  placeholder(
+    "new",
+    "Create a worktree and dev container from the default branch",
+    [4],
+    { refreshesSchema: true },
+  ),
+  placeholder("up", "Start the dev container", [5], { refreshesSchema: true }),
+  placeholder("down", "Stop the dev container", [5]),
+  placeholder("shell", "Open a shell in the dev container", [5]),
+  placeholder("exec", "Run a command in the dev container", [5], {
+    args: `${BRANCH} -- <command>`,
+    passthrough: true,
+  }),
+  placeholder("rebuild", "Rebuild the dev container", [5]),
+  placeholder("code", "Open the worktree in VS Code", [5]),
+  placeholder("rm", "Remove a worktree and its container", [4], {
+    aliases: ["remove"],
+  }),
+  placeholder("prune", "Prune merged or deleted worktrees", [4], { args: "" }),
+  placeholder("ls", "List worktrees, containers and forwarded ports", [4, 5], {
+    aliases: ["list"],
+    args: "",
+  }),
+  placeholder("setup", "Clone or adopt the primary clone", [3], { args: "" }),
+];
+
+export function findCommand(name: string): Command | undefined {
+  return COMMANDS.find(
+    (command) => command.name === name || command.aliases.includes(name),
+  );
+}
+
+export function usageLine(command: Command): string {
+  return `weka ${command.name}${command.args === "" ? "" : ` ${command.args}`}`;
+}
+
+export function rootHelp(): string {
+  const rows = COMMANDS.map((command) => {
+    const alias =
+      command.aliases.length > 0
+        ? ` (alias ${command.aliases.join(", ")})`
+        : "";
+    return [usageLine(command).slice("weka ".length), command.summary + alias];
+  });
+  const width = Math.max(...rows.map(([usage]) => usage?.length ?? 0));
+  const lines = rows.map(
+    ([usage, summary]) => `  ${(usage ?? "").padEnd(width)}  ${summary}`,
+  );
+  return `Usage: weka <command> [options]
+
+Commands:
+${lines.join("\n")}
+
+Options:
+  -h, --help     Show this help, or help for a command
+  -v, --version  Show the version
+
+Run 'weka <command> --help' for more about a command.
+`;
+}
+
+export function commandHelp(command: Command): string {
+  const sections = [`Usage: ${usageLine(command)}\n\n${command.summary}.`];
+  if (command.aliases.length > 0) {
+    sections.push(`Aliases: ${command.aliases.join(", ")}`);
+  }
+  if (command.args.includes("<branch or name>")) {
+    sections.push(
+      "Arguments:\n  <branch or name>  A branch or worktree name. Defaults to the current worktree.",
+    );
+  }
+  if (command.passthrough) {
+    sections.push("<command>         The command to run, after `--`.");
+  }
+  sections.push("Options:\n  -h, --help  Show this help");
+  if (command.issues.length > 0) {
+    sections.push(
+      `Not implemented yet. Track it in ${command.issues.map((n) => `${REPO}/issues/${n}`).join(" and ")}.`,
+    );
+  }
+  return `${sections.join("\n\n")}\n`;
+}
+
+function failure(stderr: string): RunResult {
+  return { exitCode: 1, stdout: "", stderr };
+}
+
+export function parseArguments(
+  command: Command,
+  args: readonly string[],
+): Parsed | string {
+  const positionals: string[] = [];
+  let rest: string[] = [];
+  for (const [i, arg] of args.entries()) {
+    if (arg === "--") {
+      if (!command.passthrough) return `unexpected argument '--'`;
+      rest = args.slice(i + 1);
+      break;
+    }
+    if (arg.startsWith("-") && arg !== "-") return `unknown option '${arg}'`;
+    positionals.push(arg);
+  }
+  if (positionals.length > command.maxPositionals) {
+    return `unexpected argument '${positionals[command.maxPositionals]}'`;
+  }
+  if (command.passthrough && rest.length === 0) {
+    return "missing command; pass it after `--`";
+  }
+  return { positionals, rest };
+}
+
+export function runCommand(
+  command: Command,
+  args: readonly string[],
+  context: Context,
+): RunResult {
+  const wantsHelp = (() => {
+    const end = args.indexOf("--");
+    return (end === -1 ? args : args.slice(0, end)).some(
+      (arg) => arg === "-h" || arg === "--help",
+    );
+  })();
+  if (wantsHelp)
+    return { exitCode: 0, stdout: commandHelp(command), stderr: "" };
+
+  const parsed = parseArguments(command, args);
+  if (typeof parsed === "string") {
+    return failure(
+      `weka ${command.name}: ${parsed}\n\nUsage: ${usageLine(command)}\n`,
+    );
+  }
+
+  // init creates weka.json, so there is nothing to check yet.
+  if (command.name !== "init") {
+    const loaded = loadConfig(context.cwd, context.version);
+    if (loaded.status === "outdated") {
+      return failure(
+        outdatedMessage(context.version, loaded.file, loaded.minimumVersion),
+      );
+    }
+    if (loaded.status === "invalid") {
+      return failure(
+        `weka: ${loaded.file} is invalid:\n${loaded.errors.map((e) => `  ${e}`).join("\n")}\n`,
+      );
+    }
+    if (loaded.status === "ok" && command.refreshesSchema) {
+      installSchema(loaded.root);
+    }
+  }
+
+  if (command.handler !== undefined) return command.handler(parsed, context);
+
+  const links = command.issues
+    .map((issue) => `${REPO}/issues/${issue}`)
+    .join(" and ");
+  return failure(
+    `weka ${command.name} isn't implemented yet. Track it in ${links}.\n`,
+  );
+}
+
+const GENERATED_DEVCONTAINER = [
+  ".devcontainer/devcontainer.json",
+  ".devcontainer.json",
+];
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function init(context: Context): RunResult {
+  const root = findRepoRoot(context.cwd);
+  if (root === undefined) {
+    return failure("weka init: not inside a git repository\n");
+  }
+  // Only this repository's own weka.json counts; one in a parent folder
+  // outside the repository doesn't.
+  const file = join(root, CONFIG_FILE);
+  if (existsSync(file)) {
+    return failure(`weka init: ${file} already exists\n`);
+  }
+
+  const config: Config = {
+    $schema: `./${LOCAL_SCHEMA_PATH}`,
+    minimumVersion: context.version,
+  };
+  // weka.json is written last, so a failure never leaves one that blocks a rerun.
+  try {
+    installSchema(root);
+  } catch (error) {
+    return failure(
+      `weka init: couldn't write ${LOCAL_SCHEMA_PATH}: ${errorMessage(error)}\n`,
+    );
+  }
+
+  let stderr = "";
+  const treated: string[] = [];
+  const vscode = associateJsonc(root);
+  if (vscode.warning === undefined) {
+    treated.push("in VS Code (.vscode/settings.json)");
+  } else {
+    stderr += `warning: ${vscode.warning}\n`;
+  }
+  try {
+    addGitAttribute(root);
+    treated.push("on GitHub (.gitattributes)");
+  } catch (error) {
+    stderr += `warning: couldn't update .gitattributes: ${errorMessage(error)}\n`;
+  }
+
+  try {
+    writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  } catch (error) {
+    return failure(
+      `${stderr}weka init: couldn't write ${file}: ${errorMessage(error)}\n`,
+    );
+  }
+
+  let stdout = `Created ${CONFIG_FILE} and ${LOCAL_SCHEMA_PATH}.\n`;
+  if (treated.length > 0) {
+    stdout += `Treating ${CONFIG_FILE} as JSON with comments ${treated.join(" and ")}.\n`;
+  }
+  const existing = GENERATED_DEVCONTAINER.filter((path) =>
+    existsSync(join(root, path)),
+  );
+  for (const path of existing) {
+    stderr +=
+      `warning: ${path} already exists and would collide with the file weka generates in each worktree.\n` +
+      `  Move its contents into the "devcontainer" section of ${CONFIG_FILE}, then remove it.\n`;
+  }
+  stdout += `Add these to .gitignore, and don't commit them:
+  ${LOCAL_SCHEMA_DIR}/   (a copy of the schema that weka keeps up to date; a fresh clone gets it from weka up or weka new)
+`;
+  if (existing.length === 0) {
+    stdout += `  .devcontainer/devcontainer.json   (weka generates it in each worktree; don't edit it by hand)\n`;
+  }
+  return { exitCode: 0, stdout, stderr };
+}

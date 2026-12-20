@@ -1,0 +1,11 @@
+{
+  // Shared weka settings for this repository.
+  "$schema": "./.weka/schema.json",
+  "minimumVersion": "0.1.0",
+  "ports": {
+    "web": 3000,
+  },
+  "devcontainer": {
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  },
+}

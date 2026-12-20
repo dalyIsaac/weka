@@ -1,0 +1,286 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import {
+  parse,
+  printParseErrorCode,
+  visit,
+  type ParseError,
+} from "jsonc-parser";
+import { z } from "zod";
+
+import { SEMVER_PATTERN, isOlderThan, parseVersion } from "./version.mts";
+
+export const CONFIG_FILE = "weka.json";
+
+/** Where the schema copy lives, relative to the folder containing weka.json. */
+export const LOCAL_SCHEMA_DIR = ".weka";
+export const LOCAL_SCHEMA_PATH = `${LOCAL_SCHEMA_DIR}/schema.json`;
+
+/**
+ * The shape of weka.json, and the single source of truth for both the
+ * validator and the published JSON Schema (see src/schema.mts).
+ */
+const PORTS_MESSAGE =
+  "weka manages ports; declare them in the top-level 'ports' section";
+
+/** devcontainer.json properties weka owns or doesn't support. Also removed from the schema. */
+export const UNSUPPORTED_DEVCONTAINER_PROPERTIES: Readonly<
+  Record<string, string>
+> = {
+  features: "dev container features aren't supported",
+  overrideFeatureInstallOrder: "dev container features aren't supported",
+  forwardPorts: PORTS_MESSAGE,
+  portsAttributes: PORTS_MESSAGE,
+  otherPortsAttributes: PORTS_MESSAGE,
+  appPort: PORTS_MESSAGE,
+  name: "weka names each worktree's container, so 'name' can't be set",
+  workspaceMount:
+    "weka mounts each worktree (and the git directory it needs), so 'workspaceMount' can't be set",
+};
+
+/**
+ * Only rejects the properties weka owns or doesn't support. The rest of the
+ * section is deliberately not validated here: weka passes it to the dev
+ * container CLI, which validates it. The embedded JSON Schema is stricter (it
+ * is the official devcontainer schema), so editors may flag more than weka does.
+ */
+function checkDevcontainer(
+  devcontainer: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  for (const [key, message] of Object.entries(
+    UNSUPPORTED_DEVCONTAINER_PROPERTIES,
+  )) {
+    if (key in devcontainer) {
+      ctx.addIssue({ code: "custom", path: [key], message });
+    }
+  }
+}
+
+/**
+ * The environment variable suffix for a port name: "web-app" becomes WEB_APP,
+ * giving WEKA_PORT_WEB_APP (container port) and WEKA_HOST_PORT_WEB_APP (host
+ * port) inside the container. Names are lowercase kebab-case, so this is
+ * one-to-one.
+ */
+export function portEnvName(name: string): string {
+  return name.replaceAll("-", "_").toUpperCase();
+}
+
+const PORT_NAME_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+
+function checkPorts(ports: Record<string, number>, ctx: z.RefinementCtx): void {
+  const seen = new Map<number, string>();
+  for (const [name, port] of Object.entries(ports)) {
+    const other = seen.get(port);
+    if (other !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: [name],
+        message: `port ${port} is already named '${other}'`,
+      });
+    } else {
+      seen.set(port, name);
+    }
+  }
+}
+
+export const configSchema = z.strictObject({
+  $schema: z
+    .string()
+    .optional()
+    .describe("The JSON Schema for this file, for editor validation."),
+  minimumVersion: z
+    .string()
+    .regex(new RegExp(SEMVER_PATTERN))
+    .describe(
+      "The oldest weka version that may run in this repository, as semver (for example 0.2.0).",
+    ),
+  worktreesFolder: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The folder that holds this repository's worktrees, relative to the repository root.",
+    ),
+  ports: z
+    .record(
+      z
+        .string()
+        .regex(
+          PORT_NAME_PATTERN,
+          "use lowercase letters, digits and hyphens, starting with a letter",
+        ),
+      z.int().min(1).max(65535),
+    )
+    .superRefine(checkPorts)
+    .optional()
+    .describe(
+      "Named ports the dev container listens on, as name: container port. weka reserves a different host port for each one per worktree, and sets WEKA_PORT_<NAME> and WEKA_HOST_PORT_<NAME> inside the container.",
+    ),
+  // Validated only for unsupported keys (see checkDevcontainer); the dev
+  // container CLI validates the rest. The JSON Schema embeds the full
+  // devcontainer schema, so it is intentionally stricter than this validator.
+  devcontainer: z
+    .record(z.string(), z.unknown())
+    .superRefine(checkDevcontainer)
+    .optional()
+    .describe(
+      "A devcontainer.json object. weka generates each worktree's .devcontainer/devcontainer.json from it.",
+    ),
+});
+
+export type Config = z.infer<typeof configSchema>;
+
+export type ParseResult =
+  { ok: true; config: Config } | { ok: false; errors: string[] };
+
+export function parseConfigValue(value: unknown): ParseResult {
+  const result = configSchema.safeParse(value);
+  if (result.success) return { ok: true, config: result.data };
+  return {
+    ok: false,
+    errors: result.error.issues.map((issue) => {
+      const path = issue.path.join(".");
+      return path === "" ? issue.message : `${path}: ${issue.message}`;
+    }),
+  };
+}
+
+/** Removes a leading byte order mark, which some Windows editors add. */
+export function stripBom(text: string): string {
+  return text.startsWith("\uFEFF") ? text.slice(1) : text;
+}
+
+/** jsonc-parser silently drops '__proto__' keys, so look for them separately. */
+function hasProtoKey(text: string): boolean {
+  let found = false;
+  visit(
+    text,
+    {
+      onObjectProperty: (property) => {
+        if (property === "__proto__") found = true;
+      },
+    },
+    { allowTrailingComma: true },
+  );
+  return found;
+}
+
+export function parseConfigText(text: string): ParseResult {
+  const syntaxErrors: ParseError[] = [];
+  const source = stripBom(text);
+  const value: unknown = parse(source, syntaxErrors, {
+    allowTrailingComma: true,
+  });
+  if (syntaxErrors.length > 0) {
+    return {
+      ok: false,
+      errors: syntaxErrors.map(
+        (error) =>
+          `invalid JSON at offset ${error.offset}: ${printParseErrorCode(error.error)}`,
+      ),
+    };
+  }
+  if (hasProtoKey(source)) {
+    return { ok: false, errors: ["'__proto__' isn't allowed as a key"] };
+  }
+  return parseConfigValue(value);
+}
+
+/**
+ * Finds the nearest weka.json at or above `from`, without leaving the git
+ * repository (or worktree). Outside a repository it only looks in `from`.
+ */
+export function findConfigFile(from: string): string | undefined {
+  const start = resolve(from);
+  const stop = findRepoRoot(start) ?? start;
+  let dir = start;
+  for (;;) {
+    const candidate = join(dir, CONFIG_FILE);
+    if (existsSync(candidate)) return candidate;
+    const parent = dirname(dir);
+    if (dir === stop || parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/** Finds the root of the git repository or worktree containing `from`. */
+export function findRepoRoot(from: string): string | undefined {
+  let dir = resolve(from);
+  for (;;) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+export interface LoadedConfig {
+  file: string;
+  root: string;
+  config: Config;
+}
+
+export type LoadResult =
+  | { status: "none" }
+  | { status: "invalid"; file: string; errors: string[] }
+  | { status: "outdated"; file: string; minimumVersion: string }
+  | ({ status: "ok" } & LoadedConfig);
+
+/** Reads only `minimumVersion`, so an older weka can tell a newer config needs an upgrade. */
+function readMinimumVersion(text: string): string | undefined {
+  const value: unknown = parse(stripBom(text), [], {
+    allowTrailingComma: true,
+  });
+  if (typeof value !== "object" || value === null) return undefined;
+  const minimum: unknown = Reflect.get(value, "minimumVersion");
+  return typeof minimum === "string" && parseVersion(minimum) !== undefined
+    ? minimum
+    : undefined;
+}
+
+/**
+ * Loads the nearest weka.json. With `wekaVersion`, the minimum version is
+ * checked first, before the rest of the file is validated, so a config written
+ * for a newer weka reports the upgrade rather than errors about keys this
+ * version doesn't know.
+ */
+export function loadConfig(from: string, wekaVersion?: string): LoadResult {
+  const file = findConfigFile(from);
+  if (file === undefined) return { status: "none" };
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      status: "invalid",
+      file,
+      errors: [`can't read the file: ${reason}`],
+    };
+  }
+  if (wekaVersion !== undefined) {
+    const minimum = readMinimumVersion(text);
+    if (minimum !== undefined && isOlderThan(wekaVersion, minimum)) {
+      return { status: "outdated", file, minimumVersion: minimum };
+    }
+  }
+  const parsed = parseConfigText(text);
+  if (!parsed.ok) return { status: "invalid", file, errors: parsed.errors };
+  return { status: "ok", file, root: dirname(file), config: parsed.config };
+}
+
+export const UPGRADE_COMMAND = "npm install --global @dalyisaac/weka@latest";
+
+/** The message shown when this weka is older than a weka.json requires. */
+export function outdatedMessage(
+  wekaVersion: string,
+  file: string,
+  minimumVersion: string,
+): string {
+  return (
+    `weka ${wekaVersion} is older than ${minimumVersion}, the minimum version required by ${file}.\n` +
+    `Upgrade with: ${UPGRADE_COMMAND}\n`
+  );
+}

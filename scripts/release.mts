@@ -4,9 +4,9 @@
 //
 // Usage: node scripts/release.mts <major|minor|patch|premajor|preminor|prepatch|prerelease|x.y.z> [--dry-run]
 //
-// With --dry-run it runs the checks, bumps the version, packs the package with
-// `npm publish --dry-run` and then restores package.json and package-lock.json.
-// Nothing is committed or pushed.
+// With --dry-run it runs the checks, bumps the version, regenerates schema.json,
+// packs the package with `npm publish --dry-run` and then restores package.json,
+// package-lock.json and schema.json. Nothing is committed or pushed.
 import { exec, fail as failWith, quiet, readPackageField } from "./lib.mts";
 
 const BUMPS = new Set([
@@ -69,15 +69,23 @@ const releaseBranch = `release/${tag}`;
 console.log(`release: ${previous} -> ${version}`);
 
 // Build up front so npm can see the bin file when it validates package.json,
-// then catch packaging problems before anything is pushed.
+// then catch packaging problems before anything is pushed. The schema's $id
+// contains the version, so it is regenerated after the bump.
 let packed = false;
 try {
   exec("npm", ["run", "build"]);
+  exec("npm", ["run", "schema"]);
   exec("npm", ["publish", "--dry-run"]);
   packed = true;
 } finally {
   if (dryRun || !packed) {
-    exec("git", ["checkout", "--", "package.json", "package-lock.json"]);
+    exec("git", [
+      "checkout",
+      "--",
+      "package.json",
+      "package-lock.json",
+      "schema.json",
+    ]);
   }
 }
 
@@ -94,6 +102,7 @@ if (dryRun) {
     "--",
     "package.json",
     "package-lock.json",
+    "schema.json",
   ]);
   exec("git", ["push", "--set-upstream", "origin", releaseBranch]);
   exec("gh", [

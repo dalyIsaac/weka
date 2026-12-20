@@ -1,0 +1,413 @@
+import type { TestCase } from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+
+import { objectOrEmpty } from "./json.mts";
+
+/** Port names as weka.json accepts them: lowercase kebab-case. */
+export const PORT_NAME_REGEX = "[a-z][a-z0-9]{0,5}(-[a-z0-9]{1,5}){0,2}";
+
+const PRERELEASE_WORDS = ["alpha", "beta", "rc", "x", "a-b", "0a", "pre-1"];
+
+function drawPrereleaseIdentifier(tc: TestCase): string {
+  if (tc.draw(gs.booleans())) {
+    return String(tc.draw(gs.integers({ minValue: 0, maxValue: 30 })));
+  }
+  return tc.draw(gs.sampledFrom(PRERELEASE_WORDS));
+}
+
+/** Draws a semver version, sometimes with a prerelease. */
+export function drawVersion(tc: TestCase): string {
+  const major = tc.draw(gs.integers({ minValue: 0, maxValue: 20 }));
+  const minor = tc.draw(gs.integers({ minValue: 0, maxValue: 20 }));
+  const patch = tc.draw(gs.integers({ minValue: 0, maxValue: 20 }));
+  const base = `${major}.${minor}.${patch}`;
+  if (!tc.draw(gs.booleans())) return base;
+  const count = tc.draw(gs.integers({ minValue: 1, maxValue: 3 }));
+  const identifiers = Array.from({ length: count }, () =>
+    drawPrereleaseIdentifier(tc),
+  );
+  return `${base}-${identifiers.join(".")}`;
+}
+
+/** Semver versions, including prereleases. */
+export function semverVersion(): gs.PrintableGenerator<string> {
+  return gs.composite(drawVersion);
+}
+
+/** Branch names such as `feat/web-ui`. */
+export function branchName(): gs.PrintableGenerator<string> {
+  return gs.fromRegex("[a-z][a-z0-9-]{0,11}(/[a-z][a-z0-9-]{0,7})?", {
+    fullmatch: true,
+  });
+}
+
+/** Port names: lowercase kebab-case, starting with a letter. */
+export function portName(): gs.PrintableGenerator<string> {
+  return gs.fromRegex(PORT_NAME_REGEX, { fullmatch: true });
+}
+
+/** A devcontainer object using only simple keys, never a rejected one. Always has an image. */
+export function drawDevcontainer(tc: TestCase): Record<string, unknown> {
+  const simpleString = gs.fromRegex("[A-Za-z0-9_./:-]{1,20}", {
+    fullmatch: true,
+  });
+  // The devcontainer schema requires one of image, dockerFile or dockerComposeFile.
+  const out: Record<string, unknown> = { image: tc.draw(simpleString) };
+  if (tc.draw(gs.booleans())) {
+    out["postCreateCommand"] = tc.draw(simpleString);
+  }
+  if (tc.draw(gs.booleans())) out["remoteUser"] = tc.draw(simpleString);
+  if (tc.draw(gs.booleans())) {
+    const env = tc.draw(
+      gs.arrays(gs.tuples(portName(), simpleString), {
+        maxSize: 3,
+        uniqueBy: (pair: [string, string]) => pair[0],
+      }),
+    );
+    out["containerEnv"] = Object.fromEntries(env);
+  }
+  return out;
+}
+
+/** A valid weka.json value (never with duplicate port numbers). */
+export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
+  const config: Record<string, unknown> = {
+    minimumVersion: drawVersion(tc),
+  };
+  if (tc.draw(gs.booleans())) {
+    config["worktreesFolder"] = tc.draw(
+      gs.fromRegex("[a-z][a-z0-9._/-]{0,15}", { fullmatch: true }),
+    );
+  }
+  if (tc.draw(gs.booleans())) {
+    const count = tc.draw(gs.integers({ minValue: 1, maxValue: 4 }));
+    const names = tc.draw(
+      gs.arrays(portName(), { minSize: count, maxSize: count, unique: true }),
+    );
+    const ports = tc.draw(
+      gs.arrays(portNumber(), {
+        minSize: count,
+        maxSize: count,
+        unique: true,
+      }),
+    );
+    config["ports"] = Object.fromEntries(
+      names.map((name, i) => [name, ports[i]]),
+    );
+  }
+  if (tc.draw(gs.booleans())) config["devcontainer"] = drawDevcontainer(tc);
+  return config;
+}
+
+/** Generates valid weka.json values. */
+export function wekaConfig(): gs.PrintableGenerator<Record<string, unknown>> {
+  return gs.composite(drawWekaConfig);
+}
+
+/** The devcontainer keys weka rejects (see UNSUPPORTED_DEVCONTAINER_PROPERTIES). */
+export const REJECTED_DEVCONTAINER_KEYS = [
+  "features",
+  "overrideFeatureInstallOrder",
+  "forwardPorts",
+  "portsAttributes",
+  "otherPortsAttributes",
+  "appPort",
+  "name",
+  "workspaceMount",
+] as const;
+
+export const MUTATIONS = [
+  "dropMinimumVersion",
+  "unknownKey",
+  "uppercasePortName",
+  "portZero",
+  "port70000",
+  "rejectedDevcontainerKey",
+] as const;
+
+export type Mutation = (typeof MUTATIONS)[number];
+
+/** Applies one invalid mutation to a valid config. Returns a new object. */
+export function mutateConfig(
+  config: Record<string, unknown>,
+  mutation: Mutation,
+  key: (typeof REJECTED_DEVCONTAINER_KEYS)[number],
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...config };
+  switch (mutation) {
+    case "dropMinimumVersion":
+      delete copy["minimumVersion"];
+      return copy;
+    case "unknownKey":
+      copy["notAWekaKey"] = true;
+      return copy;
+    case "uppercasePortName":
+      copy["ports"] = { ...objectOrEmpty(copy["ports"]), WebApp: 3000 };
+      return copy;
+    case "portZero":
+      copy["ports"] = { ...objectOrEmpty(copy["ports"]), web: 0 };
+      return copy;
+    case "port70000":
+      copy["ports"] = { ...objectOrEmpty(copy["ports"]), web: 70000 };
+      return copy;
+    default:
+      copy["devcontainer"] = {
+        ...objectOrEmpty(copy["devcontainer"]),
+        [key]: key === "name" ? "x" : {},
+      };
+      return copy;
+  }
+}
+
+/** Arbitrary JSON values, with keys drawn from the weka.json vocabulary. */
+export function drawJson(tc: TestCase, depth = 0): unknown {
+  const kinds = depth >= 2 ? 4 : 6;
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: kinds - 1 }));
+  switch (kind) {
+    case 0:
+      return null;
+    case 1:
+      return tc.draw(gs.booleans());
+    case 2:
+      return tc.draw(gs.integers({ minValue: -5, maxValue: 70000 }));
+    case 3:
+      return tc.draw(
+        gs.sampledFrom(["0.1.0", "web", "1.2.3-rc.1", "", "a/b", "x"]),
+      );
+    case 4: {
+      const count = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
+      return Array.from({ length: count }, () => drawJson(tc, depth + 1));
+    }
+    default: {
+      const count = tc.draw(gs.integers({ minValue: 0, maxValue: 4 }));
+      const out: Record<string, unknown> = {};
+      for (let i = 0; i < count; i++) {
+        const key = tc.draw(
+          gs.sampledFrom([
+            "minimumVersion",
+            "ports",
+            "worktreesFolder",
+            "$schema",
+            "web",
+            "web-app",
+            "WebApp",
+            "image",
+            "x",
+          ]),
+        );
+        out[key] = drawJson(tc, depth + 1);
+      }
+      return out;
+    }
+  }
+}
+
+/** Arbitrary JSON values (objects heavy with weka.json keys). */
+export function arbitraryJson(): gs.PrintableGenerator<unknown> {
+  return gs.composite((tc) => drawJson(tc));
+}
+
+const BIG_PARTS = [
+  "9007199254740991",
+  "9007199254740992",
+  "9007199254740993",
+  "18446744073709551616",
+];
+
+function drawBigPart(tc: TestCase): string {
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
+  if (kind === 0)
+    return String(tc.draw(gs.integers({ minValue: 0, maxValue: 3 })));
+  if (kind === 1) return tc.draw(gs.sampledFrom(BIG_PARTS));
+  return tc.draw(gs.fromRegex("[1-9][0-9]{15,30}", { fullmatch: true }));
+}
+
+/** Draws a release version whose parts may exceed Number.MAX_SAFE_INTEGER. */
+export function drawBigVersion(tc: TestCase): string {
+  return [drawBigPart(tc), drawBigPart(tc), drawBigPart(tc)].join(".");
+}
+
+/** Release versions with huge parts (no prerelease). */
+export function bigVersion(): gs.PrintableGenerator<string> {
+  return gs.composite(drawBigVersion);
+}
+
+/** A version equal to `version` or one step away in one part. Release versions only. */
+export function drawNearbyVersion(tc: TestCase, version: string): string {
+  const parts = version.split(".").map((part) => BigInt(part));
+  const index = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
+  const delta = BigInt(tc.draw(gs.integers({ minValue: -1, maxValue: 1 })));
+  const current = parts[index] ?? 0n;
+  parts[index] = current + delta < 0n ? 0n : current + delta;
+  return parts.join(".");
+}
+
+/** Port numbers, with the edges of the valid range over-represented. */
+export function portNumber(): gs.PrintableGenerator<number> {
+  return gs.composite((tc) =>
+    tc.draw(gs.booleans())
+      ? tc.draw(gs.sampledFrom([1, 2, 65534, 65535]))
+      : tc.draw(gs.integers({ minValue: 1, maxValue: 65535 })),
+  );
+}
+
+const WRONG_TYPE_VALUES: unknown[] = [null, true, 5, "text", [], {}, [1]];
+const BAD_PORT_VALUES: unknown[] = [
+  0,
+  1,
+  65535,
+  65536,
+  -1,
+  1.5,
+  2 ** 53,
+  "80",
+  null,
+  true,
+  [80],
+  {},
+];
+const MINIMUM_VERSIONS = [
+  "1.0",
+  "v1.0.0",
+  "1.0.0+build",
+  "01.0.0",
+  "1.00.0",
+  "1.0.00",
+  "1.0.0-01",
+  "1.0.0-",
+  "1.0.0-rc.",
+  "1.0.0-rc.1",
+  "1.0.0-0",
+  "1.0.0-a_b",
+  " 1.0.0",
+  "1.0.0 ",
+  "",
+  "1",
+  "1.0.0.0",
+  "0.0.0",
+  "99999999999999999999.0.0",
+  "1.0.0-alpha-1.x",
+];
+const PORT_NAME_MUTATIONS = [
+  "add uppercase",
+  "uppercase first",
+  "trailing hyphen",
+  "leading digit",
+  "double hyphen",
+  "underscore",
+  "empty",
+  "leading hyphen",
+  "append digit",
+  "drop last",
+  "space",
+] as const;
+
+function mutatePortName(name: string, how: string): string {
+  switch (how) {
+    case "add uppercase":
+      return `${name}X`;
+    case "uppercase first":
+      return name.charAt(0).toUpperCase() + name.slice(1);
+    case "trailing hyphen":
+      return `${name}-`;
+    case "leading digit":
+      return `1${name}`;
+    case "double hyphen":
+      return `${name}--a`;
+    case "underscore":
+      return `${name}_a`;
+    case "empty":
+      return "";
+    case "leading hyphen":
+      return `-${name}`;
+    case "append digit":
+      return `${name}9`;
+    case "drop last":
+      return name.slice(0, -1);
+    default:
+      return `${name} a`;
+  }
+}
+
+const TOP_LEVEL_KEYS = [
+  "$schema",
+  "minimumVersion",
+  "worktreesFolder",
+  "ports",
+] as const;
+
+/**
+ * Applies one structure-aware edit to a valid config, so the result is often
+ * still valid and often just barely invalid. Returns a new object.
+ */
+export function drawConfigEdit(
+  tc: TestCase,
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...config };
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 7 }));
+  switch (kind) {
+    case 0: {
+      const key = tc.draw(gs.sampledFrom([...TOP_LEVEL_KEYS]));
+      copy[key] = tc.draw(gs.sampledFrom(WRONG_TYPE_VALUES));
+      return copy;
+    }
+    case 1: {
+      const ports = objectOrEmpty(copy["ports"]);
+      const names = Object.keys(ports);
+      const name = names.length === 0 ? "web" : tc.draw(gs.sampledFrom(names));
+      ports[name] = tc.draw(gs.sampledFrom(BAD_PORT_VALUES));
+      copy["ports"] = ports;
+      return copy;
+    }
+    case 2: {
+      const ports = objectOrEmpty(copy["ports"]);
+      const names = Object.keys(ports);
+      const name = names.length === 0 ? "web" : tc.draw(gs.sampledFrom(names));
+      const value = ports[name] ?? 3000;
+      delete ports[name];
+      const how = tc.draw(gs.sampledFrom([...PORT_NAME_MUTATIONS]));
+      ports[mutatePortName(name, how)] = value;
+      copy["ports"] = ports;
+      return copy;
+    }
+    case 3: {
+      const key = tc.draw(gs.sampledFrom([...TOP_LEVEL_KEYS]));
+      delete copy[key];
+      return copy;
+    }
+    case 4: {
+      copy["$schema"] = tc.draw(
+        gs.sampledFrom<unknown>(["./.weka/schema.json", "", 5, null, ["x"]]),
+      );
+      return copy;
+    }
+    case 5: {
+      copy["worktreesFolder"] = tc.draw(
+        gs.sampledFrom<unknown>(["", "a", "../x", " ", 0, null]),
+      );
+      return copy;
+    }
+    case 6: {
+      copy["minimumVersion"] = tc.draw(gs.sampledFrom(MINIMUM_VERSIONS));
+      return copy;
+    }
+    default: {
+      const extra = tc.draw(gs.fromRegex("[a-zA-Z]{1,6}", { fullmatch: true }));
+      copy[extra] = tc.draw(gs.sampledFrom(WRONG_TYPE_VALUES));
+      return copy;
+    }
+  }
+}
+
+/** A valid config with zero to three structure-aware edits applied. */
+export function editedWekaConfig(): gs.PrintableGenerator<
+  Record<string, unknown>
+> {
+  return gs.composite((tc) => {
+    let config = drawWekaConfig(tc);
+    const edits = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
+    for (let i = 0; i < edits; i++) config = drawConfigEdit(tc, config);
+    return config;
+  });
+}

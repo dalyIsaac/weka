@@ -1,8 +1,8 @@
 name: Release
 
-# Runs when a version bump (opened by `npm run release`) is merged to main, and
-# can be started by hand to retry. scripts/publish.mts does nothing if the
-# version in package.json has already been released.
+# Runs when a push to main changes the version in package.json (merging a PR
+# opened by `npm run release`), and can be started by hand to retry.
+# scripts/publish.mts does nothing if the version has already been released.
 on:
   push:
     branches: [main]
@@ -10,18 +10,46 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # push the tag and create the GitHub release
-  id-token: write # npm trusted publishing (OIDC) and provenance
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  release:
+  version-changed:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: compare
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          current="$(node -p 'require("./package.json").version')"
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            changed=true
+          elif previous="$(git show "$BEFORE:package.json" 2>/dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version' 2>/dev/null)"; then
+            [ "$previous" != "$current" ] && changed=true || changed=false
+            echo "version: $previous -> $current"
+          else
+            changed=true # no previous commit to compare with
+          fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
+
+  release:
+    needs: version-changed
+    if: needs.version-changed.outputs.changed == 'true'
+    runs-on: ubuntu-latest
     environment: npm
+    permissions:
+      contents: write # push the tag and create the GitHub release
+      id-token: write # npm trusted publishing (OIDC) and provenance
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

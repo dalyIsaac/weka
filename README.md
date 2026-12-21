@@ -1,5 +1,7 @@
 # weka
 
+<p align="center"><img src="assets/logo.svg" alt="A weka with laser eyes" width="480"></p>
+
 [![CI](https://github.com/dalyIsaac/weka/actions/workflows/ci.yml/badge.svg)](https://github.com/dalyIsaac/weka/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@dalyisaac/weka)](https://www.npmjs.com/package/@dalyisaac/weka)
 
@@ -29,12 +31,13 @@ This creates `weka.json` and a local copy of its schema, and sets up editors to 
 
 ## Commands
 
-`weka init` and `weka setup` are the only commands implemented so far.
+`weka init`, `weka setup` and `weka about` are the only commands implemented so far.
 The rest are placeholders that print a link to the issue that tracks them and exit with a non-zero code.
 
 | Command                    | What it does                                                     |
 | -------------------------- | ---------------------------------------------------------------- |
 | `init`                     | Create `weka.json` and the schema copy                           |
+| `about`                    | Print the logo and version                                       |
 | `setup`                    | Clone or adopt the primary clone and create its worktrees folder |
 | `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees                         |
 | `up`, `down`, `rebuild`    | Start, stop and rebuild a dev container                          |

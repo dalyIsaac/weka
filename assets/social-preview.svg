@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="t">
+  <title id="t">weka: a weka with laser eyes</title>
+  <defs>
+    <radialGradient id="bg" cx="55%" cy="45%" r="75%"><stop offset="0" stop-color="#2b3a2a"/><stop offset="1" stop-color="#11170f"/></radialGradient>
+    <linearGradient id="beam" gradientUnits="userSpaceOnUse" x1="800" y1="182" x2="400" y2="552"><stop offset="0" stop-color="#ffd0c0"/><stop offset="0.5" stop-color="#ff2a2a"/><stop offset="1" stop-color="#ff6a2a"/></linearGradient>
+    <radialGradient id="hit" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ffffff"/><stop offset="0.25" stop-color="#ffd860"/><stop offset="0.6" stop-color="#ff5a1a" stop-opacity="0.65"/><stop offset="1" stop-color="#ff2a00" stop-opacity="0"/></radialGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <path d="M0 538 Q140 512 300 530 T1280 518 V640 H0 Z" fill="#c9b81d"/>
+  <path d="M0 574 Q160 556 320 571 T1280 561 V640 H0 Z" fill="#a8981a"/>
+  <ellipse cx="400" cy="558" rx="70" ry="13" fill="#2a1f08" opacity="0.8"/>
+  <ellipse cx="400" cy="558" rx="42" ry="8" fill="#0e0a03"/>
+  <!-- Traced from the reference photo: GrabCut segmentation, smoothed into Bezier curves, with colours sampled from the photo. -->
+  <g transform="translate(740 151) scale(1.0) translate(-373 -99)">
+    <path d="M612,398 L596,440 L588,462" fill="none" stroke="#98403b" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M588,462 L548,480" fill="none" stroke="#98403b" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><path d="M590,464 L566,484" fill="none" stroke="#98403b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M590,464 L604,484" fill="none" stroke="#98403b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M642,396 L650,440 L652,464" fill="none" stroke="#98403b" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M652,464 L684,490" fill="none" stroke="#98403b" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><path d="M652,466 L664,490" fill="none" stroke="#98403b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M652,466 L634,486" fill="none" stroke="#98403b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path fill="#441d02" d="M411,118C406,123 405,130 408,133C411,136 423,134 427,135C431,136 431,128 432,140C433,152 431,191 431,204C431,217 432,215 433,220C434,225 434,226 439,232C444,238 448,246 461,259C474,272 508,298 518,310C528,322 519,324 522,328C525,332 532,327 538,331C544,335 552,348 559,354C566,360 570,358 577,367C584,376 596,400 604,407C612,414 622,409 628,408C634,407 634,403 637,403C640,403 640,407 643,408C646,409 649,411 652,408C655,405 654,395 660,391C666,387 676,390 686,386C696,382 708,372 720,367C732,362 748,356 756,354C764,352 756,350 765,355C774,360 800,378 813,384C826,390 838,391 844,394C850,397 850,401 852,402C854,403 856,404 856,401C856,398 860,391 854,383C848,375 827,362 817,352C807,342 800,328 794,322C788,316 786,321 782,315C778,309 780,302 769,286C758,270 727,233 713,220C699,207 693,210 687,206C681,202 684,199 678,196C672,193 664,194 654,189C644,184 628,172 617,167C606,162 596,164 587,162C578,160 578,156 566,154C554,152 530,157 517,150C504,143 497,121 491,114C485,107 485,108 481,106C477,104 472,101 465,100C458,99 445,98 436,101C427,104 416,113 411,118Z"/>
+    <path fill="#542200" d="M413,117C409,122 408,128 411,131C414,134 425,132 429,136C433,140 430,152 434,157C438,162 451,162 455,164C459,166 460,168 460,171C460,174 458,179 454,181C450,183 442,183 438,184C434,185 434,184 433,189C432,194 431,205 432,212C433,219 437,228 441,230C445,232 453,225 458,226C463,227 469,232 473,234C477,236 479,239 483,235C487,231 491,217 495,212C499,207 496,206 505,205C514,204 541,204 551,205C561,206 561,210 563,214C565,218 565,227 565,230C565,233 565,233 563,232C561,231 558,227 555,226C552,225 548,226 545,228C542,230 539,234 539,238C539,242 541,246 544,249C547,252 556,261 559,258C562,255 558,234 565,232C572,230 596,243 604,246C612,249 610,249 610,252C610,255 605,261 601,263C597,265 592,266 586,266C580,266 568,260 562,263C556,266 552,280 553,284C554,288 559,289 565,290C571,291 582,289 587,290C592,291 591,293 592,296C593,299 590,302 593,308C596,314 604,326 611,331C618,336 626,338 633,339C640,340 647,342 653,339C659,336 665,326 670,323C675,320 674,318 685,318C696,318 727,322 738,324C749,326 744,325 749,329C754,333 764,344 770,348C776,352 780,347 787,350C794,353 805,361 809,365C813,369 807,370 813,375C819,380 838,392 845,395C852,398 852,395 853,393C854,391 855,386 852,383C849,380 845,381 836,372C827,363 809,338 800,329C791,320 787,322 782,315C777,308 777,299 769,287C761,275 743,254 733,242C723,230 718,224 710,218C702,212 692,210 687,206C682,202 682,199 677,196C672,193 665,194 654,189C643,184 626,172 611,166C596,160 578,157 562,154C546,151 530,157 517,150C504,143 495,119 487,111C479,103 476,102 467,101C458,100 444,99 435,102C426,105 417,112 413,117Z"/>
+    <path fill="#7a513c" d="M508,151C508,154 508,160 511,163C514,166 522,165 529,169C536,173 546,183 555,188C564,193 576,195 585,199C594,203 599,211 606,212C613,213 620,208 625,207C630,206 631,207 636,209C641,211 644,211 653,217C662,223 680,238 690,244C700,250 705,245 716,251C727,257 750,272 758,282C766,292 762,303 764,310C766,317 769,320 773,324C777,328 783,334 788,337C793,340 800,340 802,339C804,338 803,334 800,330C797,326 787,322 782,315C777,308 773,296 769,290C765,284 762,285 757,278C752,271 746,258 738,248C730,238 718,225 710,218C702,211 692,210 687,206C682,202 682,199 677,196C672,193 665,194 654,189C643,184 626,172 611,166C596,160 578,157 562,154C546,151 522,148 513,148C504,148 508,148 508,151ZM414,119C412,122 413,123 416,123C419,123 426,120 431,120C436,120 443,118 449,123C455,128 458,145 467,147C476,149 496,140 502,136C508,132 502,130 500,126C498,122 493,115 487,111C481,107 472,101 462,100C452,99 438,101 430,104C422,107 416,116 414,119Z"/>
+    <path fill="#ca716b" d="M431,138C431,132 433,136 429,136C425,136 411,135 407,137C403,139 407,142 404,146C401,150 394,156 390,161C386,166 385,171 382,175C379,179 374,181 373,183C372,185 373,185 373,186C373,187 374,188 375,188C376,188 372,190 379,187C386,184 406,170 414,167C422,164 427,174 430,169C433,164 431,144 431,138Z"/>
+    <circle cx="433" cy="130" r="5.5" fill="#0d0805"/>
+    <circle cx="434.5" cy="128.5" r="1.6" fill="#fff" opacity="0.8"/>
+  </g>
+  <g filter="url(#glow)">
+    <path d="M802.2,184.3 L404.1,556.4 L395.9,547.6 L797.8,179.7 Z" fill="url(#beam)"/>
+    <path d="M800.7,182.7 L401.4,553.5 L398.6,550.5 L799.3,181.3 Z" fill="#fff0e8" opacity="0.95"/>
+    <circle cx="800" cy="182" r="6" fill="#ff3030"/><circle cx="800" cy="182" r="2.5" fill="#fff"/>
+  </g>
+  <ellipse cx="400" cy="552" rx="62" ry="40" fill="url(#hit)"/>
+  <g filter="url(#glow)">
+    <path d="M386,550 L357,545" stroke="#ff8a2a" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M388,547 L345,523" stroke="#ffe9a0" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M391,544 L369,517" stroke="#ff8a2a" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M396,542 L380,486" stroke="#ffe9a0" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M402,542 L410,501" stroke="#ff8a2a" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M407,544 L437,499" stroke="#ffe9a0" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M411,546 L438,528" stroke="#ff8a2a" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M414,549 L437,543" stroke="#ffe9a0" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M387,549 L371,544" stroke="#ff8a2a" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M400,542 L399,516" stroke="#ffe9a0" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M410,545 L422,531" stroke="#ff8a2a" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="348" cy="514" r="3.2" fill="#ffcf5a"/>
+    <circle cx="438" cy="500" r="2.6" fill="#ff8a2a"/>
+    <circle cx="376" cy="474" r="2.2" fill="#ffe9a0"/>
+    <circle cx="460" cy="526" r="3.4" fill="#7a5c1a"/>
+    <circle cx="330" cy="540" r="3" fill="#7a5c1a"/>
+    <circle cx="418" cy="468" r="2.4" fill="#ffcf5a"/>
+    <circle cx="392" cy="460" r="1.8" fill="#fff0c0"/>
+    <circle cx="474" cy="492" r="1.8" fill="#ff8a2a"/>
+  </g>
+  <ellipse cx="400" cy="552" rx="16" ry="9" fill="#fff"/>
+  <text x="70" y="250" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-weight="700" font-size="190" letter-spacing="-4" fill="#f4efe0">weka</text>
+  <text x="76" y="326" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-weight="600" font-size="66" letter-spacing="-1" fill="#c9b81d">dev containers</text>
+</svg>

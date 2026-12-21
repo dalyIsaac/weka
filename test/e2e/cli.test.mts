@@ -312,3 +312,21 @@ describe("the fixture repository", () => {
     assert.deepEqual(hashTree(FIXTURE_REPO), fixtureBefore);
   });
 });
+
+describe("weka about", () => {
+  it("prints the logo and version, with no colour codes when piped", () => {
+    const dir = track(makeTempDir());
+    const result = runCli(dir, ["about"]);
+    assert.equal(result.status, 0);
+    assert.ok(result.stdout.endsWith(`weka ${packageVersion()}\n`));
+    assert.ok(!result.stdout.includes("\u001b["));
+  });
+
+  it("prints a different logo with --laser", () => {
+    const dir = track(makeTempDir());
+    const plain = runCli(dir, ["about"]);
+    const laser = runCli(dir, ["about", "--laser"]);
+    assert.equal(laser.status, 0);
+    assert.notEqual(laser.stdout, plain.stdout);
+  });
+});

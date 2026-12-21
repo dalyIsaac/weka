@@ -32,6 +32,7 @@ const VOCABULARY: string[] = [
   "--",
   "-",
   "--nope",
+  "--laser",
   "",
 ];
 
@@ -52,7 +53,8 @@ function asksForHelp(args: readonly string[]): boolean {
 /**
  * Exit 0 happens only for the root help, the version, or a known command
  * (or alias) asking for its own help. init can't succeed here: the temporary
- * directory is not a git repository.
+ * directory is not a git repository. about needs no repository, so it also
+ * succeeds with no arguments or only its own flags.
  */
 function expectsSuccess(args: readonly string[]): boolean {
   const [first, ...rest] = args;
@@ -60,6 +62,7 @@ function expectsSuccess(args: readonly string[]): boolean {
   if (HELP_FLAGS.has(first) || first === "-v" || first === "--version") {
     return true;
   }
+  if (first === "about" && rest.every((arg) => arg === "--laser")) return true;
   return findCommand(first) !== undefined && asksForHelp(rest);
 }
 
@@ -170,9 +173,11 @@ describe("minimum version", () => {
   });
 
   it("refuses every command except init exactly when the running version is older", () => {
-    // setup also checks prerequisites, and has end-to-end tests of its own.
+    // setup also checks prerequisites, and has end-to-end tests of its own. about reads no weka.json.
     const names = namesOf(
-      COMMANDS.filter((c) => c.name !== "init" && c.name !== "setup"),
+      COMMANDS.filter(
+        (c) => c.name !== "init" && c.name !== "setup" && c.name !== "about",
+      ),
     );
     hegel.test(
       (tc) => {

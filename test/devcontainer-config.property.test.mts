@@ -70,6 +70,12 @@ function declaresCompose(section: Record<string, unknown>): boolean {
   );
 }
 
+/** Whether a `key=value` label (or a bare key) names one of weka's label keys. */
+function isWekaLabelValue(entry: string): boolean {
+  const key = entry.split("=")[0] ?? "";
+  return key === LABEL_REPO || key === LABEL_WORKTREE;
+}
+
 /** Env keys in weka's port namespace, which only weka may set. */
 function isWekaPortKey(key: string): boolean {
   return key.startsWith("WEKA_PORT_") || key.startsWith("WEKA_HOST_PORT_");
@@ -250,7 +256,8 @@ describe("generateDevcontainer properties", () => {
         // Compose configs have no runArgs; the value is passed through.
         if (composeOverride !== undefined) return;
         const name = containerName(input.repo, input.worktree);
-        assert.deepEqual(strings(out["runArgs"]), [
+        const runArgs = strings(out["runArgs"]);
+        assert.deepEqual(runArgs, [
           ...keptRunArgs,
           "--name",
           name,
@@ -259,6 +266,29 @@ describe("generateDevcontainer properties", () => {
           "--label",
           `${LABEL_WORKTREE}=${input.worktree}`,
         ]);
+        // No user -l for a weka key survives, in either spelling.
+        for (let i = 0; i < runArgs.length; i++) {
+          const arg = defined(runArgs[i]);
+          if (arg === "-l") {
+            assert.equal(
+              isWekaLabelValue(runArgs[i + 1] ?? ""),
+              false,
+              "user -l for a weka key",
+            );
+          }
+          if (arg.startsWith("-l") && !arg.startsWith("--")) {
+            assert.equal(isWekaLabelValue(arg.slice(2)), false, arg);
+          }
+        }
+        // Every --name and --label is followed by a value, never by a flag.
+        runArgs.forEach((arg, i) => {
+          if (arg !== "--name" && arg !== "--label") return;
+          const next = runArgs[i + 1];
+          assert.ok(
+            next !== undefined && !next.startsWith("-"),
+            `${arg} without a value`,
+          );
+        });
       },
       { testCases: 300 },
     );

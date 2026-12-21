@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   utimesSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import {
+  breakStaleLock,
   heldPorts,
   isPortFree,
   readRegistry,
@@ -256,6 +258,79 @@ describe("withLock", () => {
         writeFileSync(join(lock, "owner"), "someone-else");
       });
       assert.equal(readFileSync(join(lock, "owner"), "utf8"), "someone-else");
+    });
+  });
+
+  it("breaks a stale lock exactly once when several callers race for it", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      mkdirSync(lock);
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(lock, old, old);
+      let active = 0;
+      let max = 0;
+      await Promise.all(
+        Array.from({ length: 6 }, () =>
+          withLock(lock, async () => {
+            active++;
+            max = Math.max(max, active);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            active--;
+          }),
+        ),
+      );
+      assert.equal(max, 1);
+      assert.equal(existsSync(lock), false);
+    });
+  });
+
+  it("leaves no .stale-* folders behind after recovering a stale lock", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      mkdirSync(lock);
+      writeFileSync(join(lock, "owner"), "dead-process");
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(lock, old, old);
+      await Promise.all(
+        Array.from({ length: 4 }, () => withLock(lock, async () => {})),
+      );
+      assert.deepEqual(
+        readdirSync(dir).filter((name) => name.includes(".stale-")),
+        [],
+      );
+    });
+  });
+
+  it("does not delete a folder whose owner differs from the one observed", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      mkdirSync(lock);
+      writeFileSync(join(lock, "owner"), "live-holder");
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(lock, old, old);
+      breakStaleLock(lock, "token-seen-before-the-takeover");
+      assert.equal(existsSync(lock), true);
+      assert.equal(readFileSync(join(lock, "owner"), "utf8"), "live-holder");
+      assert.deepEqual(
+        readdirSync(dir).filter((name) => name.includes(".stale-")),
+        [],
+      );
+    });
+  });
+
+  it("deletes a stale folder whose owner is still the one observed", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      mkdirSync(lock);
+      writeFileSync(join(lock, "owner"), "dead-process");
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(lock, old, old);
+      breakStaleLock(lock, "dead-process");
+      assert.equal(existsSync(lock), false);
+      assert.deepEqual(
+        readdirSync(dir).filter((name) => name.includes(".stale-")),
+        [],
+      );
     });
   });
 });

@@ -201,6 +201,53 @@ function isStale(lockDir: string): boolean {
   }
 }
 
+/** The owner token in a lock folder, or undefined when there is none (or it can't be read). */
+function readOwner(lockDir: string): string | undefined {
+  try {
+    return readFileSync(join(lockDir, OWNER_FILE), "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Breaks a lock that looked stale. The folder is moved aside with a rename,
+ * which is atomic: if another process already moved or removed it, the rename
+ * fails and the caller simply retries. Once moved, the folder is only deleted
+ * if it still carries `observedOwner` and is still stale. Otherwise it was a
+ * live lock someone else had just taken, so it is put back.
+ */
+export function breakStaleLock(
+  lockDir: string,
+  observedOwner: string | undefined,
+): void {
+  const parked = `${lockDir}.stale-${randomUUID()}`;
+  try {
+    renameSync(lockDir, parked);
+  } catch {
+    // Already moved or removed by someone else; the caller retries.
+    return;
+  }
+  if (readOwner(parked) === observedOwner && isStale(parked)) {
+    try {
+      rmSync(parked, { recursive: true, force: true });
+    } catch {
+      // Left behind in the state folder; harmless, and the lock itself is free.
+    }
+    return;
+  }
+  try {
+    renameSync(parked, lockDir);
+  } catch {
+    // Someone has taken the lock again; this copy of the live lock can't go back.
+    try {
+      rmSync(parked, { recursive: true, force: true });
+    } catch {
+      // Nothing more to do.
+    }
+  }
+}
+
 /** Creates the lock folder and records our token in it. Returns the token. Waits and retries until the deadline. */
 async function acquireLock(lockDir: string, deadline: number): Promise<string> {
   const token = randomUUID();
@@ -208,13 +255,7 @@ async function acquireLock(lockDir: string, deadline: number): Promise<string> {
     mkdirSync(lockDir);
   } catch (error) {
     if (errnoCode(error) !== "EEXIST") throw error;
-    if (isStale(lockDir)) {
-      try {
-        rmSync(lockDir, { recursive: true, force: true });
-      } catch {
-        // Failed to break it; the wait below retries under the same deadline.
-      }
-    }
+    if (isStale(lockDir)) breakStaleLock(lockDir, readOwner(lockDir));
     if (Date.now() > deadline) {
       throw new Error(
         `timed out waiting for the lock ${lockDir}; if no other weka is running, delete that folder`,

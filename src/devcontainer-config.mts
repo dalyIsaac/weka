@@ -117,31 +117,37 @@ function isWekaPortEnv(key: string): boolean {
 
 /**
  * Drops the `--name` and weka-label flags from a user's runArgs, each with its
- * value, and keeps every other arg in order.
+ * value, and keeps every other arg in order. A flag that takes a value only
+ * takes the next token when that token isn't a flag; a dangling flag is dropped
+ * alone, so it never swallows the flag after it.
  */
 function withoutWekaRunArgs(args: unknown[]): unknown[] {
   const kept: unknown[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--name") {
-      i++;
+    if (typeof arg !== "string") {
+      kept.push(arg);
       continue;
     }
-    if (typeof arg === "string" && arg.startsWith("--name=")) continue;
-    if (arg === "--label") {
+    if (arg === "--name" || arg === "--label" || arg === "-l") {
       const next = args[i + 1];
-      if (typeof next === "string" && isWekaLabel(next)) {
+      const hasValue = typeof next === "string" && !next.startsWith("-");
+      if (!hasValue) continue;
+      if (arg === "--name" || isWekaLabel(next)) {
         i++;
         continue;
       }
+      kept.push(arg);
+      continue;
     }
+    if (arg.startsWith("--name=")) continue;
     if (
-      typeof arg === "string" &&
       arg.startsWith("--label=") &&
       isWekaLabel(arg.slice("--label=".length))
     ) {
       continue;
     }
+    if (arg.startsWith("-l") && isWekaLabel(arg.slice("-l".length))) continue;
     kept.push(arg);
   }
   return kept;

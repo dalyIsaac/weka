@@ -70,24 +70,43 @@ export function drawDevcontainer(tc: TestCase): Record<string, unknown> {
   return out;
 }
 
-/** Run args weka replaces: `--name` and its own labels, in each spelling. */
-const WEKA_RUN_ARG_CHUNKS: string[][] = [
-  ["--name", "x"],
-  ["--name=x"],
-  ["--name", "my-name"],
-  ["--label", "weka.worktree=bad"],
-  ["--label", "weka.repo=bad"],
-  ["--label=weka.worktree=bad"],
+/** A piece of a user's runArgs: its tokens, and whether they must survive. */
+interface RunArgChunk {
+  args: string[];
+  kept: boolean;
+}
+
+/**
+ * Run args weka replaces: `--name` and its own labels, in each spelling, plus
+ * dangling flags (last, or followed by another flag) that weka must drop.
+ */
+const WEKA_RUN_ARG_CHUNKS: RunArgChunk[] = [
+  { args: ["--name", "x"], kept: false },
+  { args: ["--name=x"], kept: false },
+  { args: ["--name", "my-name"], kept: false },
+  { args: ["--name"], kept: false },
+  { args: ["--label", "weka.worktree=bad"], kept: false },
+  { args: ["--label", "weka.repo=bad"], kept: false },
+  { args: ["--label=weka.worktree=bad"], kept: false },
+  { args: ["--label", "weka.repo=x"], kept: false },
+  { args: ["-l", "weka.repo=x"], kept: false },
+  { args: ["-l", "weka.worktree=bad"], kept: false },
+  { args: ["-lweka.worktree=x"], kept: false },
+  { args: ["--label=weka.repo=x"], kept: false },
+  { args: ["--label"], kept: false },
+  { args: ["-l"], kept: false },
+  { args: ["--label", "--label", "weka.repo=bad"], kept: false },
 ];
 
 /** Run args that must survive, including labels and bare flags that look like weka's. */
-const USER_RUN_ARG_CHUNKS: string[][] = [
-  ["--rm"],
-  ["--cap-add", "SYS_PTRACE"],
-  ["--label", "team=core"],
-  ["--label", "weka.other=1"],
-  ["--label"],
-  ["--env", "A=1"],
+const USER_RUN_ARG_CHUNKS: RunArgChunk[] = [
+  { args: ["--rm"], kept: true },
+  { args: ["--cap-add", "SYS_PTRACE"], kept: true },
+  { args: ["--label", "team=core"], kept: true },
+  { args: ["--label", "weka.other=1"], kept: true },
+  { args: ["-l", "team=core"], kept: true },
+  { args: ["-lweka.other=1"], kept: true },
+  { args: ["--env", "A=1"], kept: true },
 ];
 
 /**
@@ -95,14 +114,15 @@ const USER_RUN_ARG_CHUNKS: string[][] = [
  * (`kept`) in their original order.
  */
 export function drawRunArgs(tc: TestCase): { args: string[]; kept: string[] } {
-  const chunks = [
-    ...WEKA_RUN_ARG_CHUNKS.map((chunk) => ({ chunk, kept: false })),
-    ...USER_RUN_ARG_CHUNKS.map((chunk) => ({ chunk, kept: true })),
-  ];
-  const picks = tc.draw(gs.arrays(gs.sampledFrom(chunks), { maxSize: 6 }));
+  const picks = tc.draw(
+    gs.arrays(
+      gs.sampledFrom([...WEKA_RUN_ARG_CHUNKS, ...USER_RUN_ARG_CHUNKS]),
+      { maxSize: 6 },
+    ),
+  );
   return {
-    args: picks.flatMap((pick) => pick.chunk),
-    kept: picks.filter((pick) => pick.kept).flatMap((pick) => pick.chunk),
+    args: picks.flatMap((pick) => pick.args),
+    kept: picks.filter((pick) => pick.kept).flatMap((pick) => pick.args),
   };
 }
 

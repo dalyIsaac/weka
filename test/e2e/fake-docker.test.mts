@@ -7,6 +7,11 @@ import { describe, it } from "node:test";
 import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
 import { makeTempDir, removeDir, writeText } from "./helpers.mts";
 
+/** Wraps one argument in double quotes for cmd.exe, so paths with spaces survive. */
+function quoteForCmd(arg: string): string {
+  return `"${arg}"`;
+}
+
 /** Runs the launcher for `tool` from the fake's bin directory. */
 function run(
   fake: FakeDocker,
@@ -18,10 +23,20 @@ function run(
     fake.binDir,
     process.platform === "win32" ? `${tool}.cmd` : tool,
   );
+  const env = options.env ?? fake.env();
+  if (process.platform === "win32") {
+    // With shell: true, Node joins the command and arguments with spaces, so quote each one.
+    const command = [launcher, ...args].map(quoteForCmd).join(" ");
+    return spawnSync(command, {
+      encoding: "utf8",
+      shell: true,
+      env,
+      cwd: options.cwd,
+    });
+  }
   return spawnSync(launcher, args, {
     encoding: "utf8",
-    shell: process.platform === "win32",
-    env: options.env ?? fake.env(),
+    env,
     cwd: options.cwd,
   });
 }
@@ -57,11 +72,38 @@ describe("fake docker and devcontainer", () => {
       assert.equal(run(fake, "docker", ["info"]).status, 0);
 
       const down = run(fake, "docker", ["info"], {
-        env: fake.env({ ...process.env, WEKA_FAKE_DOCKER_DOWN: "1" }),
+        env: fake.env(process.env, { WEKA_FAKE_DOCKER_DOWN: "1" }),
       });
       assert.equal(down.status, 1);
       assert.match(down.stderr, /Cannot connect to the Docker daemon/);
     } finally {
+      fake.remove();
+    }
+  });
+
+  it("makes every docker call and devcontainer up fail when the daemon is down, except the version checks", () => {
+    const fake = makeFakeDocker();
+    const ws = workspace('{"name": "weka-test-down"}');
+    try {
+      const env = fake.env(process.env, { WEKA_FAKE_DOCKER_DOWN: "1" });
+
+      for (const args of [["ps"], ["ps", "-a"], ["stop", "x"], ["rm", "x"]]) {
+        const result = run(fake, "docker", args, { env });
+        assert.equal(result.status, 1, `docker ${args.join(" ")}`);
+        assert.match(result.stderr, /Cannot connect to the Docker daemon/);
+      }
+
+      const up = run(fake, "devcontainer", ["up", "--workspace-folder", ws], {
+        env,
+      });
+      assert.equal(up.status, 1);
+      assert.match(up.stderr, /Cannot connect to the Docker daemon/);
+      assert.deepEqual(fake.state().containers, []);
+
+      assert.equal(run(fake, "docker", ["--version"], { env }).status, 0);
+      assert.equal(run(fake, "devcontainer", ["--version"], { env }).status, 0);
+    } finally {
+      removeDir(ws);
       fake.remove();
     }
   });
@@ -130,6 +172,57 @@ describe("fake docker and devcontainer", () => {
     }
   });
 
+  it("fails docker rm, stop and start for a missing container, but still handles the others", () => {
+    const fake = makeFakeDocker();
+    const ws = workspace('{"name": "weka-test-missing"}');
+    try {
+      assert.equal(
+        run(fake, "devcontainer", ["up", "--workspace-folder", ws]).status,
+        0,
+      );
+
+      const rm = run(fake, "docker", ["rm", "-f", "nope", "weka-test-missing"]);
+      assert.equal(rm.status, 1);
+      assert.match(
+        rm.stderr,
+        /Error response from daemon: No such container: nope/,
+      );
+      assert.deepEqual(fake.state().containers, []);
+
+      for (const sub of ["stop", "start"]) {
+        const result = run(fake, "docker", [sub, "nope"]);
+        assert.equal(result.status, 1, sub);
+        assert.match(
+          result.stderr,
+          /Error response from daemon: No such container: nope/,
+        );
+      }
+
+      assert.equal(run(fake, "docker", ["frobnicate", "nope"]).status, 0);
+    } finally {
+      removeDir(ws);
+      fake.remove();
+    }
+  });
+
+  it("strips inherited WEKA_FAKE_* variables in env()", () => {
+    const fake = makeFakeDocker();
+    try {
+      const env = fake.env({
+        ...process.env,
+        WEKA_FAKE_DOCKER_DOWN: "1",
+        WEKA_FAKE_FAIL: "docker:info",
+      });
+      assert.equal(env.WEKA_FAKE_DOCKER_DOWN, undefined);
+      assert.equal(env.WEKA_FAKE_FAIL, undefined);
+      assert.equal(env.WEKA_FAKE_DOCKER_DIR, fake.dataDir);
+
+      assert.equal(run(fake, "docker", ["info"], { env }).status, 0);
+    } finally {
+      fake.remove();
+    }
+  });
+
   it("fails the call named in WEKA_FAKE_FAIL", () => {
     const fake = makeFakeDocker();
     const ws = workspace('{"name": "weka-test-fail"}');
@@ -139,7 +232,7 @@ describe("fake docker and devcontainer", () => {
         "devcontainer",
         ["up", "--workspace-folder", ws],
         {
-          env: fake.env({ ...process.env, WEKA_FAKE_FAIL: "devcontainer:up" }),
+          env: fake.env(process.env, { WEKA_FAKE_FAIL: "devcontainer:up" }),
         },
       );
       assert.equal(failing.status, 1);
@@ -149,7 +242,7 @@ describe("fake docker and devcontainer", () => {
       // A different subcommand is unaffected by the same variable.
       assert.equal(
         run(fake, "docker", ["info"], {
-          env: fake.env({ ...process.env, WEKA_FAKE_FAIL: "devcontainer:up" }),
+          env: fake.env(process.env, { WEKA_FAKE_FAIL: "devcontainer:up" }),
         }).status,
         0,
       );

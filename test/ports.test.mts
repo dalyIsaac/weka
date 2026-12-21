@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -11,6 +17,7 @@ import { z } from "zod";
 import {
   heldPorts,
   isPortFree,
+  readRegistry,
   registryPath,
   releasePorts,
   reservePorts,
@@ -116,6 +123,30 @@ describe("reservePorts", () => {
     });
   });
 
+  it("checks a port held for a dropped name before giving it to another name", async () => {
+    await withTempDirAsync(async (dir) => {
+      const key = { repo: "/r", worktree: "a" };
+      const [held] = Object.values(
+        await reservePorts(key, { web: 3000 }, { dir, range: RANGE }),
+      );
+      const port = defined(held);
+      // `web` is dropped and only `port` is left in range; something else is listening on it.
+      await assert.rejects(
+        reservePorts(
+          key,
+          { admin: 4000 },
+          {
+            dir,
+            range: { min: port, max: port },
+            isFree: async () => false,
+          },
+        ),
+        /no free host port/,
+      );
+      assert.deepEqual(heldPorts(key, { dir }), { web: port });
+    });
+  });
+
   it("reports a corrupt registry instead of overwriting it", async () => {
     await withTempDirAsync(async (dir) => {
       mkdirSync(dir, { recursive: true });
@@ -164,6 +195,12 @@ describe("reservePorts", () => {
         ports.length,
         "a port was handed out twice",
       );
+      const saved = new Set(
+        readRegistry(registryPath(dir)).map((entry) => entry.hostPort),
+      );
+      for (const port of ports) {
+        assert.ok(saved.has(port), `port ${port} is missing from the registry`);
+      }
     });
   });
 });
@@ -198,6 +235,27 @@ describe("withLock", () => {
         /boom/,
       );
       assert.equal(await withLock(lock, async () => "ok"), "ok");
+    });
+  });
+
+  it("recovers a stale lock left by a process that died", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      mkdirSync(lock);
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(lock, old, old);
+      assert.equal(await withLock(lock, async () => "ok"), "ok");
+      assert.equal(existsSync(lock), false);
+    });
+  });
+
+  it("does not delete a lock that another holder now owns", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      await withLock(lock, async () => {
+        writeFileSync(join(lock, "owner"), "someone-else");
+      });
+      assert.equal(readFileSync(join(lock, "owner"), "utf8"), "someone-else");
     });
   });
 });

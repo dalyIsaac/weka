@@ -70,6 +70,42 @@ export function drawDevcontainer(tc: TestCase): Record<string, unknown> {
   return out;
 }
 
+/** Run args weka replaces: `--name` and its own labels, in each spelling. */
+const WEKA_RUN_ARG_CHUNKS: string[][] = [
+  ["--name", "x"],
+  ["--name=x"],
+  ["--name", "my-name"],
+  ["--label", "weka.worktree=bad"],
+  ["--label", "weka.repo=bad"],
+  ["--label=weka.worktree=bad"],
+];
+
+/** Run args that must survive, including labels and bare flags that look like weka's. */
+const USER_RUN_ARG_CHUNKS: string[][] = [
+  ["--rm"],
+  ["--cap-add", "SYS_PTRACE"],
+  ["--label", "team=core"],
+  ["--label", "weka.other=1"],
+  ["--label"],
+  ["--env", "A=1"],
+];
+
+/**
+ * Draws a user's runArgs as a flat list, with the args that must survive
+ * (`kept`) in their original order.
+ */
+export function drawRunArgs(tc: TestCase): { args: string[]; kept: string[] } {
+  const chunks = [
+    ...WEKA_RUN_ARG_CHUNKS.map((chunk) => ({ chunk, kept: false })),
+    ...USER_RUN_ARG_CHUNKS.map((chunk) => ({ chunk, kept: true })),
+  ];
+  const picks = tc.draw(gs.arrays(gs.sampledFrom(chunks), { maxSize: 6 }));
+  return {
+    args: picks.flatMap((pick) => pick.chunk),
+    kept: picks.filter((pick) => pick.kept).flatMap((pick) => pick.chunk),
+  };
+}
+
 /** A valid weka.json value (never with duplicate port numbers). */
 export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
   const config: Record<string, unknown> = {

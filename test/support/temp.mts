@@ -44,6 +44,10 @@ export async function withTempDirAsync<T>(
   try {
     return await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Cleanup failures must not replace the result or error of fn.
+    }
   }
 }

@@ -46,8 +46,14 @@ export interface FakeDocker {
   binDir: string;
   /** Holds calls.jsonl and state.json. */
   dataDir: string;
-  /** A copy of base with binDir first on PATH and WEKA_FAKE_DOCKER_DIR set. */
-  env(base?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+  /**
+   * A copy of base with binDir first on PATH and WEKA_FAKE_DOCKER_DIR set.
+   * Any WEKA_FAKE_* keys in base are removed first, then `overrides` is added.
+   */
+  env(
+    base?: NodeJS.ProcessEnv,
+    overrides?: Record<string, string>,
+  ): NodeJS.ProcessEnv;
   /** Every recorded invocation, oldest first. */
   calls(): FakeCall[];
   /** The containers as the fake daemon currently sees them. */
@@ -87,8 +93,13 @@ export function makeFakeDocker(): FakeDocker {
   return {
     binDir,
     dataDir,
-    env(base = process.env) {
+    env(base = process.env, overrides = {}) {
       const env: NodeJS.ProcessEnv = { ...base };
+      // A developer's exported WEKA_FAKE_* must not change test outcomes.
+      for (const key of Object.keys(env)) {
+        if (key.startsWith("WEKA_FAKE_")) delete env[key];
+      }
+      Object.assign(env, overrides);
       // Windows may spell the variable "Path"; drop every casing before setting PATH.
       const rest: string[] = [];
       for (const key of Object.keys(env)) {

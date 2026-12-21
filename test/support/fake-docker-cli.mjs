@@ -7,13 +7,15 @@
 // Environment:
 //   WEKA_FAKE_DOCKER_DIR   Directory for calls.jsonl and state.json. Created if
 //                          missing. Required: exits 2 when unset.
-//   WEKA_FAKE_DOCKER_DOWN  "1" makes every `docker info` fail, as if the daemon
-//                          is not running.
+//   WEKA_FAKE_DOCKER_DOWN  "1" makes every `docker` subcommand except
+//                          `--version`, and `devcontainer up`, fail as if the
+//                          daemon is not running.
 //   WEKA_FAKE_FAIL         "<tool>:<first arg>", e.g. "devcontainer:up". A
 //                          matching call prints "fake failure" and exits 1.
 //
 // Each invocation is appended to calls.jsonl as {"tool","args","cwd"}.
 // Containers live in state.json as {"containers":[{"id","name","labels","running"}]}.
+// stop, start and rm exit 1 for a name or id that does not exist.
 // Unknown subcommands exit 0 silently.
 
 import { randomBytes } from "node:crypto";
@@ -22,6 +24,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -41,6 +44,18 @@ appendFileSync(
   `${JSON.stringify({ tool, args, cwd: process.cwd() })}\n`,
 );
 
+/** True when the fake daemon is down for this call. */
+function daemonIsDown(name, sub) {
+  if (process.env.WEKA_FAKE_DOCKER_DOWN !== "1") return false;
+  if (name === "docker") return sub !== "--version";
+  return name === "devcontainer" && sub === "up";
+}
+
+if (daemonIsDown(tool, args[0])) {
+  console.error("Cannot connect to the Docker daemon");
+  process.exit(1);
+}
+
 if (process.env.WEKA_FAKE_FAIL === `${tool}:${args[0]}`) {
   console.error("fake failure");
   process.exit(1);
@@ -51,13 +66,35 @@ function loadState() {
   return JSON.parse(readFileSync(stateFile, "utf8"));
 }
 
+/** Writes to a per-process temporary file, then renames it over state.json. */
 function saveState(state) {
-  writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  const tmpFile = join(dir, `state.json.${process.pid}.tmp`);
+  writeFileSync(tmpFile, JSON.stringify(state, null, 2));
+  renameSync(tmpFile, stateFile);
 }
 
-/** The positional arguments (anything that is not a flag). */
-function positionals(rest) {
-  return rest.filter((arg) => !arg.startsWith("-"));
+/** Options that take a value, so that value is not read as a container name. */
+const VALUE_FLAGS = new Set(["-t", "--time", "-s", "--signal"]);
+
+/** The container names or ids in `rest`: positional arguments, skipping flag values. */
+function targets(rest) {
+  const names = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (VALUE_FLAGS.has(rest[i])) i++;
+    else if (!rest[i].startsWith("-")) names.push(rest[i]);
+  }
+  return names;
+}
+
+/** Prints the daemon's error for a missing container and returns the exit code. */
+function noSuchContainer(ref) {
+  console.error(`Error response from daemon: No such container: ${ref}`);
+  return 1;
+}
+
+/** The container with this name or id, or undefined. */
+function findContainer(state, ref) {
+  return state.containers.find((c) => c.name === ref || c.id === ref);
 }
 
 /** The value after `flag` in `list`, or undefined. */
@@ -79,10 +116,6 @@ function docker(sub, rest) {
       console.log("Docker version 0.0.0-fake");
       return 0;
     case "info":
-      if (process.env.WEKA_FAKE_DOCKER_DOWN === "1") {
-        console.error("Cannot connect to the Docker daemon");
-        return 1;
-      }
       if (rest.includes("--format")) console.log("linux 0.0.0-fake");
       return 0;
     case "ps": {
@@ -111,28 +144,30 @@ function docker(sub, rest) {
     }
     case "stop":
     case "start": {
-      const targets = positionals(rest);
       const state = loadState();
-      for (const container of state.containers) {
-        if (
-          targets.includes(container.name) ||
-          targets.includes(container.id)
-        ) {
-          container.running = sub === "start";
-        }
+      let status = 0;
+      for (const ref of targets(rest)) {
+        const container = findContainer(state, ref);
+        if (container) container.running = sub === "start";
+        else status = noSuchContainer(ref);
       }
       saveState(state);
-      return 0;
+      return status;
     }
     case "rm": {
-      const targets = positionals(rest);
       const state = loadState();
-      state.containers = state.containers.filter(
-        (container) =>
-          !targets.includes(container.name) && !targets.includes(container.id),
-      );
+      let status = 0;
+      for (const ref of targets(rest)) {
+        if (!findContainer(state, ref)) {
+          status = noSuchContainer(ref);
+          continue;
+        }
+        state.containers = state.containers.filter(
+          (c) => c.name !== ref && c.id !== ref,
+        );
+      }
       saveState(state);
-      return 0;
+      return status;
     }
     default:
       return 0;

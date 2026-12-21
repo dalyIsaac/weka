@@ -4,6 +4,8 @@ import { shortHash, slugify } from "./names.mts";
 export const LABEL_REPO = "weka.repo";
 export const LABEL_WORKTREE = "weka.worktree";
 
+const WEKA_LABELS = new Set<string>([LABEL_REPO, LABEL_WORKTREE]);
+
 export interface PortMapping {
   /** The port the dev container listens on. */
   container: number;
@@ -36,9 +38,18 @@ export interface Generated {
 /** The file name weka gives the Compose override, written beside the generated devcontainer.json. */
 export const COMPOSE_OVERRIDE_FILE = "weka.compose.override.yml";
 
-/** The name of the container (and Compose project) for a worktree. It can't collide with another repository's, because the repository's path is hashed in. */
+/** The name of the container for a worktree. It can't collide with another repository's, because the repository's path is hashed in. */
 export function containerName(repo: string, worktree: string): string {
   return `weka-${shortHash(repo)}-${slugify(worktree)}`;
+}
+
+/**
+ * The Compose project name for a worktree: lowercase letters, digits, `-` and
+ * `_`. The hash of the container name keeps it unique per worktree.
+ */
+export function composeProjectName(repo: string, worktree: string): string {
+  const name = containerName(repo, worktree);
+  return `${name.toLowerCase().replace(/[^a-z0-9]/g, "-")}-${shortHash(name)}`;
 }
 
 /** `WEB_APP` for `web-app`. */
@@ -60,6 +71,12 @@ function mountString(source: string, target: string): string {
 function asArray(value: unknown): unknown[] {
   if (value === undefined) return [];
   return Array.isArray(value) ? value : [value];
+}
+
+function isStringList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
 }
 
 /** `base` then each of `extra` that isn't already in it. Entries are compared by their JSON. */
@@ -86,6 +103,50 @@ function yamlString(value: string): string {
   return JSON.stringify(value);
 }
 
+/** Whether a `key=value` label (or a bare key) is one weka sets itself. */
+function isWekaLabel(entry: string): boolean {
+  const equals = entry.indexOf("=");
+  const key = equals === -1 ? entry : entry.slice(0, equals);
+  return WEKA_LABELS.has(key);
+}
+
+/** Environment keys in weka's port namespace. weka alone sets these. */
+function isWekaPortEnv(key: string): boolean {
+  return key.startsWith("WEKA_PORT_") || key.startsWith("WEKA_HOST_PORT_");
+}
+
+/**
+ * Drops the `--name` and weka-label flags from a user's runArgs, each with its
+ * value, and keeps every other arg in order.
+ */
+function withoutWekaRunArgs(args: unknown[]): unknown[] {
+  const kept: unknown[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--name") {
+      i++;
+      continue;
+    }
+    if (typeof arg === "string" && arg.startsWith("--name=")) continue;
+    if (arg === "--label") {
+      const next = args[i + 1];
+      if (typeof next === "string" && isWekaLabel(next)) {
+        i++;
+        continue;
+      }
+    }
+    if (
+      typeof arg === "string" &&
+      arg.startsWith("--label=") &&
+      isWekaLabel(arg.slice("--label=".length))
+    ) {
+      continue;
+    }
+    kept.push(arg);
+  }
+  return kept;
+}
+
 /**
  * Builds a worktree's `.devcontainer/devcontainer.json` from the `devcontainer`
  * section plus the fields weka owns. weka's values always win over the
@@ -100,7 +161,9 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     [LABEL_REPO]: shortHash(input.repo),
     [LABEL_WORKTREE]: input.worktree,
   };
-  const isCompose = user["dockerComposeFile"] !== undefined;
+  const composeFiles = user["dockerComposeFile"];
+  const isCompose =
+    typeof composeFiles === "string" || isStringList(composeFiles);
 
   const workspace = `/workspaces/${slugify(input.worktree)}`;
   const gitTarget = containerPath(input.gitCommonDir);
@@ -117,8 +180,11 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     (mapping) => `${mapping.host}:${mapping.container}`,
   );
 
+  const userEnv = Object.entries(asRecord(user["containerEnv"])).filter(
+    ([key]) => !isWekaPortEnv(key),
+  );
   const containerEnvOut: Record<string, unknown> = {
-    ...asRecord(user["containerEnv"]),
+    ...Object.fromEntries(userEnv),
     ...containerEnv,
   };
   const result: Record<string, unknown> = {
@@ -130,9 +196,10 @@ export function generateDevcontainer(input: GenerateInput): Generated {
   if (Object.keys(containerEnvOut).length === 0) {
     delete result["containerEnv"];
   }
-
   // weka owns the published ports; the non-Compose branch sets them again below.
   delete result["appPort"];
+  // weka owns the workspace mount too: the Compose service mounts it instead.
+  if (isCompose) delete result["workspaceMount"];
   let composeOverride: string | undefined;
   if (isCompose) {
     const service = user["service"];
@@ -141,17 +208,20 @@ export function generateDevcontainer(input: GenerateInput): Generated {
         "a Compose-based devcontainer needs a 'service' (the service weka publishes ports on)",
       );
     }
-    result["dockerComposeFile"] = mergeArrays(
-      asArray(user["dockerComposeFile"]),
-      [COMPOSE_OVERRIDE_FILE],
-    );
+    // Set in place, so the key keeps its position in the output.
+    result["dockerComposeFile"] = mergeArrays(asArray(composeFiles), [
+      COMPOSE_OVERRIDE_FILE,
+    ]);
     // The workspace is mounted by the Compose service, so only the folder is set.
     const userFolder = user["workspaceFolder"];
     const workspaceFolder: string =
       typeof userFolder === "string" ? userFolder : workspace;
     result["workspaceFolder"] = workspaceFolder;
-    const lines = [`name: ${yamlString(name)}`, "services:"];
-    lines.push(`  ${service}:`);
+    const lines = [
+      `name: ${yamlString(composeProjectName(input.repo, input.worktree))}`,
+      "services:",
+    ];
+    lines.push(`  ${yamlString(service)}:`);
     lines.push("    labels:");
     for (const [key, value] of Object.entries(labels)) {
       lines.push(`      ${yamlString(key)}: ${yamlString(value)}`);
@@ -166,16 +236,20 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     );
     composeOverride = `${lines.join("\n")}\n`;
   } else {
+    // Only a string or a list of strings is a Compose file reference.
+    delete result["dockerComposeFile"];
     result["workspaceFolder"] = workspace;
     result["workspaceMount"] = mountString(input.worktreePath, workspace);
-    result["runArgs"] = mergeArrays(asArray(user["runArgs"]), [
+    // weka's own --name and labels go after the user's, which lose theirs.
+    result["runArgs"] = [
+      ...withoutWekaRunArgs(asArray(user["runArgs"])),
       "--name",
       name,
       ...Object.entries(labels).flatMap(([key, value]) => [
         "--label",
         `${key}=${value}`,
       ]),
-    ]);
+    ];
     if (portSpecs.length > 0) result["appPort"] = portSpecs;
   }
 

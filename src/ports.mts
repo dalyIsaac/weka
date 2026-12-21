@@ -1,11 +1,15 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  closeSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
@@ -147,10 +151,16 @@ export function releaseEntries(
 
 /** Whether something on this machine is listening on the port, or the port can't be bound. */
 export async function isPortFree(port: number): Promise<boolean> {
+  // Docker publishes on the wildcard address, and a loopback listener is not
+  // always seen by a wildcard bind (and vice versa on Windows), so check both.
+  return (await canBind(port, "0.0.0.0")) && (await canBind(port, "127.0.0.1"));
+}
+
+async function canBind(port: number, host: string): Promise<boolean> {
   return await new Promise((resolve) => {
     const server = createServer();
     server.once("error", () => resolve(false));
-    server.listen({ port, host: "127.0.0.1", exclusive: true }, () => {
+    server.listen({ port, host, exclusive: true }, () => {
       server.close(() => resolve(true));
     });
   });
@@ -179,20 +189,31 @@ const LOCK_TIMEOUT_MS = 15_000;
 /** A lock older than this was left behind by a process that died. */
 const LOCK_STALE_MS = 30_000;
 
-/** Tries to create the lock folder, waiting and retrying until it succeeds or the deadline passes. */
-async function acquireLock(lockDir: string, deadline: number): Promise<void> {
+const OWNER_FILE = "owner";
+
+/** Whether the lock folder is older than LOCK_STALE_MS. A folder that has already gone is not stale; other errors propagate. */
+function isStale(lockDir: string): boolean {
+  try {
+    return Date.now() - statSync(lockDir).mtimeMs > LOCK_STALE_MS;
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/** Creates the lock folder and records our token in it. Returns the token. Waits and retries until the deadline. */
+async function acquireLock(lockDir: string, deadline: number): Promise<string> {
+  const token = randomUUID();
   try {
     mkdirSync(lockDir);
-    return;
   } catch (error) {
     if (errnoCode(error) !== "EEXIST") throw error;
-    try {
-      if (Date.now() - statSync(lockDir).mtimeMs > LOCK_STALE_MS) {
+    if (isStale(lockDir)) {
+      try {
         rmSync(lockDir, { recursive: true, force: true });
-        return acquireLock(lockDir, deadline);
+      } catch {
+        // Failed to break it; the wait below retries under the same deadline.
       }
-    } catch {
-      return acquireLock(lockDir, deadline); // released between our attempt and the check
     }
     if (Date.now() > deadline) {
       throw new Error(
@@ -203,6 +224,23 @@ async function acquireLock(lockDir: string, deadline: number): Promise<void> {
     await sleep(LOCK_RETRY_MS);
     return acquireLock(lockDir, deadline);
   }
+  try {
+    writeFileSync(join(lockDir, OWNER_FILE), token);
+  } catch (error) {
+    rmSync(lockDir, { recursive: true, force: true });
+    throw error;
+  }
+  return token;
+}
+
+/** Removes the lock folder, but only while it still carries our token. Best effort: never throws. */
+function releaseLock(lockDir: string, token: string): void {
+  try {
+    if (readFileSync(join(lockDir, OWNER_FILE), "utf8") !== token) return;
+    rmSync(lockDir, { recursive: true, force: true });
+  } catch {
+    // Already gone, or not ours to remove any more; nothing to do.
+  }
 }
 
 /** Runs `fn` while holding a lock that no other weka process can hold. The lock is a folder, so creating it is atomic on every platform. */
@@ -211,11 +249,11 @@ export async function withLock<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   mkdirSync(dirname(lockDir), { recursive: true });
-  await acquireLock(lockDir, Date.now() + LOCK_TIMEOUT_MS);
+  const token = await acquireLock(lockDir, Date.now() + LOCK_TIMEOUT_MS);
   try {
     return await fn();
   } finally {
-    rmSync(lockDir, { recursive: true, force: true });
+    releaseLock(lockDir, token);
   }
 }
 
@@ -251,8 +289,20 @@ export function readRegistry(path: string): PortEntry[] {
 function writeRegistry(path: string, entries: readonly PortEntry[]): void {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ version: 1, entries }, null, 2)}\n`);
-  renameSync(temp, path);
+  const text = `${JSON.stringify({ version: 1, entries }, null, 2)}\n`;
+  try {
+    const fd = openSync(temp, "w");
+    try {
+      writeSync(fd, text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 export interface RegistryOptions {
@@ -279,10 +329,15 @@ export async function reservePorts(
   const path = registryPath(dir);
   return await withLock(join(dir, "ports.lock"), async () => {
     const entries = readRegistry(path);
-    const held = new Set(
+    // The ports this worktree holds for names it still asks for. Only these may skip the isFree check.
+    const kept = new Map(
       entries
-        .filter((entry) => sameWorktree(entry, key))
-        .map((entry) => entry.hostPort),
+        .filter(
+          (entry) =>
+            sameWorktree(entry, key) &&
+            Object.hasOwn(containerPorts, entry.name),
+        )
+        .map((entry) => [entry.name, entry.hostPort]),
     );
     const settle = async (
       busy: Set<number>,
@@ -294,9 +349,9 @@ export async function reservePorts(
         busy,
         options.range,
       );
-      const candidates = Object.values(allocation.ports).filter(
-        (port) => !held.has(port),
-      );
+      const candidates = Object.entries(allocation.ports)
+        .filter(([name, port]) => kept.get(name) !== port)
+        .map(([, port]) => port);
       const free = await Promise.all(candidates.map((port) => isFree(port)));
       const taken = candidates.filter((_, index) => !free[index]);
       if (taken.length === 0) {

@@ -7,21 +7,40 @@ Run `weka <command> --help` for a command's arguments and options.
 `weka new` and `weka rm` need it.
 `weka up`, `weka down`, `weka shell`, `weka exec`, `weka rebuild` and `weka code` default to the current worktree when it is left out.
 
-| Command                                     | What it does                                                                |
-| ------------------------------------------- | --------------------------------------------------------------------------- |
-| `weka init`                                 | Create `weka.json` and the schema copy in this repository                   |
-| `weka new <branch or name>`                 | Create a worktree from a branch, or from the default branch (container: #5) |
-| `weka up [<branch or name>]`                | Start the dev container (not implemented yet)                               |
-| `weka down [<branch or name>]`              | Stop the dev container (not implemented yet)                                |
-| `weka shell [<branch or name>]`             | Open a shell in the dev container (not implemented yet)                     |
-| `weka exec [<branch or name>] -- <command>` | Run a command in the dev container (not implemented yet)                    |
-| `weka rebuild [<branch or name>]`           | Rebuild the dev container (not implemented yet)                             |
-| `weka code [<branch or name>]`              | Open the worktree in VS Code (not implemented yet)                          |
-| `weka rm <branch or name>`                  | Remove a worktree (alias `remove`; container: #5)                           |
-| `weka prune`                                | Remove worktrees whose branches are merged or gone upstream                 |
-| `weka ls`                                   | List worktrees (alias `list`; containers and forwarded ports: #5)           |
-| `weka about [--laser]`                      | Print the weka logo and version                                             |
-| `weka setup [<url> [<dir>]]`                | Clone or adopt the primary clone and create its worktrees folder            |
+```text
+weka
+├── Set up a repository
+│   ├── init                                Create weka.json and the schema copy in this repository
+│   └── setup [<url> [<dir>]]               Clone or adopt the primary clone and create its worktrees folder
+│
+│
+├── Manage worktrees
+│   ├── new <branch or name>                Create a worktree from a branch, or from the default branch (container: #5)
+│   ├── ls                                  List worktrees (alias list; containers and forwarded ports: #5)
+│   ├── rm <branch or name>                 Remove a worktree (alias remove; container: #5)
+│   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes
+│   │   ├── --yes                           Don't ask for confirmation
+│   │   └── --delete-branch                 Also delete the branch
+│   │
+│   └── prune                               Remove worktrees whose branches are merged or gone upstream
+│       ├── --all                           Cover every worktree
+│       ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
+│       ├── --dry-run                       List what would be removed and change nothing
+│       ├── --yes                           Don't ask for confirmation
+│       └── --force                         Remove worktrees that would be skipped as unsafe
+│
+│
+├── Use the dev container (not implemented yet)
+│   ├── up [<branch or name>]               Start the dev container
+│   ├── down [<branch or name>]             Stop the dev container
+│   ├── shell [<branch or name>]            Open a shell in the dev container
+│   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
+│   ├── rebuild [<branch or name>]          Rebuild the dev container
+│   └── code [<branch or name>]             Open the worktree in VS Code
+│
+│
+└── about [--laser]                         Print the weka logo and version
+```
 
 Commands that aren't implemented yet print a message with a link to the issue that tracks them, and exit with a non-zero code.
 

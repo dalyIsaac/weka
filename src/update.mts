@@ -75,18 +75,34 @@ function succeeded(result: ReturnType<typeof git>): boolean {
   return result.error === undefined && result.status === 0;
 }
 
+/** True when git config has `key` set to a non-empty value. */
+function hasGitConfig(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  key: string,
+): boolean {
+  const result = git(root, env, ["config", "--get", key]);
+  return succeeded(result) && result.stdout.trim() !== "";
+}
+
 /**
- * The environment for git in `root`. It never prompts. Batch-mode ssh is only
- * set when the user has no GIT_SSH_COMMAND and no core.sshCommand, so an ssh
- * setup they chose always wins.
+ * The environment for git in `root`. It never prompts: git, and Git Credential
+ * Manager, are told not to ask. Batch-mode ssh is only set when the user has
+ * chosen no ssh setup of their own (GIT_SSH_COMMAND, GIT_SSH, core.sshCommand or
+ * ssh.variant), so their choice always wins.
  */
 function gitEnv(root: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  if (process.env.GIT_SSH_COMMAND) return env;
-  const configured = git(root, env, ["config", "--get", "core.sshCommand"]);
-  const hasSshCommand =
-    succeeded(configured) && configured.stdout.trim() !== "";
-  if (!hasSshCommand) env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "never",
+  };
+  const userSshSetup =
+    Boolean(process.env.GIT_SSH_COMMAND) ||
+    Boolean(process.env.GIT_SSH) ||
+    hasGitConfig(root, env, "core.sshCommand") ||
+    hasGitConfig(root, env, "ssh.variant");
+  if (!userSshSetup) env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
   return env;
 }
 

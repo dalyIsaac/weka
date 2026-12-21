@@ -3,11 +3,12 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { sameRepository } from "../src/setup.mts";
+import { originLocation, sameRepository } from "../src/setup.mts";
 import {
   drawRemoteUrl,
   drawUrlDecorations,
@@ -111,6 +112,33 @@ describe("sameRepository for local paths", () => {
             assert.equal(sameRepository(variant, dir, CWD), true, variant);
           }
           assert.equal(sameRepository(dir, other, CWD), false, other);
+        });
+      },
+      { testCases: 10 },
+    );
+  });
+});
+
+describe("file:// URLs", () => {
+  it("name the local path they point at, for origin and for the URL argument", () => {
+    hegel.test(
+      (tc) => {
+        const name = tc.draw(repoSegment());
+        withTempDir((base) => {
+          const dir = join(base, name);
+          const other = join(base, `${name}-other`);
+          mkdirSync(dir);
+          mkdirSync(other);
+          const url = pathToFileURL(dir).href;
+          assert.equal(originLocation(url, base), dir, url);
+          assert.equal(sameRepository(url, dir, CWD), true, url);
+          assert.equal(sameRepository(dir, url, CWD), true, url);
+          assert.equal(sameRepository(url, other, CWD), false, url);
+          assert.equal(
+            sameRepository(url, pathToFileURL(other).href, CWD),
+            false,
+            url,
+          );
         });
       },
       { testCases: 10 },

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, symlinkSync } from "node:fs";
+import { copyFileSync, existsSync, realpathSync, symlinkSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { applyEdits, modify, parse } from "jsonc-parser";
 
@@ -247,7 +248,7 @@ describe("weka setup", () => {
       assert.match(result.stderr, /\bURL\b/i);
     });
 
-    it("refuses to run inside a linked worktree", () => {
+    it("adopts the primary clone when run inside a linked worktree, and says so", () => {
       const remote = fixtureRemote();
       const dir = track(makeTempDir());
       const clone = join(dir, "primary");
@@ -257,8 +258,45 @@ describe("weka setup", () => {
 
       const result = runSetup(linked, ["setup"]);
 
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /worktree/);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(
+        result.stdout,
+        /is a worktree, so weka used its primary clone/,
+      );
+      assert.match(result.stdout, /Adopted/);
+      assert.ok(result.stdout.includes(basename(clone)), result.stdout);
+      assert.ok(existsSync(join(dir, "primary.worktrees")));
+      assert.ok(existsSync(join(clone, ".weka", "schema.json")));
+    });
+
+    it("refuses a URL whose target folder is a linked worktree", () => {
+      const remote = fixtureRemote();
+      const dir = track(makeTempDir());
+      const clone = join(dir, "primary");
+      git(dir, ["clone", "-q", remote, clone]);
+      const linked = join(dir, "linked");
+      git(clone, ["worktree", "add", "-q", "-b", "side", linked]);
+
+      const result = runSetup(dir, ["setup", remote, "linked"]);
+
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /is a worktree, not a primary clone/);
+    });
+
+    it("adopts a clone whose origin is a local path when the URL is a file:// URL", () => {
+      const remote = fixtureRemote();
+      const dir = track(makeTempDir());
+      const clone = join(dir, "from-file-url");
+      git(dir, ["clone", "-q", remote, clone]);
+
+      const result = runSetup(dir, [
+        "setup",
+        pathToFileURL(remote).href,
+        "from-file-url",
+      ]);
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Adopted|already set up/);
     });
 
     it("refuses a clone of a different repository, and leaves it untouched", () => {
@@ -275,7 +313,7 @@ describe("weka setup", () => {
       // A Node deprecation warning from a shell spawn elsewhere can also reach stderr, so check the message's start.
       assert.ok(
         result.stderr.startsWith(
-          `weka setup: ${clone} is a clone of ${other}, not ${remote}. Run 'weka setup' inside it to adopt it, or choose another folder.\n`,
+          `weka setup: ${realpathSync(clone)} is a clone of ${other}, not ${remote}. Run 'weka setup' inside it to adopt it, or choose another folder.\n`,
         ),
         result.stderr,
       );

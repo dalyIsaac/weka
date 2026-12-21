@@ -30,6 +30,7 @@ Commands that aren't implemented yet print a message with a link to the issue th
 - `weka setup <url> [<dir>]` clones the repository into `./<repo-name>` (or `<dir>`), as `git clone` does.
   The URL is an argument because `weka.json` is inside the repository, so weka can't read it before cloning.
 - `weka setup` with no arguments adopts the primary clone containing the current folder.
+  From a linked worktree, it adopts that worktree's primary clone and says which one.
   Nothing is moved or re-cloned.
 
 Either way it creates the worktrees folder beside the clone: `<repo-name>.worktrees/`, or `worktreesFolder` from `weka.json`.
@@ -46,7 +47,7 @@ It exits with an error when:
 
 - Any prerequisite is missing: `git`, `docker`, Node.js 22.18.0 or later, or the dev container CLI (`npm install --global @devcontainers/cli`).
 - There is no URL and the current folder isn't in a git repository.
-- It is run from a linked worktree rather than the primary clone.
+- It is run from a linked worktree and its primary clone can't be found.
 - The clone target exists and isn't a git clone.
 - The clone target is a clone of a different repository, or has no `origin` remote. It is left untouched; run `weka setup` inside it to adopt it.
 - The running weka is older than `minimumVersion` in the cloned `weka.json`.

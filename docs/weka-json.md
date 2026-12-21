@@ -47,6 +47,7 @@ An unreadable `weka.json` is reported as an error.
 | `minimumVersion`  | Yes      | semver (`x.y.z`) | The oldest weka that may run in this repository. See [Minimum version](#minimum-version).                                     |
 | `worktreesFolder` | No       | string           | The folder that holds the worktrees, relative to the repository root. Must not be empty.                                      |
 | `ports`           | No       | object           | Named ports the dev container listens on. See [Ports](#ports).                                                                |
+| `updateCheck`     | No       | object           | How often weka checks the primary clone for updates. See [Update check](#update-check).                                       |
 | `devcontainer`    | No       | object           | A `devcontainer.json` object. weka generates each worktree's dev container config from it. See [devcontainer](#devcontainer). |
 
 ### Minimum version
@@ -97,6 +98,24 @@ The name is upper-cased and hyphens become underscores:
 | `api-server` | `WEKA_HOST_PORT_API_SERVER` | The host port reserved for it |
 
 Port reservation, `weka ls` output and the variables are part of `weka up` (not implemented yet).
+
+### Update check
+
+`updateCheck.intervalMinutes` (an integer of 1 or more, default 1440) is the minimum time between checks of the primary clone against its remote:
+
+```jsonc
+"updateCheck": {
+  "intervalMinutes": 1440,
+},
+```
+
+Every command except `weka init`, `weka setup` and `--help` runs the check, at most once per interval.
+The time of the last check is kept in `.weka/last-update-check` in the primary clone.
+
+The check fetches origin's default branch.
+It fast-forwards the clone only when the clone is behind with no local commits, has no uncommitted changes to tracked files, and is on the default branch.
+Otherwise it warns and leaves the clone alone.
+It never discards commits, and it is skipped silently when offline or when there is no `origin`.
 
 ### devcontainer
 

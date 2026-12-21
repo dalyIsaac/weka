@@ -103,6 +103,17 @@ export const configSchema = z.strictObject({
     .describe(
       "The folder that holds this repository's worktrees, relative to the repository root.",
     ),
+  updateCheck: z
+    .strictObject({
+      intervalMinutes: z
+        .int()
+        .min(1)
+        .describe("The minimum number of minutes between checks."),
+    })
+    .optional()
+    .describe(
+      "How often weka commands check that the primary clone is up to date with its remote. Defaults to once every 1440 minutes (24 hours).",
+    ),
   ports: z
     .record(
       z
@@ -133,7 +144,8 @@ export const configSchema = z.strictObject({
 export type Config = z.infer<typeof configSchema>;
 
 export type ParseResult =
-  { ok: true; config: Config } | { ok: false; errors: string[] };
+  | { ok: true; config: Config }
+  | { ok: false; errors: string[] };
 
 export function parseConfigValue(value: unknown): ParseResult {
   const result = configSchema.safeParse(value);

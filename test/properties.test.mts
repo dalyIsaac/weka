@@ -17,6 +17,7 @@ import {
 } from "./support/generators.mts";
 import { referenceIsOlder } from "./support/semver.mts";
 import { tempDirInsideRepoReason, withTempDir } from "./support/temp.mts";
+import { skipUnlessCi } from "./support/skip.mts";
 
 const VERSION = "0.1.2";
 const HELP_FLAGS = new Set(["-h", "--help"]);
@@ -64,12 +65,8 @@ function expectsSuccess(args: readonly string[]): boolean {
 
 describe("run() over arbitrary arguments", () => {
   it("never throws, and exits 0 only for help, version or command help", (t) => {
-    const reason = tempDirInsideRepoReason();
-    if (reason !== undefined) {
-      // init would succeed, and write files, inside the enclosing repository.
-      t.skip(reason);
-      return;
-    }
+    // init would succeed, and write files, inside the enclosing repository.
+    if (skipUnlessCi(t, tempDirInsideRepoReason())) return;
     withTempDir((dir) => {
       hegel.test(
         (tc) => {
@@ -173,7 +170,10 @@ describe("minimum version", () => {
   });
 
   it("refuses every command except init exactly when the running version is older", () => {
-    const names = namesOf(COMMANDS.filter((c) => c.name !== "init"));
+    // setup also checks prerequisites, and has end-to-end tests of its own.
+    const names = namesOf(
+      COMMANDS.filter((c) => c.name !== "init" && c.name !== "setup"),
+    );
     hegel.test(
       (tc) => {
         const version = tc.draw(semverVersion());

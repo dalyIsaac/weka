@@ -406,3 +406,40 @@ export function drawUnknownCommandName(tc: TestCase, dashes: boolean): string {
 export function positionalWord(): gs.PrintableGenerator<string> {
   return gs.fromRegex("[a-z0-9][a-z0-9._]{0,8}", { fullmatch: true });
 }
+
+/** A lowercase DNS-style host name. */
+export function hostName(): gs.PrintableGenerator<string> {
+  return gs.fromRegex("[a-z][a-z0-9]{1,8}\\.(com|org|net)", {
+    fullmatch: true,
+  });
+}
+
+/** A lowercase owner or repository name. */
+export function repoSegment(): gs.PrintableGenerator<string> {
+  return gs.fromRegex("[a-z][a-z0-9-]{0,8}", { fullmatch: true });
+}
+
+/** The cosmetic decorations that must not change which repository a URL names. */
+export interface UrlDecorations {
+  gitSuffix: boolean;
+  slashes: string;
+  upperHost: boolean;
+}
+
+export function drawUrlDecorations(tc: TestCase): UrlDecorations {
+  return {
+    gitSuffix: tc.draw(gs.booleans()),
+    slashes: "/".repeat(tc.draw(gs.integers({ minValue: 0, maxValue: 2 }))),
+    upperHost: tc.draw(gs.booleans()),
+  };
+}
+
+/** An https or scp-style ssh URL for a repository, sometimes decorated. */
+export function drawRemoteUrl(tc: TestCase): string {
+  const host = tc.draw(hostName());
+  const path = `${tc.draw(repoSegment())}/${tc.draw(repoSegment())}`;
+  if (tc.draw(gs.booleans())) return `git@${host}:${path}`;
+  const { gitSuffix, slashes, upperHost } = drawUrlDecorations(tc);
+  const shownHost = upperHost ? host.toUpperCase() : host;
+  return `https://${shownHost}/${path}${gitSuffix ? ".git" : ""}${slashes}`;
+}

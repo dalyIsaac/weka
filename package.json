@@ -2,18 +2,22 @@
   "name": "@dalyisaac/weka",
   "version": "0.1.2",
   "description": "weka command-line tool",
+  "homepage": "https://github.com/dalyIsaac/weka#readme",
+  "bugs": "https://github.com/dalyIsaac/weka/issues",
   "license": "MIT",
   "author": "Isaac Daly",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dalyIsaac/weka.git"
   },
-  "bugs": "https://github.com/dalyIsaac/weka/issues",
-  "homepage": "https://github.com/dalyIsaac/weka#readme",
-  "type": "module",
   "bin": {
     "weka": "dist/cli.mjs"
   },
+  "files": [
+    "dist",
+    "schema.json"
+  ],
+  "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
@@ -21,41 +25,37 @@
     },
     "./schema.json": "./schema.json"
   },
-  "files": [
-    "dist",
-    "schema.json"
-  ],
   "publishConfig": {
     "access": "public"
-  },
-  "engines": {
-    "node": ">=22.18.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node src/cli.mts",
     "test": "npm run build && node --test \"test/**/*.test.mts\"",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint --type-aware --deny-warnings && prettier --check .",
-    "format": "prettier --write .",
+    "lint": "oxlint --type-aware --deny-warnings && oxfmt --check .",
+    "format": "oxfmt --write .",
     "prepack": "npm run build",
     "release": "node scripts/release.mts",
     "schema": "node scripts/build-schema.mts",
     "schema:check": "node scripts/build-schema.mts --check",
     "test:e2e": "node --test \"test/e2e/**/*.test.mts\""
   },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1",
+    "zod": "^4.6.7"
+  },
   "devDependencies": {
     "@hegeldev/hegel": "^0.6.8",
     "@types/node": "^22.20.8",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
+    "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.1.2000",
-    "prettier": "^3.10.3",
     "typescript": "^7.1.2"
   },
-  "dependencies": {
-    "jsonc-parser": "^3.3.1",
-    "zod": "^4.6.7"
+  "engines": {
+    "node": ">=22.18.0"
   }
 }

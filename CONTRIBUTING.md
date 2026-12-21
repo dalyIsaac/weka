@@ -28,8 +28,8 @@ The `erasableSyntaxOnly` compiler option enforces this.
 | `npm test`             | Build, then run all tests (unit, Hegel and end-to-end) with `node:test` |
 | `npm run test:e2e`     | Run only the end-to-end tests. They rebuild `dist/` when it is stale    |
 | `npm run typecheck`    | Type-check with `tsc`                                                   |
-| `npm run lint`         | Lint with oxlint and check formatting (Prettier)                        |
-| `npm run format`       | Format all files with Prettier                                          |
+| `npm run lint`         | Lint with oxlint and check formatting with oxfmt                        |
+| `npm run format`       | Format all files with oxfmt                                             |
 | `npm run build`        | Compile to `dist/` (runs automatically on pack)                         |
 | `npm run schema`       | Regenerate `schema.json` from `src/config.mts` and `schemas/`           |
 | `npm run schema:check` | Fail if `schema.json` is out of date                                    |
@@ -123,6 +123,7 @@ Each test works in its own copy.
 
 The packaging test (`test/e2e/pack.test.mts`) installs the packed tarball with npm, so it needs the npm registry.
 It skips itself, and says so in the output, when the registry is unreachable.
+In CI, a test that would skip fails instead, with the reason in its message.
 
 ## Pull requests
 

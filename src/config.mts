@@ -144,7 +144,8 @@ export const configSchema = z.strictObject({
 export type Config = z.infer<typeof configSchema>;
 
 export type ParseResult =
-  { ok: true; config: Config } | { ok: false; errors: string[] };
+  | { ok: true; config: Config }
+  | { ok: false; errors: string[] };
 
 export function parseConfigValue(value: unknown): ParseResult {
   const result = configSchema.safeParse(value);

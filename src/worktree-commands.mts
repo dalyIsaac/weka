@@ -3,6 +3,7 @@ import { basename } from "node:path";
 
 import { CONFIG_FILE, loadConfig } from "./config.mts";
 import {
+  branchExists,
   defaultBranch,
   fetchPrune,
   listWorktrees,
@@ -15,7 +16,6 @@ import {
   decideRemoval,
   entryState,
   isInside,
-  listEntries,
   pruneCandidates,
   removeEntry,
   resolveEntry,
@@ -30,6 +30,8 @@ interface Repo {
   /** The primary clone's root. */
   primary: string;
   worktreesDir: string;
+  /** The default branch: weka.json's defaultBranch, or the git-based default. */
+  base: string;
   /** The folder the command runs in, resolved. */
   cwd: string;
 }
@@ -63,9 +65,17 @@ function locate(context: Context): Repo | string {
   if (primary === undefined) {
     return "weka: this folder isn't inside a git repository";
   }
+  const configured = loaded.config.defaultBranch;
+  if (
+    configured !== undefined &&
+    branchExists(primary, configured) === "none"
+  ) {
+    return `weka: ${CONFIG_FILE} defaultBranch "${configured}" doesn't exist in this repository`;
+  }
   return {
     primary,
     worktreesDir: worktreesPath(primary, loaded.config.worktreesFolder),
+    base: defaultBranch(primary, configured),
     cwd: resolvedCwd(context.cwd),
   };
 }
@@ -113,7 +123,12 @@ export function newWorktree(parsed: Parsed, context: Context): RunResult {
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
 
-    const created = createWorktree(repo.primary, repo.worktreesDir, input);
+    const created = createWorktree(
+      repo.primary,
+      repo.worktreesDir,
+      input,
+      repo.base,
+    );
     if (!created.ok) return fail(`weka new: ${created.error}`);
 
     const { entry, how } = created;
@@ -123,7 +138,7 @@ export function newWorktree(parsed: Parsed, context: Context): RunResult {
         ? "checked out the existing local branch"
         : how === "existing-remote"
           ? `tracked the existing remote branch origin/${branch}`
-          : `created from ${defaultBranch(repo.primary)}`;
+          : `created from ${repo.base}`;
     return ok(
       `Created worktree ${entry.path}\n` +
         `  Branch ${branch}: ${origin}.\n` +
@@ -169,34 +184,23 @@ export function removeWorktreeCommand(
   const force = parsed.flags.includes("--force");
   const yes = parsed.flags.includes("--yes");
   const deleteBranch = parsed.flags.includes("--delete-branch");
+  const input = parsed.positionals[0];
+  if (input === undefined) return fail("weka rm needs a branch or name");
   try {
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
 
-    const input = parsed.positionals[0];
     const primary = primaryInfo(repo.primary);
-    const entries = listEntries(repo.primary);
-    let entry: Entry | undefined;
-    if (input === undefined) {
-      entry = containing(repo.cwd, entries);
-      if (entry === undefined) {
-        return fail(
-          "weka rm: this folder isn't a weka worktree. Pass a branch or name.",
-        );
-      }
-    } else {
-      if (
-        primary !== undefined &&
-        (primary.branch === input || basename(primary.path) === input)
-      ) {
-        return fail(
-          `weka rm: ${input} is the primary clone, which weka won't remove`,
-        );
-      }
-      entry = resolveEntry(repo.primary, input);
-      if (entry === undefined)
-        return fail(`weka rm: no worktree named ${input}`);
+    if (
+      primary !== undefined &&
+      (primary.branch === input || basename(primary.path) === input)
+    ) {
+      return fail(
+        `weka rm: ${input} is the primary clone, which weka won't remove`,
+      );
     }
+    const entry = resolveEntry(repo.primary, input);
+    if (entry === undefined) return fail(`weka rm: no worktree named ${input}`);
 
     if (isInside(repo.cwd, entry.path)) {
       return fail(
@@ -204,7 +208,9 @@ export function removeWorktreeCommand(
       );
     }
 
-    const decision = decideRemoval(entryState(repo.primary, entry), { force });
+    const decision = decideRemoval(entryState(repo.primary, entry, repo.base), {
+      force,
+    });
     if (!decision.allowed) {
       const reasons = decision.reasons.map((reason) => `  - ${reason}`);
       return fail(
@@ -247,6 +253,7 @@ export function removeWorktreeCommand(
 
 export function pruneWorktrees(parsed: Parsed, context: Context): RunResult {
   const all = parsed.flags.includes("--all");
+  const atDefault = parsed.flags.includes("--at-default");
   const dryRun = parsed.flags.includes("--dry-run");
   const yes = parsed.flags.includes("--yes");
   const force = parsed.flags.includes("--force");
@@ -264,7 +271,12 @@ export function pruneWorktrees(parsed: Parsed, context: Context): RunResult {
 
     const removable: PruneCandidate[] = [];
     const skipped: { entry: Entry; reasons: string[] }[] = [];
-    for (const candidate of pruneCandidates(repo.primary, { all })) {
+    const candidates = pruneCandidates(repo.primary, {
+      all,
+      atDefault,
+      base: repo.base,
+    });
+    for (const candidate of candidates) {
       if (isInside(repo.cwd, candidate.entry.path)) {
         skipped.push({
           entry: candidate.entry,

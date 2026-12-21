@@ -6,6 +6,7 @@ import {
   branchExists,
   branchState,
   defaultBranch,
+  defaultRef,
   deleteBranch,
   git,
   listWorktrees,
@@ -47,7 +48,7 @@ export interface RemoveResult {
 
 export interface PruneCandidate {
   entry: Entry;
-  reason: "merged" | "gone upstream" | "all";
+  reason: "merged" | "gone upstream" | "at default" | "all";
   state: BranchState;
 }
 
@@ -105,12 +106,13 @@ export function resolveEntry(repo: string, input: string): Entry | undefined {
 /**
  * Creates a worktree for `input`. An existing local branch is checked out,
  * an existing remote branch is tracked, and otherwise a new branch is made
- * from the default branch.
+ * from `base` (default: defaultBranch(repo)).
  */
 export function createWorktree(
   repo: string,
   worktreesDir: string,
   input: string,
+  base?: string,
 ): CreateResult {
   if (resolveEntry(repo, input) !== undefined) {
     return { ok: false, error: `${input} already exists` };
@@ -140,7 +142,7 @@ export function createWorktree(
     return { ok: false, error: `can't create ${worktreesDir}: ${reason}` };
   }
 
-  const added = addWorktree(repo, path, branch, mode);
+  const added = addWorktree(repo, path, branch, mode, base);
   if (!added.ok) {
     return { ok: false, error: added.stderr || "git worktree add failed" };
   }
@@ -201,27 +203,15 @@ export function removeEntry(
     : { ok: false, error, branchDeleted };
 }
 
-/** The default branch's ref, preferring origin's copy as branchState does. */
-function defaultRef(repo: string): string {
-  const current = defaultBranch(repo);
-  return git(repo, [
-    "show-ref",
-    "--verify",
-    "--quiet",
-    `refs/remotes/origin/${current}`,
-  ]).ok
-    ? `refs/remotes/origin/${current}`
-    : `refs/heads/${current}`;
-}
-
-/** The state of a detached worktree, judged by its commit alone. */
-function detachedState(repo: string, entry: Entry): BranchState {
+/** The state of a detached worktree, judged by its commit alone, relative to `base`. */
+function detachedState(repo: string, entry: Entry, base: string): BranchState {
   const dirty = git(entry.path, ["status", "--porcelain"]).stdout !== "";
+  const ref = defaultRef(repo, base);
   const mergedIntoDefault = git(repo, [
     "merge-base",
     "--is-ancestor",
     entry.head,
-    defaultRef(repo),
+    ref,
   ]).ok;
   return {
     dirty,
@@ -229,40 +219,56 @@ function detachedState(repo: string, entry: Entry): BranchState {
     unmerged: !mergedIntoDefault,
     mergedIntoDefault,
     goneUpstream: false,
+    tipIsDefaultTip: git(repo, ["rev-parse", ref]).stdout === entry.head,
   };
 }
 
-/** The state of a managed worktree, relative to the default branch and its upstream. */
-export function entryState(repo: string, entry: Entry): BranchState {
+/**
+ * Whether prune counts a worktree as merged: its commits are in the default
+ * branch, and its tip is strictly behind it. A tip equal to the default
+ * branch's tip (a new branch with no commits, or one fast-forwarded in) is not
+ * merged. Prune only removes that with `atDefault`.
+ */
+export function isMergedCandidate(state: BranchState): boolean {
+  return state.mergedIntoDefault && !state.tipIsDefaultTip;
+}
+
+/** The state of a managed worktree, relative to the default branch `base` (default: defaultBranch(repo)). */
+export function entryState(
+  repo: string,
+  entry: Entry,
+  base?: string,
+): BranchState {
+  const current = base ?? defaultBranch(repo);
   return entry.branch === undefined
-    ? detachedState(repo, entry)
-    : branchState(repo, entry.path, entry.branch);
+    ? detachedState(repo, entry, current)
+    : branchState(repo, entry.path, entry.branch, current);
 }
 
 /**
- * The worktrees that `prune` would remove. A branch that is merged into the
- * default branch is a candidate, as is one whose upstream is gone. With `all`,
- * every other worktree is a candidate too, and so are detached ones. The
- * default branch is never a candidate.
+ * The worktrees that `prune` would remove, relative to the default branch
+ * `base` (default: defaultBranch(repo)).
+ * A merged branch is a candidate (see isMergedCandidate), as is one whose
+ * upstream is gone. With `atDefault`, a branch whose tip is the default
+ * branch's tip is too. With `all`, every other worktree is a candidate, and so
+ * are detached ones. The default branch is never a candidate.
  */
 export function pruneCandidates(
   repo: string,
-  options: { all: boolean },
+  options: { all: boolean; atDefault?: boolean; base?: string },
 ): PruneCandidate[] {
-  const current = defaultBranch(repo);
+  const base = options.base ?? defaultBranch(repo);
   const candidates: PruneCandidate[] = [];
   for (const entry of listEntries(repo)) {
     if (entry.branch === undefined && !options.all) continue;
-    if (entry.branch === current) continue;
+    if (entry.branch === base) continue;
 
-    const state =
-      entry.branch === undefined
-        ? detachedState(repo, entry)
-        : branchState(repo, entry.path, entry.branch);
+    const state = entryState(repo, entry, base);
 
     let reason: PruneCandidate["reason"] | undefined;
-    if (state.mergedIntoDefault) reason = "merged";
+    if (isMergedCandidate(state)) reason = "merged";
     else if (state.goneUpstream) reason = "gone upstream";
+    else if (options.atDefault && state.tipIsDefaultTip) reason = "at default";
     else if (options.all) reason = "all";
     if (reason !== undefined) candidates.push({ entry, reason, state });
   }

@@ -218,8 +218,12 @@ describe("pruneCandidates", () => {
       const { clone } = cloneWithOrigin(base);
       const worktrees = join(base, "worktrees");
 
-      // Same commit as main, so it is merged.
-      created(createWorktree(clone, worktrees, "merged-one"));
+      // Committed, pushed and merged into main, so it is merged.
+      const merged = created(createWorktree(clone, worktrees, "merged-one"));
+      commitFile(merged.entry.path, "merged.txt");
+      run(merged.entry.path, ["push", "-q", "-u", "origin", "merged-one"]);
+      run(clone, ["merge", "--no-ff", "-q", "-m", "Merge", "merged-one"]);
+      run(clone, ["push", "-q", "origin", "main"]);
 
       // Pushed, then deleted on origin, so its upstream is gone.
       const gone = created(createWorktree(clone, worktrees, "gone-one"));
@@ -232,6 +236,9 @@ describe("pruneCandidates", () => {
       const open = created(createWorktree(clone, worktrees, "open-one"));
       commitFile(open.entry.path, "open.txt");
 
+      // No commits, so its tip is main's tip. It is not merged, only a candidate with all.
+      created(createWorktree(clone, worktrees, "fresh-one"));
+
       const names = (all: boolean) =>
         pruneCandidates(clone, { all })
           .map((c) => [c.entry.name, c.reason])
@@ -242,9 +249,37 @@ describe("pruneCandidates", () => {
         ["merged-one", "merged"],
       ]);
       assert.deepEqual(names(true), [
+        ["fresh-one", "all"],
         ["gone-one", "gone upstream"],
         ["merged-one", "merged"],
         ["open-one", "all"],
+      ]);
+    }));
+
+  it("counts a branch at main's tip as a candidate only with atDefault", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const worktrees = join(base, "worktrees");
+
+      // Fast-forwarded into main after a push, so its tip is main's tip.
+      const pushed = created(createWorktree(clone, worktrees, "ff-one"));
+      commitFile(pushed.entry.path, "ff.txt");
+      run(pushed.entry.path, ["push", "-q", "-u", "origin", "ff-one"]);
+      run(clone, ["merge", "--ff-only", "-q", "ff-one"]);
+      run(clone, ["push", "-q", "origin", "main"]);
+
+      // Made from main and never pushed, so its tip is main's tip too.
+      created(createWorktree(clone, worktrees, "no-commits"));
+
+      const named = (atDefault: boolean) =>
+        pruneCandidates(clone, { all: false, atDefault }).map((c) => [
+          c.entry.name,
+          c.reason,
+        ]);
+      assert.deepEqual(named(false), []);
+      assert.deepEqual(named(true), [
+        ["ff-one", "at default"],
+        ["no-commits", "at default"],
       ]);
     }));
 
@@ -259,7 +294,37 @@ describe("pruneCandidates", () => {
       const all = pruneCandidates(clone, { all: true });
       assert.equal(all.length, 1);
       assert.equal(all[0]?.entry.name, "detached");
-      assert.equal(all[0]?.reason, "merged");
+      assert.equal(all[0]?.reason, "all");
+      const atDefault = pruneCandidates(clone, { all: true, atDefault: true });
+      assert.equal(atDefault[0]?.reason, "at default");
+    }));
+
+  it("measures merged against the base it is given", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const worktrees = join(base, "worktrees");
+      const feat = created(createWorktree(clone, worktrees, "feat", "main"));
+      commitFile(feat.entry.path, "feat.txt");
+
+      // develop starts at feat's tip and gets one more commit, so feat is
+      // strictly behind develop, and not behind main.
+      const dev = created(createWorktree(clone, worktrees, "develop", "main"));
+      run(dev.entry.path, ["reset", "-q", "--hard", "feat"]);
+      commitFile(dev.entry.path, "develop.txt");
+
+      assert.deepEqual(
+        pruneCandidates(clone, { all: false, base: "main" }).map(
+          (c) => c.entry.name,
+        ),
+        [],
+      );
+      assert.deepEqual(
+        pruneCandidates(clone, { all: false, base: "develop" }).map((c) => [
+          c.entry.name,
+          c.reason,
+        ]),
+        [["feat", "merged"]],
+      );
     }));
 });
 

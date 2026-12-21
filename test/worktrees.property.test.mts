@@ -5,7 +5,7 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
 import type { BranchState } from "../src/git.mts";
-import { decideRemoval } from "../src/worktrees.mts";
+import { decideRemoval, isMergedCandidate } from "../src/worktrees.mts";
 
 describe("decideRemoval properties", () => {
   it("allows removal only when forced or when nothing is at risk, and lists exactly the risks", () =>
@@ -16,6 +16,7 @@ describe("decideRemoval properties", () => {
         unmerged: tc.draw(gs.booleans()),
         mergedIntoDefault: tc.draw(gs.booleans()),
         goneUpstream: tc.draw(gs.booleans()),
+        tipIsDefaultTip: tc.draw(gs.booleans()),
       };
       const force = tc.draw(gs.booleans());
 
@@ -33,6 +34,25 @@ describe("decideRemoval properties", () => {
       assert.deepEqual(
         decideRemoval(state, { force: !force }).reasons,
         expected,
+      );
+    }));
+});
+
+describe("isMergedCandidate properties", () => {
+  it("counts a branch as merged only when it is strictly behind the default branch", () =>
+    hegel.test((tc) => {
+      const state: BranchState = {
+        dirty: tc.draw(gs.booleans()),
+        unpushed: tc.draw(gs.booleans()),
+        unmerged: tc.draw(gs.booleans()),
+        mergedIntoDefault: tc.draw(gs.booleans()),
+        goneUpstream: tc.draw(gs.booleans()),
+        tipIsDefaultTip: tc.draw(gs.booleans()),
+      };
+      // Merged means strictly behind the default branch: in it, and not at its tip.
+      assert.equal(
+        isMergedCandidate(state),
+        state.mergedIntoDefault && !state.tipIsDefaultTip,
       );
     }));
 });

@@ -80,6 +80,7 @@ export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
       gs.fromRegex("[a-z][a-z0-9._/-]{0,15}", { fullmatch: true }),
     );
   }
+  if (tc.draw(gs.booleans())) config["defaultBranch"] = tc.draw(branchName());
   if (tc.draw(gs.booleans())) {
     const count = tc.draw(gs.integers({ minValue: 1, maxValue: 4 }));
     const names = tc.draw(
@@ -120,6 +121,7 @@ export const REJECTED_DEVCONTAINER_KEYS = [
 export const MUTATIONS = [
   "dropMinimumVersion",
   "unknownKey",
+  "badDefaultBranch",
   "uppercasePortName",
   "portZero",
   "port70000",
@@ -141,6 +143,9 @@ export function mutateConfig(
       return copy;
     case "unknownKey":
       copy["notAWekaKey"] = true;
+      return copy;
+    case "badDefaultBranch":
+      copy["defaultBranch"] = "feature..x";
       return copy;
     case "uppercasePortName":
       copy["ports"] = { ...objectOrEmpty(copy["ports"]), WebApp: 3000 };
@@ -286,8 +291,37 @@ const TOP_LEVEL_KEYS = [
   "$schema",
   "minimumVersion",
   "worktreesFolder",
+  "defaultBranch",
   "ports",
 ] as const;
+
+/** Default branch values weka.json rejects: empty, spaces, git-forbidden characters and shapes. */
+const BAD_DEFAULT_BRANCHES: unknown[] = [
+  "",
+  " ",
+  "a b",
+  "a\tb",
+  "a..b",
+  "-main",
+  "main/",
+  "/main",
+  "main.",
+  "a//b",
+  "a/.b",
+  "x.lock",
+  "a/x.lock/b",
+  "a@{b",
+  "HEAD",
+  "a~b",
+  "a^b",
+  "a:b",
+  "a?b",
+  "a*b",
+  "a[b",
+  "a\\b",
+  5,
+  null,
+];
 
 /**
  * Applies one structure-aware edit to a valid config, so the result is often
@@ -298,7 +332,7 @@ export function drawConfigEdit(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...config };
-  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 7 }));
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 8 }));
   switch (kind) {
     case 0: {
       const key = tc.draw(gs.sampledFrom([...TOP_LEVEL_KEYS]));
@@ -343,6 +377,10 @@ export function drawConfigEdit(
     }
     case 6: {
       copy["minimumVersion"] = tc.draw(gs.sampledFrom(MINIMUM_VERSIONS));
+      return copy;
+    }
+    case 7: {
+      copy["defaultBranch"] = tc.draw(gs.sampledFrom(BAD_DEFAULT_BRANCHES));
       return copy;
     }
     default: {

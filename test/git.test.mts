@@ -125,6 +125,15 @@ describe("defaultBranch", () => {
     }));
 });
 
+describe("defaultBranch with a configured name", () => {
+  it("returns the configured name, ahead of origin/HEAD", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      assert.equal(defaultBranch(clone, "develop"), "develop");
+      assert.equal(defaultBranch(clone), "main");
+    }));
+});
+
 describe("listWorktrees", () => {
   it("lists the primary clone first, then each added worktree", () =>
     withTempDir((base) => {
@@ -181,6 +190,7 @@ describe("branchState", () => {
         unmerged: false,
         mergedIntoDefault: true,
         goneUpstream: false,
+        tipIsDefaultTip: true,
       });
     }));
 
@@ -205,6 +215,7 @@ describe("branchState", () => {
         unmerged: true,
         mergedIntoDefault: false,
         goneUpstream: false,
+        tipIsDefaultTip: false,
       });
     }));
 
@@ -230,5 +241,19 @@ describe("branchState", () => {
       assert.equal(fetchPrune(clone).ok, true);
 
       assert.equal(branchState(clone, path, "gone").goneUpstream, true);
+    }));
+
+  it("measures against the base it is given, not origin/HEAD", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const path = newWorktree(base, clone, "feat");
+      commitFile(path, "feat.txt");
+      // develop is at feat's tip, so feat is merged into develop but not main.
+      run(clone, ["branch", "develop", "feat"]);
+
+      assert.equal(branchState(clone, path, "feat").unmerged, true);
+      const onDevelop = branchState(clone, path, "feat", "develop");
+      assert.equal(onDevelop.unmerged, false);
+      assert.equal(onDevelop.tipIsDefaultTip, true);
     }));
 });

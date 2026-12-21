@@ -4,19 +4,20 @@ Run `weka <command> --help` for a command's arguments and options.
 `--help` (or `-h`) also works at the top level, where it lists every command.
 
 `<branch or name>` is a branch or worktree name.
-It defaults to the current worktree, except for `weka new`.
+`weka new` and `weka rm` need it.
+`weka up`, `weka down`, `weka shell`, `weka exec`, `weka rebuild` and `weka code` default to the current worktree when it is left out.
 
 | Command                                     | What it does                                                                |
 | ------------------------------------------- | --------------------------------------------------------------------------- |
 | `weka init`                                 | Create `weka.json` and the schema copy in this repository                   |
-| `weka new [<branch or name>]`               | Create a worktree from a branch, or from the default branch (container: #5) |
+| `weka new <branch or name>`                 | Create a worktree from a branch, or from the default branch (container: #5) |
 | `weka up [<branch or name>]`                | Start the dev container (not implemented yet)                               |
 | `weka down [<branch or name>]`              | Stop the dev container (not implemented yet)                                |
 | `weka shell [<branch or name>]`             | Open a shell in the dev container (not implemented yet)                     |
 | `weka exec [<branch or name>] -- <command>` | Run a command in the dev container (not implemented yet)                    |
 | `weka rebuild [<branch or name>]`           | Rebuild the dev container (not implemented yet)                             |
 | `weka code [<branch or name>]`              | Open the worktree in VS Code (not implemented yet)                          |
-| `weka rm [<branch or name>]`                | Remove a worktree (alias `remove`; container: #5)                           |
+| `weka rm <branch or name>`                  | Remove a worktree (alias `remove`; container: #5)                           |
 | `weka prune`                                | Remove worktrees whose branches are merged or gone upstream                 |
 | `weka ls`                                   | List worktrees (alias `list`; containers and forwarded ports: #5)           |
 | `weka about [--laser]`                      | Print the weka logo and version                                             |
@@ -33,8 +34,9 @@ The argument is required.
 - An existing branch on `origin` is tracked.
 - Otherwise a new branch is created from the default branch, preferring `origin`'s copy of it.
 
-The default branch is `origin/HEAD` when it is set.
-Otherwise it is `init.defaultBranch`, when that branch exists, or else `main` or `master`.
+The default branch is `defaultBranch` in `weka.json` when it is set.
+Otherwise it is `origin/HEAD` when it is set.
+Otherwise it is `init.defaultBranch`, when that branch exists, or else `main` or `master`, or else the current branch.
 
 The worktree goes in the worktrees folder (`worktreesFolder` in `weka.json`, or `<repo-name>.worktrees/` beside the clone).
 Its folder is the name with `/` and other unsafe characters replaced by `-`, so `feature/x` becomes `feature-x`.
@@ -53,8 +55,9 @@ CONTAINER is `none` until [#5](https://github.com/dalyIsaac/weka/issues/5) adds 
 
 ## rm
 
-`weka rm [<branch or name>]` removes a worktree.
-Without an argument it removes the worktree containing the current folder.
+`weka rm <branch or name>` removes a worktree.
+The argument is required, so `weka rm` with no argument fails with `weka rm needs a branch or name`.
+It doesn't default to the current worktree.
 The argument is a branch name or a folder name (slug).
 
 weka refuses to remove:
@@ -75,11 +78,16 @@ The branch is kept unless you pass `--delete-branch`.
 ## prune
 
 `weka prune` removes worktrees whose branches are merged into the default branch, or whose upstream was deleted.
+A branch is merged when its tip is strictly behind the default branch.
+A branch whose tip is the same commit as the default branch isn't merged, so prune leaves it alone.
+That covers a new branch with no commits, and a branch that was pushed and fast-forwarded into the default branch.
+Use `--at-default` to remove those too.
 Before it looks, it fetches from `origin` and prunes stale remote branches.
 If the fetch fails, it warns and continues with the state it has.
 
 Each worktree it removes also has its branch deleted.
 
+- `--at-default` also removes worktrees whose branch tip is the same commit as the default branch's tip.
 - `--all` also considers worktrees that aren't merged or gone upstream, such as an unmerged branch with nothing unpushed.
 - `--dry-run` lists what would be removed and what would be skipped, and changes nothing.
 - `--yes` skips the one confirmation for the whole batch.

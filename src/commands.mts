@@ -64,7 +64,10 @@ export interface Command {
   handler?: (parsed: Parsed, context: Context) => RunResult;
 }
 
+/** An optional argument: the command defaults to the current worktree. */
 const BRANCH = "[<branch or name>]";
+/** A required argument, for commands with no default. */
+const REQUIRED_BRANCH = "<branch or name>";
 const REPO = "https://github.com/dalyIsaac/weka";
 
 function placeholder(
@@ -104,7 +107,7 @@ export const COMMANDS: readonly Command[] = [
   {
     name: "new",
     aliases: [],
-    args: BRANCH,
+    args: REQUIRED_BRANCH,
     summary: "Create a worktree from a branch, or from the default branch",
     maxPositionals: 1,
     flags: {},
@@ -125,7 +128,7 @@ export const COMMANDS: readonly Command[] = [
   {
     name: "rm",
     aliases: ["remove"],
-    args: BRANCH,
+    args: REQUIRED_BRANCH,
     summary: "Remove a worktree",
     maxPositionals: 1,
     flags: {
@@ -146,6 +149,8 @@ export const COMMANDS: readonly Command[] = [
     maxPositionals: 0,
     flags: {
       "--all": "Also consider worktrees that aren't merged or gone upstream",
+      "--at-default":
+        "Also prune worktrees whose branch is at the default branch's tip",
       "--dry-run": "List what would be removed and skipped, and change nothing",
       "--yes": "Remove without asking first",
       "--force": "Remove even with uncommitted, unpushed or unmerged work",
@@ -239,8 +244,11 @@ export function commandHelp(command: Command): string {
     sections.push(`Aliases: ${command.aliases.join(", ")}`);
   }
   if (command.args.includes("<branch or name>")) {
+    const defaults = command.args.includes("[<branch or name>]")
+      ? " Defaults to the current worktree."
+      : " It is required.";
     sections.push(
-      "Arguments:\n  <branch or name>  A branch or worktree name. Defaults to the current worktree.",
+      `Arguments:\n  <branch or name>  A branch or worktree name.${defaults}`,
     );
   }
   if (command.name === "setup") {

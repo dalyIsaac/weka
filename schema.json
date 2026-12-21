@@ -20,6 +20,11 @@
       "type": "string",
       "minLength": 1
     },
+    "defaultBranch": {
+      "description": "The branch that new worktrees start from, and that prune and the merged checks compare with. It must exist locally or on origin. Defaults to origin/HEAD, then init.defaultBranch, main, master, or the current branch.",
+      "type": "string",
+      "pattern": "^(?!-)(?!\\/)(?!\\.)(?!HEAD$)(?!.*\\s)(?!.*(\\.\\.|@\\{|\\/\\/|\\/\\.|\\.lock(\\/|$)))(?!.*[~^:?*[\\\\])(?!.*[/.]$).+$"
+    },
     "updateCheck": {
       "description": "How often weka commands check that the primary clone is up to date with its remote. Defaults to once every 1440 minutes (24 hours).",
       "type": "object",

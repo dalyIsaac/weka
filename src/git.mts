@@ -28,6 +28,8 @@ export interface BranchState {
   mergedIntoDefault: boolean;
   /** The branch's upstream has been deleted on the remote. */
   goneUpstream: boolean;
+  /** The branch's tip is the same commit as the default branch's tip. */
+  tipIsDefaultTip: boolean;
 }
 
 export type BranchLocation = "local" | "remote" | "none";
@@ -60,11 +62,12 @@ function refExists(repo: string, ref: string): boolean {
 }
 
 /**
- * The repository's default branch: origin/HEAD if set, else init.defaultBranch
- * when that branch exists locally, else `main` or `master` if either exists,
- * else the current branch.
+ * The repository's default branch: `configured` (from weka.json) if given, else
+ * origin/HEAD if set, else init.defaultBranch when that branch exists locally,
+ * else `main` or `master` if either exists, else the current branch.
  */
-export function defaultBranch(repo: string): string {
+export function defaultBranch(repo: string, configured?: string): string {
+  if (configured !== undefined) return configured;
   const originHead = git(repo, [
     "symbolic-ref",
     "--short",
@@ -74,9 +77,9 @@ export function defaultBranch(repo: string): string {
     return originHead.stdout.replace(/^origin\//, "");
   }
 
-  const configured = git(repo, ["config", "init.defaultBranch"]).stdout;
-  if (configured !== "" && refExists(repo, `refs/heads/${configured}`)) {
-    return configured;
+  const initial = git(repo, ["config", "init.defaultBranch"]).stdout;
+  if (initial !== "" && refExists(repo, `refs/heads/${initial}`)) {
+    return initial;
   }
   for (const name of ["main", "master"]) {
     if (refExists(repo, `refs/heads/${name}`)) return name;
@@ -118,6 +121,16 @@ export function listWorktrees(repo: string): WorktreeInfo[] {
   return worktrees;
 }
 
+/**
+ * The ref for the default branch `name`, preferring origin's copy when it
+ * exists, as addWorktree and branchState compare against.
+ */
+export function defaultRef(repo: string, name: string): string {
+  return refExists(repo, `refs/remotes/origin/${name}`)
+    ? `refs/remotes/origin/${name}`
+    : `refs/heads/${name}`;
+}
+
 /** Whether `name` is a local branch, a remote-tracking branch on origin, or neither. */
 export function branchExists(repo: string, name: string): BranchLocation {
   if (refExists(repo, `refs/heads/${name}`)) return "local";
@@ -136,7 +149,7 @@ export function fetchPrune(repo: string): { ok: boolean; stderr: string } {
 
 /**
  * Adds a worktree at `path` for `branch`. `new` creates the branch from `base`
- * (default: the default branch), preferring `origin/<base>` when it exists.
+ * (default: defaultBranch(repo)), preferring `origin/<base>` when it exists.
  */
 export function addWorktree(
   repo: string,
@@ -202,23 +215,24 @@ export function pruneWorktreeMetadata(repo: string): {
   return { ok: result.ok, stderr: result.stderr };
 }
 
-/** The state of `branch`, checked out at `worktreePath`, relative to the default branch and its upstream. */
+/**
+ * The state of `branch`, checked out at `worktreePath`, relative to the default
+ * branch `base` (default: defaultBranch(repo)) and its upstream.
+ */
 export function branchState(
   repo: string,
   worktreePath: string,
   branch: string,
+  base?: string,
 ): BranchState {
   const dirty = git(worktreePath, ["status", "--porcelain"]).stdout !== "";
 
-  const current = defaultBranch(repo);
-  const defaultRef = refExists(repo, `refs/remotes/origin/${current}`)
-    ? `refs/remotes/origin/${current}`
-    : `refs/heads/${current}`;
+  const ref = defaultRef(repo, base ?? defaultBranch(repo));
   const mergedIntoDefault = git(repo, [
     "merge-base",
     "--is-ancestor",
     `refs/heads/${branch}`,
-    defaultRef,
+    ref,
   ]).ok;
   const unmerged = !mergedIntoDefault;
 
@@ -242,5 +256,16 @@ export function branchState(
     unpushed = !ahead.ok || Number(ahead.stdout) > 0;
   }
 
-  return { dirty, unpushed, unmerged, mergedIntoDefault, goneUpstream };
+  const tipIsDefaultTip =
+    git(repo, ["rev-parse", `refs/heads/${branch}`]).stdout ===
+    git(repo, ["rev-parse", ref]).stdout;
+
+  return {
+    dirty,
+    unpushed,
+    unmerged,
+    mergedIntoDefault,
+    goneUpstream,
+    tipIsDefaultTip,
+  };
 }

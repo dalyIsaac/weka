@@ -41,6 +41,9 @@ The dev container commands are placeholders that print a link to the issue that 
 | `up`, `down`, `rebuild`    | Start, stop and rebuild a dev container                          |
 | `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container  |
 
+`weka new` and `weka rm` need a branch or worktree name.
+`weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
+
 See [docs/commands.md](docs/commands.md) for arguments and aliases, or run `weka --help`.
 
 ## Documentation

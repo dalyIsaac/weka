@@ -21,6 +21,7 @@ import { withTempDir } from "./support/temp.mts";
 
 const REPO = "https://github.com/dalyIsaac/weka";
 const BRANCH = "[<branch or name>]";
+const REQUIRED_BRANCH = "<branch or name>";
 
 interface Expected {
   name: string;
@@ -32,14 +33,14 @@ interface Expected {
 /** The command table, as documented. */
 const EXPECTED: Expected[] = [
   { name: "init", args: "", issues: [] },
-  { name: "new", args: BRANCH, issues: [] },
+  { name: "new", args: REQUIRED_BRANCH, issues: [] },
   { name: "up", args: BRANCH, issues: [5] },
   { name: "down", args: BRANCH, issues: [5] },
   { name: "shell", args: BRANCH, issues: [5] },
   { name: "exec", args: `${BRANCH} -- <command>`, issues: [5] },
   { name: "rebuild", args: BRANCH, issues: [5] },
   { name: "code", args: BRANCH, issues: [5] },
-  { name: "rm", aliases: ["remove"], args: BRANCH, issues: [5] },
+  { name: "rm", aliases: ["remove"], args: REQUIRED_BRANCH, issues: [5] },
   { name: "prune", args: "", issues: [] },
   { name: "ls", aliases: ["list"], args: "", issues: [5] },
   { name: "about", args: "[--laser]", issues: [] },

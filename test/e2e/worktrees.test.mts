@@ -375,6 +375,21 @@ describe("weka rm", () => {
     assert.ok(!branches(fx.primary).includes("gone"));
   });
 
+  it("needs a branch or name, even inside a worktree", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "bare");
+
+    const fromPrimary = weka(fx.primary, ["rm", "--yes"]);
+    assert.equal(fromPrimary.status, 1);
+    assert.equal(fromPrimary.stdout, "");
+    assert.match(fromPrimary.stderr, /weka rm needs a branch or name/);
+
+    const fromWorktree = weka(path, ["rm", "--yes"]);
+    assert.equal(fromWorktree.status, 1);
+    assert.match(fromWorktree.stderr, /weka rm needs a branch or name/);
+    assert.ok(exists(path));
+  });
+
   it("refuses the worktree the current folder is in", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "here");
@@ -414,12 +429,55 @@ describe("weka prune", () => {
   it("removes a worktree whose branch is merged, and its branch", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "merged");
+    commitIn(path, "merged");
+    git(path, ["push", "-q", "-u", "origin", "merged"]);
+    git(fx.primary, ["merge", "--no-ff", "-q", "-m", "Merge merged", "merged"]);
+    git(fx.primary, ["push", "-q", "origin", "main"]);
 
     const result = weka(fx.primary, ["prune", "--yes"]);
 
     assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /merged \(merged\)/);
     assert.ok(!exists(path));
     assert.ok(!branches(fx.primary).includes("merged"));
+  });
+
+  it("leaves a new worktree with no commits alone, and removes it with --all", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "foo");
+
+    const plain = weka(fx.primary, ["prune", "--yes"]);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.stdout, /Nothing to prune/);
+    assert.ok(exists(path));
+    assert.ok(branches(fx.primary).includes("foo"));
+
+    const all = weka(fx.primary, ["prune", "--all", "--yes"]);
+    assert.equal(all.status, 0, all.stderr);
+    assert.match(all.stdout, /foo \(all\)/);
+    assert.ok(!exists(path));
+    assert.ok(!branches(fx.primary).includes("foo"));
+  });
+
+  it("leaves a fast-forward merged branch alone, and prunes it with --at-default", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "forwarded");
+    commitIn(path, "forwarded");
+    git(path, ["push", "-q", "-u", "origin", "forwarded"]);
+    git(fx.primary, ["merge", "--ff-only", "-q", "forwarded"]);
+    git(fx.primary, ["push", "-q", "origin", "main"]);
+
+    const plain = weka(fx.primary, ["prune", "--yes"]);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.stdout, /Nothing to prune/);
+    assert.ok(exists(path));
+    assert.ok(branches(fx.primary).includes("forwarded"));
+
+    const atDefault = weka(fx.primary, ["prune", "--at-default", "--yes"]);
+    assert.equal(atDefault.status, 0, atDefault.stderr);
+    assert.match(atDefault.stdout, /forwarded \(at default\)/);
+    assert.ok(!exists(path));
+    assert.ok(!branches(fx.primary).includes("forwarded"));
   });
 
   it("removes a merged branch whose upstream was deleted", () => {
@@ -487,7 +545,7 @@ describe("weka prune", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "planned");
 
-    const result = weka(fx.primary, ["prune", "--dry-run"]);
+    const result = weka(fx.primary, ["prune", "--dry-run", "--all"]);
 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Would remove/);
@@ -501,12 +559,12 @@ describe("weka prune", () => {
     const path = newWorktree(fx, "messy");
     makeDirty(path);
 
-    const skipped = weka(fx.primary, ["prune", "--yes"]);
+    const skipped = weka(fx.primary, ["prune", "--yes", "--all"]);
     assert.equal(skipped.status, 0, skipped.stderr);
     assert.match(skipped.stdout, /uncommitted changes/);
     assert.ok(exists(path));
 
-    const forced = weka(fx.primary, ["prune", "--yes", "--force"]);
+    const forced = weka(fx.primary, ["prune", "--yes", "--all", "--force"]);
     assert.equal(forced.status, 0, forced.stderr);
     assert.ok(!exists(path));
   });
@@ -516,12 +574,12 @@ describe("weka prune", () => {
     const one = newWorktree(fx, "batch-one");
     const two = newWorktree(fx, "batch-two");
 
-    const declined = weka(fx.primary, ["prune"], "n\n");
+    const declined = weka(fx.primary, ["prune", "--all"], "n\n");
     assert.equal(declined.status, 1);
     assert.match(declined.stderr, /Aborted/);
     assert.ok(exists(one) && exists(two));
 
-    const accepted = weka(fx.primary, ["prune"], "y\n");
+    const accepted = weka(fx.primary, ["prune", "--all"], "y\n");
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.ok(!exists(one) && !exists(two));
   });
@@ -530,7 +588,7 @@ describe("weka prune", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "current");
 
-    const result = weka(path, ["prune", "--yes"]);
+    const result = weka(path, ["prune", "--yes", "--all"]);
 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /worktree you are in/);
@@ -544,5 +602,64 @@ describe("weka prune", () => {
 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Nothing to prune/);
+  });
+});
+
+/**
+ * A repository whose default branch is `develop`, with no origin/HEAD. Its
+ * weka.json names develop, and develop is checked out in the primary clone.
+ */
+function developRepo(defaultBranch: string): Fixture {
+  const fx = freshRepo();
+  git(fx.primary, ["switch", "-q", "-c", "develop"]);
+  writeFileSync(
+    join(fx.primary, "weka.json"),
+    `${JSON.stringify({ minimumVersion: "0.1.0", defaultBranch }, null, 2)}\n`,
+  );
+  commitIn(fx.primary, "develop");
+  git(fx.primary, ["push", "-q", "-u", "origin", "develop"]);
+  git(fx.primary, ["remote", "set-head", "origin", "-d"]);
+  return fx;
+}
+
+describe("defaultBranch in weka.json", () => {
+  it("branches new worktrees from the configured default branch", () => {
+    const fx = developRepo("develop");
+
+    const result = weka(fx.primary, ["new", "x"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /created from develop/);
+    assert.equal(
+      git(fx.primary, ["rev-parse", "x"]),
+      git(fx.primary, ["rev-parse", "develop"]),
+    );
+  });
+
+  it("prunes a branch merged into the configured default branch", () => {
+    const fx = developRepo("develop");
+    const path = newWorktree(fx, "feat");
+    commitIn(path, "feat");
+    git(path, ["push", "-q", "-u", "origin", "feat"]);
+    git(fx.primary, ["merge", "--no-ff", "-q", "-m", "Merge feat", "feat"]);
+    git(fx.primary, ["push", "-q", "origin", "develop"]);
+
+    const result = weka(fx.primary, ["prune", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /feat \(merged\)/);
+    assert.ok(!exists(path));
+  });
+
+  it("fails with a clear message when the configured branch doesn't exist", () => {
+    const fx = developRepo("nope");
+
+    const result = weka(fx.primary, ["new", "x"]);
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /weka\.json defaultBranch "nope" doesn't exist in this repository/,
+    );
   });
 });

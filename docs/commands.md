@@ -19,9 +19,17 @@ It defaults to the current worktree, except for `weka new`.
 | `weka rm [<branch or name>]`                | Remove a worktree and its container (alias `remove`; not implemented yet)          |
 | `weka prune`                                | Prune merged or deleted worktrees (not implemented yet)                            |
 | `weka ls`                                   | List worktrees, containers and forwarded ports (alias `list`; not implemented yet) |
+| `weka about [--laser]`                      | Print the weka logo and version                                                    |
 | `weka setup [<url> [<dir>]]`                | Clone or adopt the primary clone and create its worktrees folder                   |
 
 Commands that aren't implemented yet print a message with a link to the issue that tracks them, and exit with a non-zero code.
+
+## about
+
+`weka about` prints the weka logo and the version.
+The logo is coloured on a terminal, unless `NO_COLOR` is set.
+`weka about --laser` gives the weka laser eyes, firing at the ground.
+The image versions are [assets/logo-no-laser.svg](../assets/logo-no-laser.svg) and [assets/logo.svg](../assets/logo.svg), each with a PNG beside it.
 
 ## setup
 

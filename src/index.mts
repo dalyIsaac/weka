@@ -28,6 +28,8 @@ export interface RunOptions {
   cwd?: string;
   /** The running weka version. Defaults to this package's version. */
   version?: string;
+  /** Use ANSI colours. Defaults to true on a terminal, unless NO_COLOR is set. */
+  color?: boolean;
 }
 
 export function run(
@@ -63,5 +65,8 @@ export function run(
   return runCommand(command, rest, {
     cwd: options.cwd ?? process.cwd(),
     version: options.version ?? getVersion(),
+    color:
+      options.color ??
+      (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
   });
 }

@@ -11,6 +11,7 @@ import {
   type Config,
 } from "./config.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
+import { logo } from "./logo.mts";
 import { installSchema } from "./schema.mts";
 import { primaryCloneRoot, setup } from "./setup.mts";
 import { DEFAULT_INTERVAL_MINUTES, checkPrimaryClone } from "./update.mts";
@@ -24,10 +25,14 @@ export interface RunResult {
 export interface Context {
   cwd: string;
   version: string;
+  /** Whether output may use ANSI colours. */
+  color: boolean;
 }
 
 export interface Parsed {
   positionals: string[];
+  /** The command's own options that were given, such as `--laser`. */
+  flags: string[];
   /** Everything after `--`, for commands that pass it on. */
   rest: string[];
 }
@@ -40,6 +45,8 @@ export interface Command {
   summary: string;
   /** Maximum positional arguments before `--`. */
   maxPositionals: number;
+  /** Options the command accepts besides `-h` and `--help`, with what each does. */
+  flags: Record<string, string>;
   /** Whether `-- <command>` is required. */
   passthrough: boolean;
   /** Issues that track the unimplemented behaviour. */
@@ -66,6 +73,7 @@ function placeholder(
     args: options.args ?? BRANCH,
     summary,
     maxPositionals: options.args === "" ? 0 : 1,
+    flags: {},
     passthrough: options.passthrough ?? false,
     issues,
     refreshesSchema: options.refreshesSchema ?? false,
@@ -79,6 +87,7 @@ export const COMMANDS: readonly Command[] = [
     args: "",
     summary: `Create ${CONFIG_FILE} and the schema copy in the current repository`,
     maxPositionals: 0,
+    flags: {},
     passthrough: false,
     issues: [],
     refreshesSchema: false,
@@ -108,12 +117,29 @@ export const COMMANDS: readonly Command[] = [
     args: "",
   }),
   {
+    name: "about",
+    aliases: [],
+    args: "[--laser]",
+    summary: "Print the weka logo and version",
+    maxPositionals: 0,
+    flags: { "--laser": "Give the weka laser eyes" },
+    passthrough: false,
+    issues: [],
+    refreshesSchema: false,
+    handler: (parsed, context) => ({
+      exitCode: 0,
+      stdout: `${logo(context.color, parsed.flags.includes("--laser"))}\nweka ${context.version}\n`,
+      stderr: "",
+    }),
+  },
+  {
     name: "setup",
     aliases: [],
     args: "[<url> [<dir>]]",
     summary:
       "Clone a repository, or adopt the clone you are in, and create its worktrees folder",
     maxPositionals: 2,
+    flags: {},
     passthrough: false,
     issues: [],
     refreshesSchema: false,
@@ -174,7 +200,16 @@ export function commandHelp(command: Command): string {
   if (command.passthrough) {
     sections.push("<command>         The command to run, after `--`.");
   }
-  sections.push("Options:\n  -h, --help  Show this help");
+  const options: Record<string, string> = {
+    ...command.flags,
+    "-h, --help": "Show this help",
+  };
+  const width = Math.max(...Object.keys(options).map((o) => o.length));
+  sections.push(
+    `Options:\n${Object.entries(options)
+      .map(([flag, text]) => `  ${flag.padEnd(width)}  ${text}`)
+      .join("\n")}`,
+  );
   if (command.issues.length > 0) {
     sections.push(
       `Not implemented yet. Track it in ${command.issues.map((n) => `${REPO}/issues/${n}`).join(" and ")}.`,
@@ -192,12 +227,17 @@ export function parseArguments(
   args: readonly string[],
 ): Parsed | string {
   const positionals: string[] = [];
+  const flags: string[] = [];
   let rest: string[] = [];
   for (const [i, arg] of args.entries()) {
     if (arg === "--") {
       if (!command.passthrough) return `unexpected argument '--'`;
       rest = args.slice(i + 1);
       break;
+    }
+    if (Object.hasOwn(command.flags, arg)) {
+      flags.push(arg);
+      continue;
     }
     if (arg.startsWith("-") && arg !== "-") return `unknown option '${arg}'`;
     positionals.push(arg);
@@ -208,7 +248,7 @@ export function parseArguments(
   if (command.passthrough && rest.length === 0) {
     return "missing command; pass it after `--`";
   }
-  return { positionals, rest };
+  return { positionals, flags, rest };
 }
 
 export function runCommand(
@@ -232,8 +272,11 @@ export function runCommand(
     );
   }
 
-  // init creates weka.json, and setup reads it after cloning, so neither has anything to check yet.
-  const standalone = command.name === "init" || command.name === "setup";
+  // init creates weka.json, setup reads it after cloning, and about needs none, so none of them has anything to check yet.
+  const standalone =
+    command.name === "init" ||
+    command.name === "setup" ||
+    command.name === "about";
   let updateWarnings: string[] = [];
   if (!standalone) {
     const loaded = loadConfig(context.cwd, context.version);

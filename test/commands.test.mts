@@ -42,6 +42,7 @@ const EXPECTED: Expected[] = [
   { name: "rm", aliases: ["remove"], args: BRANCH, issues: [4] },
   { name: "prune", args: "", issues: [4] },
   { name: "ls", aliases: ["list"], args: "", issues: [4, 5] },
+  { name: "about", args: "[--laser]", issues: [] },
   { name: "setup", args: "[<url> [<dir>]]", issues: [] },
 ];
 
@@ -114,7 +115,7 @@ describe("help", () => {
 
 describe("placeholder commands", () => {
   for (const expected of EXPECTED.filter(
-    (c) => c.name !== "init" && c.name !== "setup",
+    (c) => c.name !== "init" && c.name !== "setup" && c.name !== "about",
   )) {
     for (const name of [expected.name, ...(expected.aliases ?? [])]) {
       it(`${name} is not implemented and links its issues`, () => {

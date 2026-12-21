@@ -1,6 +1,4 @@
-# weka
-
-<p align="center"><img src="assets/logo.svg" alt="A weka with laser eyes" width="480"></p>
+<img src="assets/social-preview.png" alt="weka dev containers: a weka firing a laser from its eye at the ground" width="640">
 
 [![CI](https://github.com/dalyIsaac/weka/actions/workflows/ci.yml/badge.svg)](https://github.com/dalyIsaac/weka/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@dalyisaac/weka)](https://www.npmjs.com/package/@dalyisaac/weka)

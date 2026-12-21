@@ -1,22 +1,24 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { copyFileSync, existsSync, symlinkSync } from "node:fs";
+import { basename, join, relative } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { applyEdits, modify, parse } from "jsonc-parser";
 
 import { objectOrEmpty } from "../support/json.mts";
-import { checkPrerequisites } from "../../src/prerequisites.mts";
 import { tempDirInsideRepoReason } from "../support/temp.mts";
+import { skipUnlessCi } from "../support/skip.mts";
 import {
   DIST_CLI,
   FIXTURE_REPO,
   UPGRADE_COMMAND,
   copyFixture,
   ensureBuilt,
+  envWithPathFirst,
   git,
   hashTree,
+  makeStubTools,
   makeTempDir,
   readText,
   removeDir,
@@ -25,6 +27,14 @@ import {
 } from "./helpers.mts";
 
 const created: string[] = [];
+
+/** Environment for the weka child process: stub docker and devcontainer first on PATH. */
+let stubEnv: NodeJS.ProcessEnv = {};
+
+/** Runs `weka` with the stub tools on its PATH, so setup's prerequisite check passes. */
+function runSetup(cwd: string, args: readonly string[]) {
+  return runCli(cwd, args, stubEnv);
+}
 
 function track(dir: string): string {
   created.push(dir);
@@ -82,32 +92,40 @@ function envWithPath(path: string): NodeJS.ProcessEnv {
   return env;
 }
 
-// Skip the file when a prerequisite is missing: setup refuses to run without them.
-const problems = checkPrerequisites();
-const prerequisiteSkip =
-  problems.length > 0
-    ? `missing prerequisites: ${problems.join("; ")}`
-    : undefined;
-
 // Cases that need a folder outside any git repository can't run when the OS temp folder is inside one.
 const outsideRepoSkip = tempDirInsideRepoReason();
 
 before(() => {
   ensureBuilt();
+  // weka setup only runs `docker --version` and `devcontainer --version`, so stubs stand in for the real tools.
+  stubEnv = envWithPathFirst(track(makeStubTools(["docker", "devcontainer"])));
 });
 
 after(() => {
   for (const dir of created) removeDir(dir);
 });
 
-// Runs whatever the prerequisites, so the file always runs at least one test.
+/**
+ * A fresh folder holding only the node binary, so PATH can't reach git, docker
+ * or devcontainer even when node's own folder would (e.g. /usr/bin).
+ */
+function makeNodeOnlyDir(): string {
+  const dir = track(makeTempDir("weka-node-only-"));
+  if (process.platform === "win32") {
+    copyFileSync(process.execPath, join(dir, "node.exe"));
+  } else {
+    symlinkSync(process.execPath, join(dir, "node"));
+  }
+  return dir;
+}
+
 describe("weka setup without prerequisites", () => {
   it("refuses to set up when PATH holds only node, and clones nothing", () => {
     const remote = fixtureRemote();
     const dir = track(makeTempDir());
     const result = spawnSync(process.execPath, [DIST_CLI, "setup", remote], {
       cwd: dir,
-      env: envWithPath(dirname(process.execPath)),
+      env: envWithPath(makeNodeOnlyDir()),
       encoding: "utf8",
     });
 
@@ -117,14 +135,14 @@ describe("weka setup without prerequisites", () => {
   });
 });
 
-describe("weka setup", { skip: prerequisiteSkip }, () => {
+describe("weka setup", () => {
   describe("from a fresh clone", () => {
     it("clones into ./<repo-name> and creates <repo-name>.worktrees beside it", () => {
       const remote = fixtureRemote();
       const name = basename(remote);
       const dir = track(makeTempDir());
 
-      const result = runCli(dir, ["setup", remote]);
+      const result = runSetup(dir, ["setup", remote]);
 
       assert.equal(result.status, 0, result.stderr);
       const clone = join(dir, name);
@@ -145,7 +163,7 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
       const remote = fixtureRemote();
       const dir = track(makeTempDir());
 
-      const result = runCli(dir, ["setup", remote, "custom-dir"]);
+      const result = runSetup(dir, ["setup", remote, "custom-dir"]);
 
       assert.equal(result.status, 0, result.stderr);
       assert.ok(existsSync(join(dir, "custom-dir", "weka.json")));
@@ -162,12 +180,26 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
       git(dir, ["clone", "-q", remote, clone]);
       assert.equal(existsSync(join(dir, "manual.worktrees")), false);
 
-      const result = runCli(clone, ["setup"]);
+      const result = runSetup(clone, ["setup"]);
 
       assert.equal(result.status, 0, result.stderr);
       assert.match(result.stdout, /Adopted/);
       assert.ok(existsSync(join(dir, "manual.worktrees")));
       assert.ok(existsSync(join(clone, ".weka", "schema.json")));
+    });
+
+    it("adopts a clone whose origin is a relative path, resolved against the clone rather than the cwd", () => {
+      const remote = fixtureRemote();
+      const dir = track(makeTempDir());
+      const clone = join(dir, "relative");
+      git(dir, ["clone", "-q", remote, clone]);
+      // Relative to the clone, this is the remote; relative to dir it points somewhere else.
+      git(clone, ["remote", "set-url", "origin", relative(clone, remote)]);
+
+      const result = runSetup(dir, ["setup", remote, "relative"]);
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Adopted/);
     });
   });
 
@@ -177,7 +209,7 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
       const dir = track(makeTempDir());
       const clone = join(dir, basename(remote));
       const worktrees = `${clone}.worktrees`;
-      assert.equal(runCli(dir, ["setup", remote]).status, 0);
+      assert.equal(runSetup(dir, ["setup", remote]).status, 0);
 
       const beforeRerun = {
         contents: cloneContents(clone),
@@ -186,11 +218,11 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
         commits: gitOutput(clone, ["rev-list", "--all", "--count"]),
       };
 
-      const withUrl = runCli(dir, ["setup", remote]);
+      const withUrl = runSetup(dir, ["setup", remote]);
       assert.equal(withUrl.status, 0, withUrl.stderr);
       assert.match(withUrl.stdout, /already set up/);
 
-      const withoutUrl = runCli(clone, ["setup"]);
+      const withoutUrl = runSetup(clone, ["setup"]);
       assert.equal(withoutUrl.status, 0, withoutUrl.stderr);
       assert.match(withoutUrl.stdout, /already set up/);
 
@@ -205,18 +237,15 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
   });
 
   describe("errors", () => {
-    it(
-      "exits non-zero and mentions a URL when run with no URL outside a repository",
-      { skip: outsideRepoSkip },
-      () => {
-        const dir = track(makeTempDir());
+    it("exits non-zero and mentions a URL when run with no URL outside a repository", (t) => {
+      if (skipUnlessCi(t, outsideRepoSkip)) return;
+      const dir = track(makeTempDir());
 
-        const result = runCli(dir, ["setup"]);
+      const result = runSetup(dir, ["setup"]);
 
-        assert.notEqual(result.status, 0);
-        assert.match(result.stderr, /\bURL\b/i);
-      },
-    );
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\bURL\b/i);
+    });
 
     it("refuses to run inside a linked worktree", () => {
       const remote = fixtureRemote();
@@ -226,10 +255,61 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
       const linked = join(dir, "linked");
       git(clone, ["worktree", "add", "-q", "-b", "side", linked]);
 
-      const result = runCli(linked, ["setup"]);
+      const result = runSetup(linked, ["setup"]);
 
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /worktree/);
+    });
+
+    it("refuses a clone of a different repository, and leaves it untouched", () => {
+      const remote = fixtureRemote();
+      const other = fixtureRemote();
+      const dir = track(makeTempDir());
+      const clone = join(dir, "adopted-by-mistake");
+      git(dir, ["clone", "-q", other, clone]);
+      const untouched = hashTree(clone);
+
+      const result = runSetup(dir, ["setup", remote, "adopted-by-mistake"]);
+
+      assert.equal(result.status, 1, result.stdout);
+      // A Node deprecation warning from a shell spawn elsewhere can also reach stderr, so check the message's start.
+      assert.ok(
+        result.stderr.startsWith(
+          `weka setup: ${clone} is a clone of ${other}, not ${remote}. Run 'weka setup' inside it to adopt it, or choose another folder.\n`,
+        ),
+        result.stderr,
+      );
+      assert.deepEqual(hashTree(clone), untouched);
+      assert.equal(
+        existsSync(join(dir, "adopted-by-mistake.worktrees")),
+        false,
+      );
+    });
+
+    it("refuses a clone with no origin remote, and creates no worktrees folder", () => {
+      const remote = fixtureRemote();
+      const dir = track(makeTempDir());
+      const clone = join(dir, "no-origin");
+      git(dir, ["init", "-q", "no-origin"]);
+
+      const result = runSetup(dir, ["setup", remote, "no-origin"]);
+
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /is a clone of no remote, not /);
+      assert.equal(existsSync(join(clone, "weka.json")), false);
+      assert.equal(existsSync(join(dir, "no-origin.worktrees")), false);
+    });
+
+    it("accepts a matching URL that differs only cosmetically when adopting", () => {
+      const remote = fixtureRemote();
+      const dir = track(makeTempDir());
+      const clone = join(dir, "cosmetic");
+      git(dir, ["clone", "-q", remote, clone]);
+
+      const result = runSetup(dir, ["setup", `${remote}/`, "cosmetic"]);
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /already set up|Adopted/);
     });
 
     it("refuses a target that exists, is not empty, and is not a git clone", () => {
@@ -238,7 +318,7 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
       const target = join(dir, "occupied");
       writeText(join(target, "notes.txt"), "keep me\n");
 
-      const result = runCli(dir, ["setup", remote, "occupied"]);
+      const result = runSetup(dir, ["setup", remote, "occupied"]);
 
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /isn't a git clone/);
@@ -252,7 +332,7 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
       const dir = track(makeTempDir());
       const missing = join(dir, "no-such-repo");
 
-      const result = runCli(dir, ["setup", missing, "elsewhere"]);
+      const result = runSetup(dir, ["setup", missing, "elsewhere"]);
 
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /couldn't clone/);
@@ -267,7 +347,7 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
       const name = basename(remote);
       const dir = track(makeTempDir());
 
-      const result = runCli(dir, ["setup", remote]);
+      const result = runSetup(dir, ["setup", remote]);
 
       assert.equal(result.status, 1, result.stdout);
       assert.match(result.stderr, /99\.0\.0/);
@@ -298,7 +378,7 @@ describe("weka setup", { skip: prerequisiteSkip }, () => {
       assert.equal(config["worktreesFolder"], "../elsewhere-trees");
       const dir = track(makeTempDir());
 
-      const result = runCli(dir, ["setup", remote]);
+      const result = runSetup(dir, ["setup", remote]);
 
       assert.equal(result.status, 0, result.stderr);
       assert.ok(existsSync(join(dir, "elsewhere-trees")));

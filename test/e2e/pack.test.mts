@@ -9,6 +9,7 @@ import {
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 
+import { IN_CI, skipUnlessCi } from "../support/skip.mts";
 import {
   REPO_ROOT,
   emptyRepo,
@@ -39,9 +40,7 @@ let tarball = "";
 let project = "";
 
 function skipOffline(t: TestContext): boolean {
-  if (registryReachable) return false;
-  t.skip(skipReason);
-  return true;
+  return skipUnlessCi(t, registryReachable ? undefined : skipReason);
 }
 let installedRoot = "";
 
@@ -80,7 +79,7 @@ describe("packed package", () => {
       registryReachable = ping.status === 0;
       if (!registryReachable) {
         skipReason = `the npm registry is unreachable (npm ping exited ${ping.status}), so the pack tests need network access`;
-        console.log(`SKIPPING pack tests: ${skipReason}`);
+        if (!IN_CI) console.log(`SKIPPING pack tests: ${skipReason}`);
         return;
       }
 

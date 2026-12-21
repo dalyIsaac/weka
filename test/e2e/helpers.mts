@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The repository root, two folders above this file. */
@@ -94,11 +95,16 @@ export function shell(
   };
 }
 
-/** Runs the built CLI with the given arguments in `cwd`. */
-export function runCli(cwd: string, args: readonly string[]): CliResult {
+/** Runs the built CLI with the given arguments in `cwd`, optionally with its own environment. */
+export function runCli(
+  cwd: string,
+  args: readonly string[],
+  env?: NodeJS.ProcessEnv,
+): CliResult {
   const result = spawnSync(process.execPath, [DIST_CLI, ...args], {
     cwd,
     encoding: "utf8",
+    env,
   });
   return {
     status: result.status ?? 1,
@@ -140,6 +146,37 @@ export function emptyRepo(): string {
   const dir = makeTempDir();
   git(dir, ["init", "-q"]);
   return dir;
+}
+
+/**
+ * A temporary folder with a stub executable for each name. Each stub prints a
+ * fake version and exits 0. Remove it with removeDir.
+ */
+export function makeStubTools(names: readonly string[]): string {
+  const dir = makeTempDir("weka-stubs-");
+  for (const name of names) {
+    if (process.platform === "win32") {
+      writeText(
+        join(dir, `${name}.cmd`),
+        `@echo off\r\necho ${name} 0.0.0-stub\r\nexit /b 0\r\n`,
+      );
+    } else {
+      const file = join(dir, name);
+      writeText(file, `#!/bin/sh\necho "${name} 0.0.0-stub"\nexit 0\n`);
+      chmodSync(file, 0o755);
+    }
+  }
+  return dir;
+}
+
+/** A copy of the current environment with `dir` first on PATH, whatever the platform calls the variable. */
+export function envWithPathFirst(dir: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH");
+  const rest = key === undefined ? undefined : env[key];
+  if (key !== undefined) delete env[key];
+  env.PATH = rest ? `${dir}${delimiter}${rest}` : dir;
+  return env;
 }
 
 export function readText(path: string): string {

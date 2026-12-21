@@ -5,16 +5,13 @@ import { describe, it } from "node:test";
 
 import { run } from "../src/index.mts";
 import { tempDirInsideRepoReason, withTempDir } from "./support/temp.mts";
+import { skipUnlessCi } from "./support/skip.mts";
 
 // Everything else about init is covered by init.property.test.mts and the
 // end-to-end tests in test/e2e/cli.test.mts.
 describe("weka init", () => {
   it("fails outside a git repository", (t) => {
-    const reason = tempDirInsideRepoReason();
-    if (reason !== undefined) {
-      t.skip(reason);
-      return;
-    }
+    if (skipUnlessCi(t, tempDirInsideRepoReason())) return;
     withTempDir((dir) => {
       const result = run(["init"], { cwd: dir });
       assert.equal(result.exitCode, 1);

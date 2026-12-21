@@ -1,10 +1,9 @@
+import { ownedFieldProblems } from "./config.mts";
 import { shortHash, slugify } from "./names.mts";
 
 /** The label that marks a container as weka's, with the repository and worktree it belongs to. */
 export const LABEL_REPO = "weka.repo";
 export const LABEL_WORKTREE = "weka.worktree";
-
-const WEKA_LABELS = new Set<string>([LABEL_REPO, LABEL_WORKTREE]);
 
 export interface PortMapping {
   /** The port the dev container listens on. */
@@ -103,56 +102,6 @@ function yamlString(value: string): string {
   return JSON.stringify(value);
 }
 
-/** Whether a `key=value` label (or a bare key) is one weka sets itself. */
-function isWekaLabel(entry: string): boolean {
-  const equals = entry.indexOf("=");
-  const key = equals === -1 ? entry : entry.slice(0, equals);
-  return WEKA_LABELS.has(key);
-}
-
-/** Environment keys in weka's port namespace. weka alone sets these. */
-function isWekaPortEnv(key: string): boolean {
-  return key.startsWith("WEKA_PORT_") || key.startsWith("WEKA_HOST_PORT_");
-}
-
-/**
- * Drops the `--name` and weka-label flags from a user's runArgs, each with its
- * value, and keeps every other arg in order. A flag that takes a value only
- * takes the next token when that token isn't a flag; a dangling flag is dropped
- * alone, so it never swallows the flag after it.
- */
-function withoutWekaRunArgs(args: unknown[]): unknown[] {
-  const kept: unknown[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (typeof arg !== "string") {
-      kept.push(arg);
-      continue;
-    }
-    if (arg === "--name" || arg === "--label" || arg === "-l") {
-      const next = args[i + 1];
-      const hasValue = typeof next === "string" && !next.startsWith("-");
-      if (!hasValue) continue;
-      if (arg === "--name" || isWekaLabel(next)) {
-        i++;
-        continue;
-      }
-      kept.push(arg);
-      continue;
-    }
-    if (arg.startsWith("--name=")) continue;
-    if (
-      arg.startsWith("--label=") &&
-      isWekaLabel(arg.slice("--label=".length))
-    ) {
-      continue;
-    }
-    if (arg.startsWith("-l") && isWekaLabel(arg.slice("-l".length))) continue;
-    kept.push(arg);
-  }
-  return kept;
-}
-
 /**
  * Builds a worktree's `.devcontainer/devcontainer.json` from the `devcontainer`
  * section plus the fields weka owns. weka's values always win over the
@@ -161,6 +110,18 @@ function withoutWekaRunArgs(args: unknown[]): unknown[] {
  * on the input, so generating twice gives the same file.
  */
 export function generateDevcontainer(input: GenerateInput): Generated {
+  const problems = [
+    ...new Set(
+      ownedFieldProblems(input.devcontainer ?? {}).map(
+        (problem) => problem.message,
+      ),
+    ),
+  ];
+  if (problems.length > 0) {
+    throw new Error(
+      `the devcontainer section conflicts with weka: ${problems.join("; ")}`,
+    );
+  }
   const user = { ...input.devcontainer };
   const name = containerName(input.repo, input.worktree);
   const labels = {
@@ -186,11 +147,8 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     (mapping) => `${mapping.host}:${mapping.container}`,
   );
 
-  const userEnv = Object.entries(asRecord(user["containerEnv"])).filter(
-    ([key]) => !isWekaPortEnv(key),
-  );
   const containerEnvOut: Record<string, unknown> = {
-    ...Object.fromEntries(userEnv),
+    ...asRecord(user["containerEnv"]),
     ...containerEnv,
   };
   const result: Record<string, unknown> = {
@@ -246,9 +204,9 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     delete result["dockerComposeFile"];
     result["workspaceFolder"] = workspace;
     result["workspaceMount"] = mountString(input.worktreePath, workspace);
-    // weka's own --name and labels go after the user's, which lose theirs.
+    // weka's own --name and labels go after the user's.
     result["runArgs"] = [
-      ...withoutWekaRunArgs(asArray(user["runArgs"])),
+      ...asArray(user["runArgs"]),
       "--name",
       name,
       ...Object.entries(labels).flatMap(([key, value]) => [

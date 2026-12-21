@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
+import { WEKA_PORT_ENV_PATTERN, parseConfigValue } from "../src/config.mts";
 import {
   LABEL_REPO,
   LABEL_WORKTREE,
@@ -18,6 +19,7 @@ import {
 } from "../src/devcontainer-config.mts";
 import { assignSlugs, shortHash } from "../src/names.mts";
 import {
+  drawConflictingRunArgs,
   drawDevcontainer,
   drawRunArgs,
   portName,
@@ -70,17 +72,6 @@ function declaresCompose(section: Record<string, unknown>): boolean {
   );
 }
 
-/** Whether a `key=value` label (or a bare key) names one of weka's label keys. */
-function isWekaLabelValue(entry: string): boolean {
-  const key = entry.split("=")[0] ?? "";
-  return key === LABEL_REPO || key === LABEL_WORKTREE;
-}
-
-/** Env keys in weka's port namespace, which only weka may set. */
-function isWekaPortKey(key: string): boolean {
-  return key.startsWith("WEKA_PORT_") || key.startsWith("WEKA_HOST_PORT_");
-}
-
 function drawPorts(tc: hegel.TestCase): Record<string, PortMapping> {
   const names = tc.draw(
     gs.arrays(portName(), { maxSize: 4, uniqueBy: (n: string) => n }),
@@ -96,13 +87,7 @@ function drawPorts(tc: hegel.TestCase): Record<string, PortMapping> {
   );
 }
 
-interface DrawnInput {
-  input: GenerateInput;
-  /** The user's runArgs that weka must keep, in order. Empty when there are none. */
-  keptRunArgs: string[];
-}
-
-function drawInput(tc: hegel.TestCase): DrawnInput {
+function drawInput(tc: hegel.TestCase): GenerateInput {
   const devcontainer = drawDevcontainer(tc);
   // The generator must still win when the section sets a field weka owns.
   if (tc.draw(gs.booleans())) devcontainer["name"] = "mine";
@@ -121,21 +106,7 @@ function drawInput(tc: hegel.TestCase): DrawnInput {
       ),
     );
   }
-  // User env keys in weka's namespace, which weka must drop unless it sets them.
-  if (tc.draw(gs.booleans())) {
-    devcontainer["containerEnv"] = {
-      ...stringRecord(devcontainer["containerEnv"] ?? {}),
-      WEKA_PORT_X: "1",
-      WEKA_HOST_PORT_X: "2",
-      WEKA_OTHER: "3",
-    };
-  }
-  let keptRunArgs: string[] = [];
-  if (tc.draw(gs.booleans())) {
-    const runArgs = drawRunArgs(tc);
-    devcontainer["runArgs"] = runArgs.args;
-    keptRunArgs = runArgs.kept;
-  }
+  if (tc.draw(gs.booleans())) devcontainer["runArgs"] = drawRunArgs(tc);
   // A Compose config, or a dockerComposeFile of the wrong shape that must not leak.
   if (tc.draw(gs.booleans())) {
     devcontainer["dockerComposeFile"] = tc.draw(
@@ -150,7 +121,7 @@ function drawInput(tc: hegel.TestCase): DrawnInput {
     devcontainer["service"] = tc.draw(gs.sampledFrom(SERVICES));
   }
   const slug = defined([...assignSlugs([tc.draw(unsafeName())]).values()][0]);
-  const input: GenerateInput = {
+  return {
     devcontainer,
     repo: tc.draw(gs.sampledFrom(REPOS)),
     worktree: slug,
@@ -160,14 +131,13 @@ function drawInput(tc: hegel.TestCase): DrawnInput {
     ),
     ports: drawPorts(tc),
   };
-  return { input, keptRunArgs };
 }
 
 describe("generateDevcontainer properties", () => {
   it("always sets weka's own fields, whatever the section says", () => {
     hegel.test(
       (tc) => {
-        const { input } = drawInput(tc);
+        const input = drawInput(tc);
         const { devcontainer: out, composeOverride } =
           generateDevcontainer(input);
         const name = containerName(input.repo, input.worktree);
@@ -216,7 +186,9 @@ describe("generateDevcontainer properties", () => {
           ]),
         );
         for (const key of Object.keys(env)) {
-          if (isWekaPortKey(key)) assert.ok(wekaKeys.has(key), `stray ${key}`);
+          if (WEKA_PORT_ENV_PATTERN.test(key)) {
+            assert.ok(wekaKeys.has(key), `stray ${key}`);
+          }
         }
       },
       { testCases: 300 },
@@ -226,7 +198,7 @@ describe("generateDevcontainer properties", () => {
   it("keeps the section's other fields and every one of its mounts, without duplicates", () => {
     hegel.test(
       (tc) => {
-        const { input } = drawInput(tc);
+        const input = drawInput(tc);
         const section = record(input.devcontainer);
         const { devcontainer: out } = generateDevcontainer(input);
         for (const key of ["image", "postCreateCommand", "remoteUser"]) {
@@ -240,25 +212,25 @@ describe("generateDevcontainer properties", () => {
         const userEnv = stringRecord(section["containerEnv"] ?? {});
         const env = stringRecord(out["containerEnv"] ?? {});
         for (const [key, value] of Object.entries(userEnv)) {
-          if (!isWekaPortKey(key)) assert.equal(env[key], value);
+          assert.equal(env[key], value);
         }
       },
       { testCases: 300 },
     );
   });
 
-  it("owns --name and the weka labels in runArgs, keeping the other user args in order", () => {
+  it("appends --name and the weka labels to runArgs, keeping the user args in order", () => {
     hegel.test(
       (tc) => {
-        const { input, keptRunArgs } = drawInput(tc);
+        const input = drawInput(tc);
         const { devcontainer: out, composeOverride } =
           generateDevcontainer(input);
         // Compose configs have no runArgs; the value is passed through.
         if (composeOverride !== undefined) return;
         const name = containerName(input.repo, input.worktree);
-        const runArgs = strings(out["runArgs"]);
-        assert.deepEqual(runArgs, [
-          ...keptRunArgs,
+        const userArgs = input.devcontainer?.["runArgs"] ?? [];
+        assert.deepEqual(out["runArgs"], [
+          ...strings(userArgs),
           "--name",
           name,
           "--label",
@@ -266,29 +238,51 @@ describe("generateDevcontainer properties", () => {
           "--label",
           `${LABEL_WORKTREE}=${input.worktree}`,
         ]);
-        // No user -l for a weka key survives, in either spelling.
-        for (let i = 0; i < runArgs.length; i++) {
-          const arg = defined(runArgs[i]);
-          if (arg === "-l") {
-            assert.equal(
-              isWekaLabelValue(runArgs[i + 1] ?? ""),
-              false,
-              "user -l for a weka key",
-            );
-          }
-          if (arg.startsWith("-l") && !arg.startsWith("--")) {
-            assert.equal(isWekaLabelValue(arg.slice(2)), false, arg);
+      },
+      { testCases: 300 },
+    );
+  });
+
+  it("throws on a conflict, and weka.json validation rejects the same section", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        const conflicting = tc.draw(gs.booleans());
+        const section: Record<string, unknown> = {
+          ...record(input.devcontainer),
+        };
+        if (conflicting) {
+          const kind = tc.draw(gs.booleans());
+          if (kind) {
+            section["runArgs"] = drawConflictingRunArgs(tc);
+          } else {
+            section["containerEnv"] = {
+              ...stringRecord(section["containerEnv"] ?? {}),
+              [tc.draw(
+                gs.sampledFrom(["WEKA_PORT_WEB", "WEKA_HOST_PORT_WEB"]),
+              )]: "1",
+            };
           }
         }
-        // Every --name and --label is followed by a value, never by a flag.
-        runArgs.forEach((arg, i) => {
-          if (arg !== "--name" && arg !== "--label") return;
-          const next = runArgs[i + 1];
-          assert.ok(
-            next !== undefined && !next.startsWith("-"),
-            `${arg} without a value`,
-          );
+        // Drop the fields weka.json rejects regardless (set by drawInput).
+        for (const key of ["name", "workspaceMount", "appPort"]) {
+          delete section[key];
+        }
+        const label = JSON.stringify(section);
+        const parsed = parseConfigValue({
+          minimumVersion: "0.1.0",
+          devcontainer: section,
         });
+        const generated = (() => {
+          try {
+            generateDevcontainer({ ...input, devcontainer: section });
+            return true;
+          } catch {
+            return false;
+          }
+        })();
+        assert.equal(generated, !conflicting, label);
+        assert.equal(parsed.ok, !conflicting, label);
       },
       { testCases: 300 },
     );
@@ -297,7 +291,7 @@ describe("generateDevcontainer properties", () => {
   it("quotes the Compose service and gives a valid project name", () => {
     hegel.test(
       (tc) => {
-        const { input } = drawInput(tc);
+        const input = drawInput(tc);
         const { composeOverride } = generateDevcontainer(input);
         if (composeOverride === undefined) return;
         const service = String(record(input.devcontainer)["service"]);
@@ -317,15 +311,27 @@ describe("generateDevcontainer properties", () => {
   it("is idempotent: the same input gives the same file, and the output feeds back to itself", () => {
     hegel.test(
       (tc) => {
-        const { input } = drawInput(tc);
+        const input = drawInput(tc);
         const first = generateDevcontainer(input);
         assert.equal(
           renderDevcontainer(first),
           renderDevcontainer(generateDevcontainer(input)),
         );
+        // weka's own --name, labels and port variables are output, not user input, so they're dropped before feeding back.
+        const fedRunArgs =
+          first.composeOverride === undefined
+            ? { runArgs: strings(first.devcontainer["runArgs"]).slice(0, -6) }
+            : {};
+        const fedEnv = Object.entries(
+          stringRecord(first.devcontainer["containerEnv"] ?? {}),
+        ).filter(([key]) => !WEKA_PORT_ENV_PATTERN.test(key));
         const again = generateDevcontainer({
           ...input,
-          devcontainer: first.devcontainer,
+          devcontainer: {
+            ...first.devcontainer,
+            ...fedRunArgs,
+            containerEnv: Object.fromEntries(fedEnv),
+          },
         });
         assert.equal(renderDevcontainer(again), renderDevcontainer(first));
       },

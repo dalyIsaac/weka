@@ -70,60 +70,71 @@ export function drawDevcontainer(tc: TestCase): Record<string, unknown> {
   return out;
 }
 
-/** A piece of a user's runArgs: its tokens, and whether they must survive. */
-interface RunArgChunk {
-  args: string[];
-  kept: boolean;
+/** Run args that weka doesn't own: they pass through to the dev container unchanged. */
+const CLEAN_RUN_ARGS: string[][] = [
+  ["--rm"],
+  ["--cap-add", "SYS_PTRACE"],
+  ["--privileged"],
+  ["--label", "team=core"],
+  ["--label", "weka.other=1"],
+  ["-l", "team=core"],
+  ["-lweka.other=1"],
+  ["--env", "A=1"],
+  ["--network", "host"],
+  ["-v", "/a:/b"],
+  ["-it"],
+  ["-d"],
+  ["-eFOOP=1"],
+  ["-e", "P=1"],
+];
+
+/**
+ * Run args weka owns, in each spelling: the container name, published ports
+ * and weka's own labels. Each one conflicts with weka.json (see ownedFieldProblems).
+ */
+const CONFLICTING_RUN_ARGS: string[][] = [
+  ["--name", "x"],
+  ["--name=x"],
+  ["--name"],
+  ["-p", "3000:3000"],
+  ["-p3000:3000"],
+  ["--publish", "3000:3000"],
+  ["--publish=3000:3000"],
+  ["-P"],
+  ["--publish-all"],
+  ["--label", "weka.worktree=bad"],
+  ["--label", "weka.repo=x"],
+  ["--label=weka.repo=x"],
+  ["-l", "weka.repo=x"],
+  ["-lweka.worktree=x"],
+  ["--label", "weka.repo"],
+  ["--label=weka.worktree"],
+  ["-dP"],
+  ["-dp8080:80"],
+  ["-Pd"],
+  ["-itP"],
+  ["-e", "WEKA_PORT_WEB=1"],
+  ["--env=WEKA_PORT_WEB=1"],
+  ["-eWEKA_HOST_PORT_X=1"],
+  ["--env", "WEKA_HOST_PORT_X=1"],
+];
+
+/** A user's runArgs with no conflicts, as a flat list in its original order. */
+export function drawRunArgs(tc: TestCase): string[] {
+  const picks = tc.draw(
+    gs.arrays(gs.sampledFrom(CLEAN_RUN_ARGS), { maxSize: 6 }),
+  );
+  return picks.flat();
 }
 
-/**
- * Run args weka replaces: `--name` and its own labels, in each spelling, plus
- * dangling flags (last, or followed by another flag) that weka must drop.
- */
-const WEKA_RUN_ARG_CHUNKS: RunArgChunk[] = [
-  { args: ["--name", "x"], kept: false },
-  { args: ["--name=x"], kept: false },
-  { args: ["--name", "my-name"], kept: false },
-  { args: ["--name"], kept: false },
-  { args: ["--label", "weka.worktree=bad"], kept: false },
-  { args: ["--label", "weka.repo=bad"], kept: false },
-  { args: ["--label=weka.worktree=bad"], kept: false },
-  { args: ["--label", "weka.repo=x"], kept: false },
-  { args: ["-l", "weka.repo=x"], kept: false },
-  { args: ["-l", "weka.worktree=bad"], kept: false },
-  { args: ["-lweka.worktree=x"], kept: false },
-  { args: ["--label=weka.repo=x"], kept: false },
-  { args: ["--label"], kept: false },
-  { args: ["-l"], kept: false },
-  { args: ["--label", "--label", "weka.repo=bad"], kept: false },
-];
-
-/** Run args that must survive, including labels and bare flags that look like weka's. */
-const USER_RUN_ARG_CHUNKS: RunArgChunk[] = [
-  { args: ["--rm"], kept: true },
-  { args: ["--cap-add", "SYS_PTRACE"], kept: true },
-  { args: ["--label", "team=core"], kept: true },
-  { args: ["--label", "weka.other=1"], kept: true },
-  { args: ["-l", "team=core"], kept: true },
-  { args: ["-lweka.other=1"], kept: true },
-  { args: ["--env", "A=1"], kept: true },
-];
-
-/**
- * Draws a user's runArgs as a flat list, with the args that must survive
- * (`kept`) in their original order.
- */
-export function drawRunArgs(tc: TestCase): { args: string[]; kept: string[] } {
-  const picks = tc.draw(
-    gs.arrays(
-      gs.sampledFrom([...WEKA_RUN_ARG_CHUNKS, ...USER_RUN_ARG_CHUNKS]),
-      { maxSize: 6 },
-    ),
+/** A user's runArgs with at least one conflict with weka's own, mixed in with clean args. */
+export function drawConflictingRunArgs(tc: TestCase): string[] {
+  const clean = drawRunArgs(tc);
+  const conflicts = tc.draw(
+    gs.arrays(gs.sampledFrom(CONFLICTING_RUN_ARGS), { minSize: 1, maxSize: 3 }),
   );
-  return {
-    args: picks.flatMap((pick) => pick.args),
-    kept: picks.filter((pick) => pick.kept).flatMap((pick) => pick.args),
-  };
+  const at = tc.draw(gs.integers({ minValue: 0, maxValue: clean.length }));
+  return [...clean.slice(0, at), ...conflicts.flat(), ...clean.slice(at)];
 }
 
 /** A valid weka.json value (never with duplicate port numbers). */

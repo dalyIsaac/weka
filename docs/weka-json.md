@@ -146,17 +146,21 @@ It is regenerated, and your changes are lost.
 
 The section rejects properties that weka owns or doesn't support:
 
-| Property                                                             | Why it is rejected                                         |
-| -------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `features`, `overrideFeatureInstallOrder`                            | Dev container features aren't supported.                   |
-| `forwardPorts`, `portsAttributes`, `otherPortsAttributes`, `appPort` | Use the top-level `ports` section instead.                 |
-| `name`                                                               | weka names each worktree's container.                      |
-| `workspaceMount`                                                     | weka mounts each worktree, and the git directory it needs. |
+| Property                                                                                                                                                                                                                                               | Why it is rejected                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `features`, `overrideFeatureInstallOrder`                                                                                                                                                                                                              | Dev container features aren't supported.                                                                                                                                             |
+| `forwardPorts`, `portsAttributes`, `otherPortsAttributes`, `appPort`                                                                                                                                                                                   | Use the top-level `ports` section instead.                                                                                                                                           |
+| `name`                                                                                                                                                                                                                                                 | weka names each worktree's container.                                                                                                                                                |
+| `workspaceMount`                                                                                                                                                                                                                                       | weka mounts each worktree, and the git directory it needs.                                                                                                                           |
+| `runArgs` entries that set the name, publish ports, set weka's labels or set weka's port variables: `--name`, `-p`, `-P`, `-dp8080:80`, `--publish`, `--publish-all`, `--label weka.repo` (or `weka.worktree`, or `-l`), `-e WEKA_PORT_*` (or `--env`) | weka names each container, publishes ports from `ports`, sets its own labels, and sets the port variables from `ports`. Boolean short flags such as `-it` or `-d` are still allowed. |
+| `containerEnv` keys `WEKA_PORT_*` and `WEKA_HOST_PORT_*`                                                                                                                                                                                               | weka sets them from the top-level `ports` section.                                                                                                                                   |
 
-These properties are also removed from the schema, so editors flag them.
+These rules are checked when `weka.json` is read, and the JSON Schema rejects them too, so editors flag them.
+Compose file `ports` are not rejected yet.
+That check arrives with `weka up` ([#28](https://github.com/dalyIsaac/weka/issues/28)).
 
 The two checks differ in strictness.
-At runtime weka enforces only the list above.
+At runtime weka enforces only the rows above.
 The JSON Schema is stricter: it validates the full dev container shape, so an editor may flag something weka accepts. weka will pass the section to the dev container CLI, which does its own validation (not implemented yet, see [#5](https://github.com/dalyIsaac/weka/issues/5)).
 
 ## JSON Schema

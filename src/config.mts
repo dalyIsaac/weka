@@ -19,6 +19,12 @@ export const LOCAL_SCHEMA_PATH = `${LOCAL_SCHEMA_DIR}/schema.json`;
 const PORTS_MESSAGE =
   "weka manages ports; declare them in the top-level 'ports' section";
 
+const NAME_MESSAGE =
+  "weka names each worktree's container, so 'name' can't be set";
+const LABEL_MESSAGE = "weka sets the weka.repo and weka.worktree labels itself";
+const PORT_ENV_MESSAGE =
+  "weka sets WEKA_PORT_<NAME> and WEKA_HOST_PORT_<NAME> from the top-level 'ports' section";
+
 /** devcontainer.json properties weka owns or doesn't support. Also removed from the schema. */
 export const UNSUPPORTED_DEVCONTAINER_PROPERTIES: Readonly<
   Record<string, string>
@@ -29,10 +35,82 @@ export const UNSUPPORTED_DEVCONTAINER_PROPERTIES: Readonly<
   portsAttributes: PORTS_MESSAGE,
   otherPortsAttributes: PORTS_MESSAGE,
   appPort: PORTS_MESSAGE,
-  name: "weka names each worktree's container, so 'name' can't be set",
+  name: NAME_MESSAGE,
   workspaceMount:
     "weka mounts each worktree (and the git directory it needs), so 'workspaceMount' can't be set",
 };
+
+/**
+ * runArgs tokens that set something weka owns: the container name, the published
+ * ports, weka's own labels and weka's port variables. Each token is tested
+ * alone, so a value token after a separate flag (`--label weka.repo`, `-e
+ * WEKA_PORT_WEB=1`) is caught on its own. The JSON Schema rejects the same
+ * tokens (see src/schema.mts), so both checks agree.
+ */
+export const OWNED_RUN_ARGS: ReadonlyArray<{
+  patterns: readonly RegExp[];
+  message: string;
+}> = [
+  { patterns: [/^--name(=|$)/], message: NAME_MESSAGE },
+  {
+    // -d, -i and -t are boolean short flags, so the first other letter starts a value.
+    patterns: [/^(-p|--publish)(=|$)/, /^-[dit]*[pP]/, /^--publish-all$/],
+    message: PORTS_MESSAGE,
+  },
+  {
+    patterns: [/^((-l|--label)=?)?weka\.(repo|worktree)(=|$)/],
+    message: LABEL_MESSAGE,
+  },
+  {
+    patterns: [/^((-e|--env)=?)?WEKA_(HOST_)?PORT_/],
+    message: PORT_ENV_MESSAGE,
+  },
+];
+
+/** containerEnv keys in weka's port namespace. The JSON Schema rejects the same keys. */
+export const WEKA_PORT_ENV_PATTERN = /^WEKA_(HOST_)?PORT_/;
+
+/** A problem with one field of a devcontainer section, located at `path` within it. */
+export interface OwnedFieldProblem {
+  path: (string | number)[];
+  message: string;
+}
+
+/**
+ * The problems weka finds in a devcontainer section's own runArgs and
+ * containerEnv: one per conflicting runArgs token or containerEnv key, at its
+ * path. A runArgs or containerEnv of the wrong shape isn't checked here; the
+ * dev container CLI validates those.
+ */
+export function ownedFieldProblems(
+  devcontainer: Readonly<Record<string, unknown>>,
+): OwnedFieldProblem[] {
+  const problems: OwnedFieldProblem[] = [];
+  const runArgs: unknown = devcontainer["runArgs"];
+  if (Array.isArray(runArgs)) {
+    runArgs.forEach((arg: unknown, index) => {
+      if (typeof arg !== "string") return;
+      const owned = OWNED_RUN_ARGS.find(({ patterns }) =>
+        patterns.some((pattern) => pattern.test(arg)),
+      );
+      if (owned !== undefined) {
+        problems.push({ path: ["runArgs", index], message: owned.message });
+      }
+    });
+  }
+  const env: unknown = devcontainer["containerEnv"];
+  if (typeof env === "object" && env !== null && !Array.isArray(env)) {
+    for (const key of Object.keys(env)) {
+      if (WEKA_PORT_ENV_PATTERN.test(key)) {
+        problems.push({
+          path: ["containerEnv", key],
+          message: PORT_ENV_MESSAGE,
+        });
+      }
+    }
+  }
+  return problems;
+}
 
 /**
  * Only rejects the properties weka owns or doesn't support. The rest of the
@@ -50,6 +128,13 @@ function checkDevcontainer(
     if (key in devcontainer) {
       ctx.addIssue({ code: "custom", path: [key], message });
     }
+  }
+  for (const problem of ownedFieldProblems(devcontainer)) {
+    ctx.addIssue({
+      code: "custom",
+      path: problem.path,
+      message: problem.message,
+    });
   }
 }
 

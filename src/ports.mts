@@ -8,6 +8,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -18,8 +19,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { z } from "zod";
 
-/** The host ports weka hands out. Chosen to stay clear of well-known ports and of most OS-assigned ephemeral ranges. */
-export const HOST_PORT_RANGE = { min: 20000, max: 39999 } as const;
+/**
+ * The host ports weka hands out. Stays clear of well-known ports, and ends
+ * below Linux's default ephemeral range (32768-60999), so the kernel doesn't
+ * hand these ports to outgoing connections there. Other systems use other ranges.
+ */
+export const HOST_PORT_RANGE = { min: 20000, max: 32000 } as const;
 
 export interface PortRange {
   min: number;
@@ -66,7 +71,12 @@ function errnoCode(error: unknown): string | undefined {
     : undefined;
 }
 
-/** Where a name would like to live: a stable spot in the range, so the same worktree tends to get the same port on any machine. */
+/**
+ * Where a name would like to live: a stable starting point in the range. The
+ * hash includes the repository's absolute path, so a given path always starts
+ * at the same port, but the same clone at another path, or on another machine,
+ * may start elsewhere.
+ */
 function preferredPort(
   key: WorktreeKey,
   name: string,
@@ -185,16 +195,24 @@ export function stateDir(
 }
 
 const LOCK_RETRY_MS = 25;
-const LOCK_TIMEOUT_MS = 15_000;
-/** A lock older than this was left behind by a process that died. */
-const LOCK_STALE_MS = 30_000;
+/** How long a caller waits for a lock. Longer than LOCK_STALE_MS, so a lock left by a dead process can be broken before anyone gives up. */
+const LOCK_TIMEOUT_MS = 25_000;
+/** A lock whose folder hasn't been refreshed for this long was left behind by a process that died. A live holder refreshes it every third of this. */
+const LOCK_STALE_MS = 15_000;
+
+export interface LockOptions {
+  /** How old a lock folder must be before it counts as abandoned. Defaults to LOCK_STALE_MS. */
+  staleMs?: number;
+  /** How long to wait for the lock. Defaults to LOCK_TIMEOUT_MS. */
+  timeoutMs?: number;
+}
 
 const OWNER_FILE = "owner";
 
-/** Whether the lock folder is older than LOCK_STALE_MS. A folder that has already gone is not stale; other errors propagate. */
-function isStale(lockDir: string): boolean {
+/** Whether the lock folder is older than staleMs. A folder that has already gone is not stale; other errors propagate. */
+function isStale(lockDir: string, staleMs: number): boolean {
   try {
-    return Date.now() - statSync(lockDir).mtimeMs > LOCK_STALE_MS;
+    return Date.now() - statSync(lockDir).mtimeMs > staleMs;
   } catch (error) {
     if (errnoCode(error) === "ENOENT") return false;
     throw error;
@@ -220,6 +238,7 @@ function readOwner(lockDir: string): string | undefined {
 export function breakStaleLock(
   lockDir: string,
   observedOwner: string | undefined,
+  staleMs: number = LOCK_STALE_MS,
 ): void {
   const parked = `${lockDir}.stale-${randomUUID()}`;
   try {
@@ -228,7 +247,7 @@ export function breakStaleLock(
     // Already moved or removed by someone else; the caller retries.
     return;
   }
-  if (readOwner(parked) === observedOwner && isStale(parked)) {
+  if (readOwner(parked) === observedOwner && isStale(parked, staleMs)) {
     try {
       rmSync(parked, { recursive: true, force: true });
     } catch {
@@ -249,13 +268,19 @@ export function breakStaleLock(
 }
 
 /** Creates the lock folder and records our token in it. Returns the token. Waits and retries until the deadline. */
-async function acquireLock(lockDir: string, deadline: number): Promise<string> {
+async function acquireLock(
+  lockDir: string,
+  deadline: number,
+  staleMs: number,
+): Promise<string> {
   const token = randomUUID();
   try {
     mkdirSync(lockDir);
   } catch (error) {
     if (errnoCode(error) !== "EEXIST") throw error;
-    if (isStale(lockDir)) breakStaleLock(lockDir, readOwner(lockDir));
+    if (isStale(lockDir, staleMs)) {
+      breakStaleLock(lockDir, readOwner(lockDir), staleMs);
+    }
     if (Date.now() > deadline) {
       throw new Error(
         `timed out waiting for the lock ${lockDir}; if no other weka is running, delete that folder`,
@@ -263,7 +288,7 @@ async function acquireLock(lockDir: string, deadline: number): Promise<string> {
       );
     }
     await sleep(LOCK_RETRY_MS);
-    return acquireLock(lockDir, deadline);
+    return acquireLock(lockDir, deadline, staleMs);
   }
   try {
     writeFileSync(join(lockDir, OWNER_FILE), token);
@@ -284,16 +309,35 @@ function releaseLock(lockDir: string, token: string): void {
   }
 }
 
-/** Runs `fn` while holding a lock that no other weka process can hold. The lock is a folder, so creating it is atomic on every platform. */
+/** Keeps a held lock's folder fresh, so only a holder that has stopped running looks stale. Errors are swallowed: a lost folder is handled at release. */
+function startHeartbeat(lockDir: string, staleMs: number): NodeJS.Timeout {
+  const timer = setInterval(() => {
+    const now = new Date();
+    try {
+      utimesSync(lockDir, now, now);
+    } catch {
+      // Gone or taken over by someone else; nothing to refresh.
+    }
+  }, staleMs / 3);
+  timer.unref();
+  return timer;
+}
+
+/** Runs `fn` while holding a lock that no other weka process can hold. The lock is a folder, so creating it is atomic on every platform. While `fn` runs, a heartbeat keeps the lock from looking stale. */
 export async function withLock<T>(
   lockDir: string,
   fn: () => Promise<T>,
+  options: LockOptions = {},
 ): Promise<T> {
+  const staleMs = options.staleMs ?? LOCK_STALE_MS;
+  const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS;
   mkdirSync(dirname(lockDir), { recursive: true });
-  const token = await acquireLock(lockDir, Date.now() + LOCK_TIMEOUT_MS);
+  const token = await acquireLock(lockDir, Date.now() + timeoutMs, staleMs);
+  const heartbeat = startHeartbeat(lockDir, staleMs);
   try {
     return await fn();
   } finally {
+    clearInterval(heartbeat);
     releaseLock(lockDir, token);
   }
 }
@@ -406,7 +450,10 @@ export async function reservePorts(
   });
 }
 
-/** Releases every host port a worktree holds. */
+/**
+ * Releases every host port a worktree holds. Nothing calls this yet; `weka rm`
+ * and `weka prune` will (issue #28).
+ */
 export async function releasePorts(
   key: WorktreeKey,
   options: Pick<RegistryOptions, "dir"> = {},
@@ -420,7 +467,11 @@ export async function releasePorts(
   });
 }
 
-/** The host ports a worktree holds, by name. Empty when it holds none. */
+/**
+ * The host ports a worktree holds, by name. Empty when it holds none. Reads the
+ * registry without taking the lock, so it can run while a reservation is in
+ * progress and see the registry as it was before that reservation. Synchronous.
+ */
 export function heldPorts(
   key: WorktreeKey,
   options: Pick<RegistryOptions, "dir"> = {},

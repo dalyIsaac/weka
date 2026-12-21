@@ -251,6 +251,56 @@ describe("withLock", () => {
     });
   });
 
+  it("does not break a live lock whose holder keeps refreshing it past the stale age", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      // The holder runs for more than twice staleMs, so only its heartbeat keeps the lock fresh.
+      const options = { staleMs: 600, timeoutMs: 10_000 };
+      let active = 0;
+      let max = 0;
+      const holder = withLock(
+        lock,
+        async () => {
+          active++;
+          max = Math.max(max, active);
+          await new Promise((resolve) => setTimeout(resolve, 1_500));
+          active--;
+        },
+        options,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await withLock(
+        lock,
+        async () => {
+          active++;
+          max = Math.max(max, active);
+          active--;
+        },
+        options,
+      );
+      await holder;
+      assert.equal(max, 1, "a second caller entered while the holder was live");
+    });
+  });
+
+  it("recovers a crashed lock, which nothing refreshes, within the timeout", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      mkdirSync(lock);
+      writeFileSync(join(lock, "owner"), "crashed-process");
+      const started = Date.now();
+      assert.equal(
+        await withLock(lock, async () => "ok", {
+          staleMs: 300,
+          timeoutMs: 5_000,
+        }),
+        "ok",
+      );
+      assert.ok(Date.now() - started < 5_000, "took longer than the timeout");
+      assert.equal(existsSync(lock), false);
+    });
+  });
+
   it("does not delete a lock that another holder now owns", async () => {
     await withTempDirAsync(async (dir) => {
       const lock = join(dir, "l");

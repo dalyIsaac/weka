@@ -17,7 +17,7 @@ import {
   drawUnknownCommandName,
   positionalWord,
 } from "./support/generators.mts";
-import { withTempDir } from "./support/temp.mts";
+import { withTempDirAsync } from "./support/temp.mts";
 
 const REPO = "https://github.com/dalyIsaac/weka";
 const BRANCH = "[<branch or name>]";
@@ -76,8 +76,8 @@ describe("command table", () => {
 });
 
 describe("help", () => {
-  it("lists every command in the root help", () => {
-    const result = run(["--help"]);
+  it("lists every command in the root help", async () => {
+    const result = await run(["--help"]);
     assert.equal(result.exitCode, 0);
     for (const expected of EXPECTED) {
       const usage = expected.args === "" ? "" : ` ${expected.args}`;
@@ -89,26 +89,28 @@ describe("help", () => {
   });
 
   for (const expected of EXPECTED) {
-    it(`prints help for ${expected.name} with --help and -h`, () => {
-      for (const flag of ["--help", "-h"]) {
-        const result = run([expected.name, flag]);
-        assert.equal(result.exitCode, 0, `${expected.name} ${flag}`);
-        assert.match(
-          result.stdout,
-          new RegExp(`^Usage: weka ${expected.name}`),
-        );
-        if (expected.args.includes("<branch or name>")) {
-          assert.match(result.stdout, /<branch or name>/);
-        }
-        for (const alias of expected.aliases ?? []) {
-          assert.match(result.stdout, new RegExp(`Aliases: ${alias}`));
-        }
-      }
+    it(`prints help for ${expected.name} with --help and -h`, async () => {
+      await Promise.all(
+        ["--help", "-h"].map(async (flag) => {
+          const result = await run([expected.name, flag]);
+          assert.equal(result.exitCode, 0, `${expected.name} ${flag}`);
+          assert.match(
+            result.stdout,
+            new RegExp(`^Usage: weka ${expected.name}`),
+          );
+          if (expected.args.includes("<branch or name>")) {
+            assert.match(result.stdout, /<branch or name>/);
+          }
+          for (const alias of expected.aliases ?? []) {
+            assert.match(result.stdout, new RegExp(`Aliases: ${alias}`));
+          }
+        }),
+      );
     });
   }
 
-  it("shows the command after -- for exec", () => {
-    const result = run(["exec", "--help"]);
+  it("shows the command after -- for exec", async () => {
+    const result = await run(["exec", "--help"]);
     assert.match(result.stdout, /<command>/);
     assert.match(result.stdout, /-- <command>/);
   });
@@ -119,9 +121,11 @@ describe("placeholder commands", () => {
     (c) => findCommand(c.name)?.handler === undefined,
   )) {
     for (const name of [expected.name, ...(expected.aliases ?? [])]) {
-      it(`${name} is not implemented and links its issues`, () => {
-        withTempDir((dir) => {
-          const result = run([name, ...sampleArgs(expected)], { cwd: dir });
+      it(`${name} is not implemented and links its issues`, async () => {
+        await withTempDirAsync(async (dir) => {
+          const result = await run([name, ...sampleArgs(expected)], {
+            cwd: dir,
+          });
           assert.equal(result.exitCode, 1, name);
           assert.equal(result.stdout, "");
           assert.match(
@@ -146,9 +150,9 @@ const NO_ARGUMENT_NAMES = COMMANDS.flatMap((command) =>
 );
 
 describe("argument errors", () => {
-  it("rejects any extra argument for commands that take none", () => {
-    hegel.test(
-      (tc) => {
+  it("rejects any extra argument for commands that take none", async () => {
+    await hegel.testAsync(
+      async (tc) => {
         const name = tc.draw(gs.sampledFrom(NO_ARGUMENT_NAMES));
         const words = tc.draw(
           gs.arrays(positionalWord(), { minSize: 1, maxSize: 3 }),
@@ -156,7 +160,7 @@ describe("argument errors", () => {
         const dashAt = tc.draw(gs.integers({ minValue: -1, maxValue: 3 }));
         const args = [...words];
         if (dashAt >= 0) args.splice(Math.min(dashAt, args.length), 0, "--");
-        const result = run([name, ...args], { cwd: tmpdir() });
+        const result = await run([name, ...args], { cwd: tmpdir() });
         const command = findCommand(name);
         assert.ok(command);
         assert.equal(result.exitCode, 1, JSON.stringify(args));
@@ -175,9 +179,9 @@ describe("argument errors", () => {
     );
   });
 
-  it("rejects exec without a command after --", () => {
-    hegel.test(
-      (tc) => {
+  it("rejects exec without a command after --", async () => {
+    await hegel.testAsync(
+      async (tc) => {
         const words = tc.draw(
           gs.arrays(
             gs.oneOf(
@@ -190,7 +194,7 @@ describe("argument errors", () => {
         tc.assume(!words.includes("-h"));
         const trailingDash = tc.draw(gs.booleans());
         const args = trailingDash ? [...words, "--"] : words;
-        const result = run(["exec", ...args], { cwd: tmpdir() });
+        const result = await run(["exec", ...args], { cwd: tmpdir() });
         const command = findCommand("exec");
         assert.ok(command);
         assert.equal(result.exitCode, 1, JSON.stringify(args));
@@ -207,13 +211,13 @@ describe("argument errors", () => {
 });
 
 describe("unknown commands", () => {
-  it("fail with the root help, naming the argument", () => {
-    hegel.test(
-      (tc) => {
+  it("fail with the root help, naming the argument", async () => {
+    await hegel.testAsync(
+      async (tc) => {
         const dashes = tc.draw(gs.booleans());
         const name = drawUnknownCommandName(tc, dashes);
         const extra = tc.draw(gs.arrays(positionalWord(), { maxSize: 2 }));
-        const result = run([name, ...extra], { cwd: tmpdir() });
+        const result = await run([name, ...extra], { cwd: tmpdir() });
         assert.equal(result.exitCode, 1, name);
         assert.equal(result.stdout, "");
         const kind = dashes ? "option" : "command";

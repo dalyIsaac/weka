@@ -61,7 +61,10 @@ export interface Command {
   issues: number[];
   /** Whether the command refreshes the schema copy before doing anything. */
   refreshesSchema: boolean;
-  handler?: (parsed: Parsed, context: Context) => RunResult;
+  handler?: (
+    parsed: Parsed,
+    context: Context,
+  ) => RunResult | Promise<RunResult>;
 }
 
 /** An optional argument: the command defaults to the current worktree. */
@@ -311,11 +314,11 @@ export function parseArguments(
   return { positionals, flags, rest };
 }
 
-export function runCommand(
+export async function runCommand(
   command: Command,
   args: readonly string[],
   context: Context,
-): RunResult {
+): Promise<RunResult> {
   const wantsHelp = (() => {
     const end = args.indexOf("--");
     return (end === -1 ? args : args.slice(0, end)).some(
@@ -373,7 +376,7 @@ export function runCommand(
     }
   }
 
-  const result = dispatch(command, parsed, context);
+  const result = await dispatch(command, parsed, context);
   if (updateWarnings.length === 0) return result;
   return {
     ...result,
@@ -381,11 +384,11 @@ export function runCommand(
   };
 }
 
-function dispatch(
+async function dispatch(
   command: Command,
   parsed: Parsed,
   context: Context,
-): RunResult {
+): Promise<RunResult> {
   if (command.handler !== undefined) return command.handler(parsed, context);
 
   const links = command.issues

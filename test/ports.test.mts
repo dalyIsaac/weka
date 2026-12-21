@@ -26,7 +26,7 @@ import {
   stateDir,
   withLock,
 } from "../src/ports.mts";
-import { withTempDirAsync } from "./support/temp.mts";
+import { withTempDir, withTempDirAsync } from "./support/temp.mts";
 
 const RANGE = { min: 30000, max: 30199 };
 
@@ -203,6 +203,145 @@ describe("reservePorts", () => {
       for (const port of ports) {
         assert.ok(saved.has(port), `port ${port} is missing from the registry`);
       }
+    });
+  });
+});
+
+function registryEntry(name: string, hostPort: number) {
+  return { repo: "/r", worktree: "a", name, hostPort };
+}
+
+function denied(code: string): Error {
+  return Object.assign(new Error(`${code}: injected`), { code });
+}
+
+describe("readRegistry duplicates", () => {
+  it("rejects a registry that lists one host port twice", async () => {
+    await withTempDirAsync(async (dir) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        registryPath(dir),
+        JSON.stringify({
+          version: 1,
+          entries: [registryEntry("web", 20001), registryEntry("api", 20001)],
+        }),
+      );
+      assert.throws(
+        () => readRegistry(registryPath(dir)),
+        /isn't a valid weka port registry \(duplicate host port 20001\); delete it to start again/,
+      );
+    });
+  });
+
+  it("rejects a registry that lists one (repo, worktree, name) twice", async () => {
+    await withTempDirAsync(async (dir) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        registryPath(dir),
+        JSON.stringify({
+          version: 1,
+          entries: [registryEntry("web", 20001), registryEntry("web", 20002)],
+        }),
+      );
+      assert.throws(
+        () => readRegistry(registryPath(dir)),
+        /isn't a valid weka port registry \(duplicate entry for \/r, a, web\); delete it to start again/,
+      );
+    });
+  });
+});
+
+describe("withLock fault handling", () => {
+  it("retries a mkdir that fails with EPERM, then takes the lock", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      let calls = 0;
+      const ops = {
+        mkdirSync: (path: string) => {
+          calls++;
+          if (calls <= 2) throw denied("EPERM");
+          mkdirSync(path);
+        },
+      };
+      assert.equal(await withLock(lock, async () => "ok", { ops }), "ok");
+      assert.equal(calls, 3);
+      assert.equal(existsSync(lock), false);
+    });
+  });
+
+  it("retries EACCES and EBUSY from mkdir too", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      const codes = ["EACCES", "EBUSY"];
+      let calls = 0;
+      const ops = {
+        mkdirSync: (path: string) => {
+          const code = codes[calls];
+          calls++;
+          if (code !== undefined) throw denied(code);
+          mkdirSync(path);
+        },
+      };
+      assert.equal(await withLock(lock, async () => "ok", { ops }), "ok");
+      assert.equal(calls, 3);
+    });
+  });
+
+  it("gives up with the timeout error when mkdir keeps failing with EPERM", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      const ops = {
+        mkdirSync: () => {
+          throw denied("EPERM");
+        },
+      };
+      await assert.rejects(
+        withLock(lock, async () => "never", { ops, timeoutMs: 50 }),
+        /timed out waiting for the lock/,
+      );
+    });
+  });
+
+  it("does not delete anything when the stale-lock rename fails with a busy code", () => {
+    withTempDir((dir) => {
+      for (const code of ["EPERM", "EACCES", "EBUSY", "ENOENT"]) {
+        const lock = join(dir, `l-${code}`);
+        mkdirSync(lock);
+        writeFileSync(join(lock, "owner"), "dead-process");
+        const old = new Date(Date.now() - 60_000);
+        utimesSync(lock, old, old);
+        breakStaleLock(lock, "dead-process", undefined, {
+          renameSync: () => {
+            throw denied(code);
+          },
+        });
+        assert.equal(readFileSync(join(lock, "owner"), "utf8"), "dead-process");
+        assert.deepEqual(
+          readdirSync(dir).filter((name) =>
+            name.startsWith(`l-${code}.stale-`),
+          ),
+          [],
+        );
+      }
+    });
+  });
+
+  it("removes old .stale-* leftovers at acquire time and keeps fresh ones", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      const oldLeftover = join(dir, "l.stale-old");
+      const freshLeftover = join(dir, "l.stale-fresh");
+      const unrelated = join(dir, "other.stale-old");
+      for (const path of [oldLeftover, unrelated]) {
+        mkdirSync(path);
+        const old = new Date(Date.now() - 60_000);
+        utimesSync(path, old, old);
+      }
+      mkdirSync(freshLeftover);
+      assert.equal(await withLock(lock, async () => "ok"), "ok");
+      assert.equal(existsSync(oldLeftover), false);
+      assert.equal(existsSync(freshLeftover), true);
+      assert.equal(existsSync(unrelated), true);
     });
   });
 });

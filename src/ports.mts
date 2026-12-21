@@ -4,6 +4,7 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -14,7 +15,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { z } from "zod";
@@ -200,12 +201,39 @@ const LOCK_TIMEOUT_MS = 25_000;
 /** A lock whose folder hasn't been refreshed for this long was left behind by a process that died. A live holder refreshes it every third of this. */
 const LOCK_STALE_MS = 15_000;
 
+/** The two filesystem calls the lock depends on. Tests override them to inject failures. */
+export interface FsOps {
+  mkdirSync: (path: string) => void;
+  renameSync: (from: string, to: string) => void;
+}
+
+function resolveOps(overrides: Partial<FsOps> = {}): FsOps {
+  return {
+    mkdirSync: overrides.mkdirSync ?? mkdirSync,
+    renameSync: overrides.renameSync ?? renameSync,
+  };
+}
+
 export interface LockOptions {
   /** How old a lock folder must be before it counts as abandoned. Defaults to LOCK_STALE_MS. */
   staleMs?: number;
   /** How long to wait for the lock. Defaults to LOCK_TIMEOUT_MS. */
   timeoutMs?: number;
+  /** Replaces some filesystem calls, for tests. */
+  ops?: Partial<FsOps>;
 }
+
+/**
+ * Codes that mean "the lock folder is busy right now". EEXIST is a live or stale
+ * holder. On Windows, EPERM, EACCES and EBUSY show up while another process is
+ * deleting or renaming the folder. All of them mean: wait and try again.
+ */
+const RETRYABLE_LOCK_CODES: ReadonlySet<string> = new Set([
+  "EEXIST",
+  "EPERM",
+  "EACCES",
+  "EBUSY",
+]);
 
 const OWNER_FILE = "owner";
 
@@ -239,12 +267,16 @@ export function breakStaleLock(
   lockDir: string,
   observedOwner: string | undefined,
   staleMs: number = LOCK_STALE_MS,
+  overrides: Partial<FsOps> = {},
 ): void {
+  const ops = resolveOps(overrides);
   const parked = `${lockDir}.stale-${randomUUID()}`;
   try {
-    renameSync(lockDir, parked);
+    ops.renameSync(lockDir, parked);
   } catch {
-    // Already moved or removed by someone else; the caller retries.
+    // Already moved or removed by someone else (ENOENT), or a Windows
+    // EPERM/EACCES/EBUSY while it is being deleted. Either way nothing is
+    // deleted here; the caller retries.
     return;
   }
   if (readOwner(parked) === observedOwner && isStale(parked, staleMs)) {
@@ -256,9 +288,12 @@ export function breakStaleLock(
     return;
   }
   try {
-    renameSync(parked, lockDir);
+    ops.renameSync(parked, lockDir);
   } catch {
     // Someone has taken the lock again; this copy of the live lock can't go back.
+    // Known residual race: if this put-back fails because a third process took
+    // the lock in the meantime, two holders can briefly overlap. It needs a stale
+    // lock plus three racers, and is accepted rather than fixed with more locking.
     try {
       rmSync(parked, { recursive: true, force: true });
     } catch {
@@ -272,14 +307,16 @@ async function acquireLock(
   lockDir: string,
   deadline: number,
   staleMs: number,
+  ops: FsOps,
 ): Promise<string> {
   const token = randomUUID();
   try {
-    mkdirSync(lockDir);
+    ops.mkdirSync(lockDir);
   } catch (error) {
-    if (errnoCode(error) !== "EEXIST") throw error;
-    if (isStale(lockDir, staleMs)) {
-      breakStaleLock(lockDir, readOwner(lockDir), staleMs);
+    const code = errnoCode(error);
+    if (code === undefined || !RETRYABLE_LOCK_CODES.has(code)) throw error;
+    if (code === "EEXIST" && isStale(lockDir, staleMs)) {
+      breakStaleLock(lockDir, readOwner(lockDir), staleMs, ops);
     }
     if (Date.now() > deadline) {
       throw new Error(
@@ -288,7 +325,7 @@ async function acquireLock(
       );
     }
     await sleep(LOCK_RETRY_MS);
-    return acquireLock(lockDir, deadline, staleMs);
+    return acquireLock(lockDir, deadline, staleMs, ops);
   }
   try {
     writeFileSync(join(lockDir, OWNER_FILE), token);
@@ -323,6 +360,31 @@ function startHeartbeat(lockDir: string, staleMs: number): NodeJS.Timeout {
   return timer;
 }
 
+/**
+ * Removes `<lockDir>.stale-*` folders left behind by breakStaleLock (for
+ * instance when its process died mid-break) once they are older than staleMs.
+ * Best effort: any error is swallowed, and a fresh one is left alone.
+ */
+function sweepLeftovers(lockDir: string, staleMs: number): void {
+  const dir = dirname(lockDir);
+  const prefix = `${basename(lockDir)}.stale-`;
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith(prefix)) continue;
+      const path = join(dir, name);
+      try {
+        if (Date.now() - statSync(path).mtimeMs > staleMs) {
+          rmSync(path, { recursive: true, force: true });
+        }
+      } catch {
+        // Gone, or in use by a break in progress; leave it.
+      }
+    }
+  } catch {
+    // The folder can't be listed; nothing to sweep.
+  }
+}
+
 /** Runs `fn` while holding a lock that no other weka process can hold. The lock is a folder, so creating it is atomic on every platform. While `fn` runs, a heartbeat keeps the lock from looking stale. */
 export async function withLock<T>(
   lockDir: string,
@@ -331,8 +393,15 @@ export async function withLock<T>(
 ): Promise<T> {
   const staleMs = options.staleMs ?? LOCK_STALE_MS;
   const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS;
+  const ops = resolveOps(options.ops);
   mkdirSync(dirname(lockDir), { recursive: true });
-  const token = await acquireLock(lockDir, Date.now() + timeoutMs, staleMs);
+  sweepLeftovers(lockDir, staleMs);
+  const token = await acquireLock(
+    lockDir,
+    Date.now() + timeoutMs,
+    staleMs,
+    ops,
+  );
   const heartbeat = startHeartbeat(lockDir, staleMs);
   try {
     return await fn();
@@ -344,6 +413,24 @@ export async function withLock<T>(
 
 export function registryPath(dir: string = stateDir()): string {
   return join(dir, "ports.json");
+}
+
+/** The first host port or (repo, worktree, name) entry that appears twice in a registry, described for an error message. */
+function duplicateIn(entries: readonly PortEntry[]): string | undefined {
+  const ports = new Set<number>();
+  const ids = new Set<string>();
+  for (const entry of entries) {
+    if (ports.has(entry.hostPort)) {
+      return `duplicate host port ${entry.hostPort}`;
+    }
+    ports.add(entry.hostPort);
+    const id = JSON.stringify([entry.repo, entry.worktree, entry.name]);
+    if (ids.has(id)) {
+      return `duplicate entry for ${entry.repo}, ${entry.worktree}, ${entry.name}`;
+    }
+    ids.add(id);
+  }
+  return undefined;
 }
 
 export function readRegistry(path: string): PortEntry[] {
@@ -368,10 +455,20 @@ export function readRegistry(path: string): PortEntry[] {
       `${path} isn't a weka port registry; delete it to start again`,
     );
   }
+  const duplicate = duplicateIn(result.data.entries);
+  if (duplicate !== undefined) {
+    throw new Error(
+      `${path} isn't a valid weka port registry (${duplicate}); delete it to start again`,
+    );
+  }
   return result.data.entries;
 }
 
-function writeRegistry(path: string, entries: readonly PortEntry[]): void {
+/** Saves the registry atomically: written to a temp file, fsynced, then renamed over the old one. */
+export function writeRegistry(
+  path: string,
+  entries: readonly PortEntry[],
+): void {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
   const text = `${JSON.stringify({ version: 1, entries }, null, 2)}\n`;

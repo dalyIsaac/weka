@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import * as hegel from "@hegeldev/hegel";
@@ -6,11 +7,14 @@ import * as gs from "@hegeldev/hegel/generators";
 
 import {
   allocatePorts,
+  readRegistry,
   releaseEntries,
+  writeRegistry,
   type PortEntry,
   type PortRange,
   type WorktreeKey,
 } from "../src/ports.mts";
+import { withTempDir } from "./support/temp.mts";
 import { portName } from "./support/generators.mts";
 
 /** Small on purpose, so that collisions and wrap-around are likely. */
@@ -56,6 +60,37 @@ function assertValid(entries: readonly PortEntry[]): void {
   const ids = entries.map((e) => `${e.repo}|${e.worktree}|${e.name}`);
   assert.equal(new Set(ids).size, ids.length, "an entry is duplicated");
 }
+
+describe("registry round trip properties", () => {
+  it("a registry built by repeated allocate and release reads back unchanged after writeRegistry", () => {
+    hegel.test(
+      (tc) => {
+        let entries: PortEntry[] = [];
+        const steps = tc.draw(gs.integers({ minValue: 1, maxValue: 10 }));
+        for (let i = 0; i < steps; i++) {
+          const { key, names } = drawRequest(tc);
+          if (tc.draw(gs.booleans())) {
+            entries = releaseEntries(entries, key);
+          } else {
+            entries = allocatePorts(
+              entries,
+              key,
+              names,
+              drawBusy(tc),
+              RANGE,
+            ).entries;
+          }
+        }
+        withTempDir((dir) => {
+          const path = join(dir, "ports.json");
+          writeRegistry(path, entries);
+          assert.deepEqual(readRegistry(path), entries);
+        });
+      },
+      { testCases: 100 },
+    );
+  });
+});
 
 describe("allocatePorts properties", () => {
   it("never hands out a port twice, outside the range, or one that is busy", () => {

@@ -4,22 +4,39 @@
 //
 // It stays out of the way:
 // - It does nothing when no code has changed since HEAD, or since the last
-//   time the checks passed.
+//   time the checks passed. A clean tree is only skipped when HEAD is the commit
+//   that last passed.
 // - It blocks at most MAX_BLOCKS times in a row; after that Claude may finish
 //   and the count starts again.
 // - The whole run is kept under BUDGET_MS. The slow tests (the real-git update
-//   test and the end-to-end tests) are left to `npm test`.
+//   test and the end-to-end tests) are left to `npm test`. A step cut short by
+//   the budget is reported as a warning, not as a failure.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  closeSync,
   existsSync,
+  openSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+
+// Claude Code runs hooks from the session's current folder, which may be a
+// subfolder. Every relative path below is relative to the project root.
+try {
+  process.chdir(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+} catch (error) {
+  const reason = error instanceof Error ? error.message : String(error);
+  process.stderr.write(
+    `stop-checks: can't open the project folder, so the checks didn't run: ${reason}\n`,
+  );
+  process.exit(0);
+}
 
 const MAX_BLOCKS = 3;
 const BUDGET_MS = 50_000;
@@ -37,22 +54,30 @@ const CODE_PATHS = [
   "schema.json",
 ];
 /** Too slow for a Stop hook; `npm test` runs them. */
-const SLOW_TESTS = new Set(["update.test.mts"]);
+const SLOW_TESTS = new Set(["update.test.mts", "stop-checks.test.mts"]);
 
 interface State {
   blocks: number;
+  /** Fingerprint of the code at the last passing run, or undefined when the tree was clean. */
   passedFingerprint?: string;
+  /** HEAD at the last passing run. */
+  passedHead?: string;
 }
 
 interface Step {
   name: string;
   command: string;
   args: string[];
+  shell: boolean;
 }
 
 function git(args: string[]): string {
   const result = spawnSync("git", args, { encoding: "utf8" });
   return result.status === 0 ? result.stdout : "";
+}
+
+function headSha(): string | undefined {
+  return git(["rev-parse", "HEAD"]).trim() || undefined;
 }
 
 /** A hash of the code's current state, or undefined when no code differs from HEAD. */
@@ -99,9 +124,11 @@ function readState(file: string): State {
     if (typeof value === "object" && value !== null) {
       const blocks: unknown = Reflect.get(value, "blocks");
       const passed: unknown = Reflect.get(value, "passedFingerprint");
+      const passedHead: unknown = Reflect.get(value, "passedHead");
       return {
         blocks: typeof blocks === "number" ? blocks : 0,
         passedFingerprint: typeof passed === "string" ? passed : undefined,
+        passedHead: typeof passedHead === "string" ? passedHead : undefined,
       };
     }
   } catch {
@@ -111,15 +138,107 @@ function readState(file: string): State {
 }
 
 function quickTestFiles(): string[] {
+  if (!existsSync("test")) return [];
   return readdirSync("test")
     .filter((name) => name.endsWith(".test.mts") && !SLOW_TESTS.has(name))
     .filter((name) => statSync(join("test", name)).isFile())
     .map((name) => `test/${name}`);
 }
 
+/**
+ * The npm command for `args`. Runs npm's own CLI with Node, so no shell sits
+ * between the hook and npm; the shell is only a fallback when that file can't be found.
+ */
+function npmStep(name: string, args: string[]): Step {
+  const fromEnv = process.env.npm_execpath;
+  const bundled = join(
+    dirname(process.execPath),
+    "node_modules",
+    "npm",
+    "bin",
+    "npm-cli.js",
+  );
+  let cli: string | undefined;
+  if (fromEnv && fromEnv.endsWith("npm-cli.js") && existsSync(fromEnv)) {
+    cli = fromEnv;
+  } else if (existsSync(bundled)) {
+    cli = bundled;
+  }
+  if (cli !== undefined) {
+    return {
+      name,
+      command: process.execPath,
+      args: [cli, ...args],
+      shell: false,
+    };
+  }
+  return {
+    name,
+    command: `npm ${args.join(" ")}`,
+    args: [],
+    shell: true,
+  };
+}
+
 function tail(text: string): string {
   const lines = text.trimEnd().split("\n");
   return lines.slice(-TAIL_LINES).join("\n");
+}
+
+function readLog(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+type Outcome =
+  | { kind: "passed" }
+  | { kind: "skipped" }
+  | { kind: "failed"; detail: string };
+
+/**
+ * Runs one step with its output going to a temp file (not a pipe), so the
+ * timeout ends it even when its children keep running.
+ */
+function runStep(step: Step, timeout: number): Outcome {
+  const logPath = join(
+    tmpdir(),
+    `weka-stop-checks-${process.pid}-${randomUUID()}.log`,
+  );
+  const fd = openSync(logPath, "w");
+  try {
+    const result = spawnSync(step.command, step.args, {
+      stdio: ["ignore", fd, fd],
+      timeout,
+      shell: step.shell,
+      windowsHide: true,
+    });
+    // A step killed by the timeout was cut short by the budget, not broken.
+    if (
+      result.error !== undefined &&
+      Reflect.get(result.error, "code") === "ETIMEDOUT"
+    ) {
+      return { kind: "skipped" };
+    }
+    if (result.error !== undefined) {
+      return {
+        kind: "failed",
+        detail: `${step.name}: ${result.error.message}`,
+      };
+    }
+    if (result.status !== 0) {
+      return {
+        kind: "failed",
+        detail: `${step.name} failed:\n${tail(readLog(logPath))}`,
+      };
+    }
+    return { kind: "passed" };
+  } finally {
+    closeSync(fd);
+    rmSync(logPath, { force: true });
+  }
 }
 
 const sessionId = readSessionId();
@@ -131,48 +250,62 @@ const save = (next: State): void =>
 if (!existsSync("package.json")) process.exit(0);
 
 const current = fingerprint();
-if (current === undefined || current === state.passedFingerprint) {
+const head = headSha();
+const unchanged =
+  current === undefined
+    ? head !== undefined && head === state.passedHead
+    : current === state.passedFingerprint;
+if (unchanged) {
   save({ ...state, blocks: 0 });
   process.exit(0);
 }
 
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const steps: Step[] = [
-  { name: "typecheck", command: npm, args: ["run", "typecheck"] },
-  { name: "lint", command: npm, args: ["run", "lint"] },
-  {
+  npmStep("typecheck", ["run", "typecheck"]),
+  npmStep("lint", ["run", "lint"]),
+];
+const tests = quickTestFiles();
+if (tests.length > 0) {
+  steps.push({
     name: "quick tests",
     command: process.execPath,
-    args: ["--test", ...quickTestFiles()],
-  },
-];
+    args: ["--test", ...tests],
+    shell: false,
+  });
+}
 
 const started = Date.now();
 const failures: string[] = [];
+const skipped: string[] = [];
 for (const step of steps) {
   const remaining = BUDGET_MS - (Date.now() - started);
   if (remaining <= 0) {
-    failures.push(
-      `${step.name}: not run, the ${BUDGET_MS / 1000}s budget ran out`,
-    );
+    skipped.push(step.name);
     continue;
   }
-  const result = spawnSync(step.command, step.args, {
-    encoding: "utf8",
-    timeout: remaining,
-    shell: step.command === "npm.cmd",
-  });
-  if (result.error !== undefined) {
-    failures.push(`${step.name}: ${result.error.message}`);
-  } else if (result.status !== 0) {
-    failures.push(
-      `${step.name} failed:\n${tail(`${result.stdout}\n${result.stderr}`)}`,
-    );
-  }
+  const outcome = runStep(step, remaining);
+  if (outcome.kind === "failed") failures.push(outcome.detail);
+  if (outcome.kind === "skipped") skipped.push(step.name);
+}
+
+const skippedNote =
+  skipped.length > 0
+    ? `Not run because the ${BUDGET_MS / 1000}s budget ran out: ${skipped.join(", ")}. Run \`npm test\` to check them.`
+    : "";
+
+if (failures.length === 0 && skipped.length > 0) {
+  // Nothing failed, but the checks didn't all finish, so don't record a pass.
+  save({ ...state, blocks: 0 });
+  process.stderr.write(`stop-checks: warning: ${skippedNote}\n`);
+  process.exit(0);
 }
 
 if (failures.length === 0) {
-  save({ blocks: 0, passedFingerprint: current });
+  save({
+    blocks: 0,
+    passedFingerprint: current,
+    passedHead: head,
+  });
   process.exit(0);
 }
 
@@ -186,7 +319,8 @@ if (state.blocks >= MAX_BLOCKS) {
 }
 
 save({ blocks: state.blocks + 1 });
+const notes = skippedNote === "" ? "" : `\n\n${skippedNote}`;
 process.stderr.write(
-  `Checks failed (attempt ${state.blocks + 1} of ${MAX_BLOCKS}). Fix these before finishing:\n\n${failures.join("\n\n")}\n`,
+  `Checks failed (attempt ${state.blocks + 1} of ${MAX_BLOCKS}). Fix these before finishing:\n\n${failures.join("\n\n")}${notes}\n`,
 );
 process.exit(2);

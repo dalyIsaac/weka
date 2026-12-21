@@ -46,6 +46,7 @@ An unreadable `weka.json` is reported as an error.
 | `$schema`         | No       | string           | The JSON Schema for the file. `weka init` sets it to `./.weka/schema.json`.                                                   |
 | `minimumVersion`  | Yes      | semver (`x.y.z`) | The oldest weka that may run in this repository. See [Minimum version](#minimum-version).                                     |
 | `worktreesFolder` | No       | string           | The folder that holds the worktrees, relative to the repository root. Must not be empty.                                      |
+| `defaultBranch`   | No       | string           | The branch new worktrees start from, and that prune compares with. See [Default branch](#default-branch).                     |
 | `ports`           | No       | object           | Named ports the dev container listens on. See [Ports](#ports).                                                                |
 | `updateCheck`     | No       | object           | How often weka checks the primary clone for updates. See [Update check](#update-check).                                       |
 | `devcontainer`    | No       | object           | A `devcontainer.json` object. weka generates each worktree's dev container config from it. See [devcontainer](#devcontainer). |
@@ -98,6 +99,23 @@ The name is upper-cased and hyphens become underscores:
 | `api-server` | `WEKA_HOST_PORT_API_SERVER` | The host port reserved for it |
 
 Port reservation, `weka ls` output and the variables are part of `weka up` (not implemented yet).
+
+### Default branch
+
+`defaultBranch` names the branch that new worktrees start from, and that `weka prune` and the merged checks compare with:
+
+```jsonc
+"defaultBranch": "develop",
+```
+
+It must be a valid git branch name, such as `develop` or `release/1.x`.
+It can't be empty, contain whitespace or control characters, or contain `..`, `~`, `^`, `:`, `?`, `*`, `[`, `\` or `@{`, and it can't be `HEAD`.
+It can't start with `-` or `/`, end with `/` or `.`, contain `//`, or have a part that starts with `.` or ends with `.lock`.
+The branch must exist locally or as `origin/<name>`.
+If it doesn't, weka commands that work with worktrees fail with an error saying so.
+
+Without `defaultBranch`, weka uses `origin/HEAD` when it is set.
+Otherwise it uses `init.defaultBranch` when that branch exists, then `main`, then `master`, then the current branch.
 
 ### Update check
 

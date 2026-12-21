@@ -32,6 +32,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node src/cli.mts",
     "test": "npm run build && node --test \"test/**/*.test.mts\"",
+    "test:coverage": "npm run build && node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.mts\"",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --type-aware --deny-warnings && oxfmt --check .",
     "format": "oxfmt --write .",

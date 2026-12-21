@@ -15,6 +15,12 @@ import { logo } from "./logo.mts";
 import { installSchema } from "./schema.mts";
 import { primaryCloneRoot, setup } from "./setup.mts";
 import { DEFAULT_INTERVAL_MINUTES, checkPrimaryClone } from "./update.mts";
+import {
+  lsWorktrees,
+  newWorktree,
+  pruneWorktrees,
+  removeWorktreeCommand,
+} from "./worktree-commands.mts";
 
 export interface RunResult {
   exitCode: number;
@@ -27,6 +33,8 @@ export interface Context {
   version: string;
   /** Whether output may use ANSI colours. */
   color: boolean;
+  /** Asks a yes/no question before a destructive step. Defaults to reading stdin. */
+  confirm?: (question: string) => boolean;
 }
 
 export interface Parsed {
@@ -56,7 +64,10 @@ export interface Command {
   handler?: (parsed: Parsed, context: Context) => RunResult;
 }
 
+/** An optional argument: the command defaults to the current worktree. */
 const BRANCH = "[<branch or name>]";
+/** A required argument, for commands with no default. */
+const REQUIRED_BRANCH = "<branch or name>";
 const REPO = "https://github.com/dalyIsaac/weka";
 
 function placeholder(
@@ -93,12 +104,18 @@ export const COMMANDS: readonly Command[] = [
     refreshesSchema: false,
     handler: (_parsed, context) => init(context),
   },
-  placeholder(
-    "new",
-    "Create a worktree and dev container from the default branch",
-    [4],
-    { refreshesSchema: true },
-  ),
+  {
+    name: "new",
+    aliases: [],
+    args: REQUIRED_BRANCH,
+    summary: "Create a worktree from a branch, or from the default branch",
+    maxPositionals: 1,
+    flags: {},
+    passthrough: false,
+    issues: [],
+    refreshesSchema: true,
+    handler: newWorktree,
+  },
   placeholder("up", "Start the dev container", [5], { refreshesSchema: true }),
   placeholder("down", "Stop the dev container", [5]),
   placeholder("shell", "Open a shell in the dev container", [5]),
@@ -108,14 +125,54 @@ export const COMMANDS: readonly Command[] = [
   }),
   placeholder("rebuild", "Rebuild the dev container", [5]),
   placeholder("code", "Open the worktree in VS Code", [5]),
-  placeholder("rm", "Remove a worktree and its container", [4], {
+  {
+    name: "rm",
     aliases: ["remove"],
-  }),
-  placeholder("prune", "Prune merged or deleted worktrees", [4], { args: "" }),
-  placeholder("ls", "List worktrees, containers and forwarded ports", [4, 5], {
+    args: REQUIRED_BRANCH,
+    summary: "Remove a worktree",
+    maxPositionals: 1,
+    flags: {
+      "--force": "Remove it even with uncommitted, unpushed or unmerged work",
+      "--yes": "Remove without asking first",
+      "--delete-branch": "Also delete its branch (kept by default)",
+    },
+    passthrough: false,
+    issues: [5],
+    refreshesSchema: false,
+    handler: removeWorktreeCommand,
+  },
+  {
+    name: "prune",
+    aliases: [],
+    args: "",
+    summary: "Remove worktrees whose branches are merged or gone upstream",
+    maxPositionals: 0,
+    flags: {
+      "--all":
+        "Also consider worktrees that aren't merged or gone upstream (never the default branch's worktree)",
+      "--at-default":
+        "Also prune worktrees whose branch is at the default branch's tip",
+      "--dry-run": "List what would be removed and skipped, and change nothing",
+      "--yes": "Remove without asking first",
+      "--force": "Remove even with uncommitted, unpushed or unmerged work",
+    },
+    passthrough: false,
+    issues: [],
+    refreshesSchema: false,
+    handler: pruneWorktrees,
+  },
+  {
+    name: "ls",
     aliases: ["list"],
     args: "",
-  }),
+    summary: "List worktrees, with their dev containers once #5 lands",
+    maxPositionals: 0,
+    flags: {},
+    passthrough: false,
+    issues: [5],
+    refreshesSchema: false,
+    handler: lsWorktrees,
+  },
   {
     name: "about",
     aliases: [],
@@ -188,8 +245,11 @@ export function commandHelp(command: Command): string {
     sections.push(`Aliases: ${command.aliases.join(", ")}`);
   }
   if (command.args.includes("<branch or name>")) {
+    const defaults = command.args.includes("[<branch or name>]")
+      ? " Defaults to the current worktree."
+      : " It is required.";
     sections.push(
-      "Arguments:\n  <branch or name>  A branch or worktree name. Defaults to the current worktree.",
+      `Arguments:\n  <branch or name>  A branch or worktree name.${defaults}`,
     );
   }
   if (command.name === "setup") {

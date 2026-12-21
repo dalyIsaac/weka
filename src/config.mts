@@ -82,6 +82,26 @@ function checkPorts(ports: Record<string, number>, ctx: z.RefinementCtx): void {
 }
 
 /**
+ * The part of a branch name rule that a regular expression can state, so the
+ * JSON Schema can state it too. It rejects an empty name, whitespace, `~ ^ : ? * [ \`,
+ * `..`, `@{`, `HEAD`, a leading `-` or `/`, a trailing `/` or `.`, `//`, a
+ * component that starts with `.` or ends with `.lock`. Control characters are
+ * checked by hasControlCharacter, because a regular expression can't name them
+ * without tripping the linter.
+ */
+export const BRANCH_NAME_PATTERN =
+  /^(?!-)(?!\/)(?!\.)(?!HEAD$)(?!.*\s)(?!.*(\.\.|@\{|\/\/|\/\.|\.lock(\/|$)))(?!.*[~^:?*[\\])(?!.*[/.]$).+$/;
+
+/** Whether `name` has a control character (U+0000 to U+001F, or U+007F), which git rejects in branch names. */
+export function hasControlCharacter(name: string): boolean {
+  for (const character of name) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
  * The shape of weka.json, and the single source of truth for both the
  * validator and the published JSON Schema (see src/schema.mts).
  */
@@ -102,6 +122,17 @@ export const configSchema = z.strictObject({
     .optional()
     .describe(
       "The folder that holds this repository's worktrees, relative to the repository root.",
+    ),
+  defaultBranch: z
+    .string()
+    .regex(BRANCH_NAME_PATTERN, "isn't a valid git branch name")
+    .refine(
+      (name) => !hasControlCharacter(name),
+      "isn't a valid git branch name",
+    )
+    .optional()
+    .describe(
+      "The branch that new worktrees start from, and that prune and the merged checks compare with. It must exist locally or on origin. Defaults to origin/HEAD, then init.defaultBranch, main, master, or the current branch.",
     ),
   updateCheck: z
     .strictObject({

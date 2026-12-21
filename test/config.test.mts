@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -12,6 +13,7 @@ import {
   loadConfig,
   outdatedMessage,
   parseConfigText,
+  parseConfigValue,
   portEnvName,
 } from "../src/config.mts";
 import {
@@ -59,6 +61,48 @@ describe("parseConfigText", () => {
     const result = parseConfigText('{ "minimumVersion": ');
     assert.equal(result.ok, false);
     assert.match(result.ok ? "" : result.errors.join("\n"), /invalid JSON/);
+  });
+});
+
+/** Whether `git check-ref-format --branch` accepts `name`. */
+function gitAcceptsBranch(name: string): boolean {
+  return (
+    spawnSync("git", ["check-ref-format", "--branch", name], {
+      encoding: "utf8",
+      stdio: "ignore",
+    }).status === 0
+  );
+}
+
+describe("defaultBranch", () => {
+  it("accepts exactly the names that git check-ref-format --branch accepts", () => {
+    hegel.test(
+      (tc) => {
+        const name = tc.draw(
+          gs.oneOf(
+            gs.fromRegex("[a-zA-Z0-9./@{}~^:?*\\[\\\\ _\\t-]{0,10}", {
+              fullmatch: true,
+            }),
+            gs.fromRegex("[a-z]{1,4}(/[a-z.-]{1,4}){0,2}", { fullmatch: true }),
+          ),
+        );
+        const result = parseConfigValue({
+          minimumVersion: "0.1.0",
+          defaultBranch: name,
+        });
+        assert.equal(result.ok, gitAcceptsBranch(name), JSON.stringify(name));
+      },
+      { testCases: 200 },
+    );
+  });
+
+  it("rejects a control character, which git also rejects", () => {
+    const name = "feature\u0001x";
+    assert.equal(gitAcceptsBranch(name), false);
+    assert.equal(
+      parseConfigValue({ minimumVersion: "0.1.0", defaultBranch: name }).ok,
+      false,
+    );
   });
 });
 

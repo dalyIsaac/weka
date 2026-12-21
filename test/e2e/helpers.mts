@@ -95,16 +95,18 @@ export function shell(
   };
 }
 
-/** Runs the built CLI with the given arguments in `cwd`, optionally with its own environment. */
+/** Runs the built CLI with the given arguments in `cwd`, optionally with its own environment and stdin. */
 export function runCli(
   cwd: string,
   args: readonly string[],
   env?: NodeJS.ProcessEnv,
+  input?: string,
 ): CliResult {
   const result = spawnSync(process.execPath, [DIST_CLI, ...args], {
     cwd,
     encoding: "utf8",
     env,
+    input,
   });
   return {
     status: result.status ?? 1,

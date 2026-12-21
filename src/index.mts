@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { confirmFromStdin } from "./confirm.mts";
 import {
   findCommand,
   rootHelp,
@@ -68,5 +69,6 @@ export function run(
     color:
       options.color ??
       (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
+    confirm: confirmFromStdin,
   });
 }

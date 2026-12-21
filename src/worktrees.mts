@@ -1,0 +1,323 @@
+import { mkdirSync, readdirSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+import {
+  addWorktree,
+  branchExists,
+  branchState,
+  defaultBranch,
+  defaultRef,
+  deleteBranch,
+  git,
+  listWorktrees,
+  pruneWorktreeMetadata,
+  removeWorktree,
+  type AddWorktreeMode,
+  type BranchState,
+} from "./git.mts";
+import { resolveName, shortHash, slugify } from "./names.mts";
+
+/** The longest folder name, matching the limit in names.mts. */
+const MAX_SLUG_LENGTH = 60;
+
+/** A worktree that weka manages. The primary clone is never an entry. */
+export interface Entry {
+  /** The branch, or the folder name when the worktree is detached. */
+  name: string;
+  /** The folder's basename. */
+  slug: string;
+  path: string;
+  branch: string | undefined;
+  head: string;
+}
+
+export type CreateResult =
+  | { ok: true; entry: Entry; how: AddWorktreeMode }
+  | { ok: false; error: string };
+
+export interface RemovalDecision {
+  allowed: boolean;
+  reasons: string[];
+}
+
+export interface RemoveResult {
+  /** Whether everything was removed: the worktree, its branch when asked, and git's worktree data. */
+  ok: boolean;
+  /** Whether the worktree itself was removed. It can be true even when `ok` is false. */
+  worktreeRemoved: boolean;
+  branchDeleted: boolean;
+  /** Why it failed. After the worktree was removed, it says what is left undone. */
+  error?: string;
+}
+
+export interface PruneCandidate {
+  entry: Entry;
+  reason: "merged" | "gone upstream" | "at default" | "all";
+  state: BranchState;
+}
+
+/** Removes trailing `-` and `.`, as names.mts does. */
+function trimTail(text: string): string {
+  return text.replace(/[-.]+$/, "");
+}
+
+/** Lists the managed worktrees of `repo`, without the primary clone. */
+export function listEntries(repo: string): Entry[] {
+  return listWorktrees(repo)
+    .slice(1)
+    .map((worktree) => {
+      const slug = basename(worktree.path);
+      return {
+        name: worktree.branch ?? slug,
+        slug,
+        path: worktree.path,
+        branch: worktree.branch,
+        head: worktree.head,
+      };
+    });
+}
+
+/**
+ * The folder name for `name`. When it collides with an existing slug
+ * (case-insensitively), a hash of `name` is appended.
+ */
+export function pickSlug(
+  name: string,
+  existingSlugs: readonly string[],
+): string {
+  const base = slugify(name);
+  const taken = new Set(existingSlugs.map((slug) => slug.toLowerCase()));
+  if (!taken.has(base.toLowerCase())) return base;
+
+  const suffix = `-${shortHash(name)}`;
+  let slug = `${trimTail(base.slice(0, MAX_SLUG_LENGTH - suffix.length))}${suffix}`;
+  // A hash collision is very unlikely, but a counter guarantees uniqueness.
+  for (let n = 2; taken.has(slug.toLowerCase()); n++) {
+    const counter = `-${n}`;
+    slug = `${trimTail(base.slice(0, MAX_SLUG_LENGTH - counter.length))}${counter}`;
+  }
+  return slug;
+}
+
+/** The managed worktree that `input` names, by branch name or by slug. */
+export function resolveEntry(repo: string, input: string): Entry | undefined {
+  const entries = listEntries(repo);
+  const match = resolveName(input, entries);
+  if (match === undefined) return undefined;
+  return entries.find((entry) => entry === match);
+}
+
+/** The names of the files and folders in `dir`. Empty when `dir` doesn't exist. */
+function folderNames(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Creates a worktree for `input`. An existing local branch is checked out,
+ * an existing remote branch is tracked, and otherwise a new branch is made
+ * from `base` (default: defaultBranch(repo)).
+ */
+export function createWorktree(
+  repo: string,
+  worktreesDir: string,
+  input: string,
+  base?: string,
+): CreateResult {
+  // Only an exact name is a clash. A slug equal to `input` is not: the new
+  // worktree gets a hashed folder name instead (see pickSlug).
+  const existing = listEntries(repo);
+  if (existing.some((entry) => entry.name === input)) {
+    return { ok: false, error: `${input} already exists` };
+  }
+  // Anything in the worktrees folder takes its name, even if git doesn't know it.
+  const taken = [
+    ...existing.map((entry) => entry.slug),
+    ...folderNames(worktreesDir),
+  ];
+
+  const location = branchExists(repo, input);
+  const mode: AddWorktreeMode =
+    location === "local"
+      ? "existing-local"
+      : location === "remote"
+        ? "existing-remote"
+        : "new";
+  const branch = input;
+  const path = join(worktreesDir, pickSlug(input, taken));
+
+  try {
+    mkdirSync(worktreesDir, { recursive: true });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: `can't create ${worktreesDir}: ${reason}` };
+  }
+
+  const added = addWorktree(repo, path, branch, mode, base);
+  if (!added.ok) {
+    return { ok: false, error: added.stderr || "git worktree add failed" };
+  }
+
+  const target = resolve(path);
+  const entry = listEntries(repo).find((e) => e.path === target) ?? {
+    name: branch,
+    slug: basename(target),
+    path: target,
+    branch,
+    head: git(target, ["rev-parse", "HEAD"]).stdout,
+  };
+  return { ok: true, entry, how: mode };
+}
+
+/**
+ * Whether removing a worktree in this state needs `--force`. `force` allows
+ * removal anyway, but never changes the reasons.
+ */
+export function decideRemoval(
+  state: BranchState,
+  options: { force: boolean },
+): RemovalDecision {
+  const reasons: string[] = [];
+  if (state.dirty) reasons.push("uncommitted changes");
+  if (state.unpushed) reasons.push("unpushed commits");
+  if (state.unmerged) reasons.push("unmerged commits");
+  return { allowed: options.force || reasons.length === 0, reasons };
+}
+
+/**
+ * Removes the worktree, then optionally its branch, then the worktree's
+ * administrative data. The caller must have checked removal with decideRemoval
+ * first: the branch is then deleted with `-D`, because git's `-d` compares
+ * against the upstream or the primary clone's HEAD, not the default branch weka
+ * used. A failure after the worktree is removed is reported with
+ * `worktreeRemoved` set, so the caller can say the worktree is gone.
+ */
+export function removeEntry(
+  repo: string,
+  entry: Entry,
+  options: { force: boolean; deleteBranch: boolean },
+): RemoveResult {
+  const removed = removeWorktree(repo, entry.path, options.force);
+  if (!removed.ok) {
+    return {
+      ok: false,
+      worktreeRemoved: false,
+      error: removed.stderr,
+      branchDeleted: false,
+    };
+  }
+
+  let branchDeleted = false;
+  let error: string | undefined;
+  if (options.deleteBranch && entry.branch !== undefined) {
+    const deleted = deleteBranch(repo, entry.branch, true);
+    branchDeleted = deleted.ok;
+    if (!deleted.ok) {
+      error = `couldn't delete branch ${entry.branch}: ${deleted.stderr}`;
+    }
+  }
+
+  const pruned = pruneWorktreeMetadata(repo);
+  if (!pruned.ok && error === undefined) {
+    error = `couldn't clean up git's worktree data: ${pruned.stderr}`;
+  }
+
+  return error === undefined
+    ? { ok: true, worktreeRemoved: true, branchDeleted }
+    : { ok: false, worktreeRemoved: true, branchDeleted, error };
+}
+
+/** The state of a detached worktree, judged by its commit alone, relative to `base`. */
+function detachedState(repo: string, entry: Entry, base: string): BranchState {
+  const dirty = git(entry.path, ["status", "--porcelain"]).stdout !== "";
+  const ref = defaultRef(repo, base);
+  const mergedIntoDefault = git(repo, [
+    "merge-base",
+    "--is-ancestor",
+    entry.head,
+    ref,
+  ]).ok;
+  return {
+    dirty,
+    unpushed: !mergedIntoDefault,
+    unmerged: !mergedIntoDefault,
+    mergedIntoDefault,
+    goneUpstream: false,
+    tipIsDefaultTip: git(repo, ["rev-parse", ref]).stdout === entry.head,
+  };
+}
+
+/**
+ * Whether prune counts a worktree as merged: its commits are in the default
+ * branch, and its tip is strictly behind it. A tip equal to the default
+ * branch's tip (a new branch with no commits, or one fast-forwarded in) is not
+ * merged. Prune only removes that with `atDefault`.
+ */
+export function isMergedCandidate(state: BranchState): boolean {
+  return state.mergedIntoDefault && !state.tipIsDefaultTip;
+}
+
+/** The state of a managed worktree, relative to the default branch `base` (default: defaultBranch(repo)). */
+export function entryState(
+  repo: string,
+  entry: Entry,
+  base?: string,
+): BranchState {
+  const current = base ?? defaultBranch(repo);
+  return entry.branch === undefined
+    ? detachedState(repo, entry, current)
+    : branchState(repo, entry.path, entry.branch, current);
+}
+
+/**
+ * The worktrees that `prune` would remove, relative to the default branch
+ * `base` (default: defaultBranch(repo)).
+ * A merged branch is a candidate (see isMergedCandidate), as is one whose
+ * upstream is gone. With `atDefault`, a branch whose tip is the default
+ * branch's tip is too. With `all`, every other worktree is a candidate, and so
+ * are detached ones. The default branch is never a candidate.
+ */
+export function pruneCandidates(
+  repo: string,
+  options: { all: boolean; atDefault?: boolean; base?: string },
+): PruneCandidate[] {
+  const base = options.base ?? defaultBranch(repo);
+  const candidates: PruneCandidate[] = [];
+  for (const entry of listEntries(repo)) {
+    if (entry.branch === undefined && !options.all) continue;
+    if (entry.branch === base) continue;
+
+    const state = entryState(repo, entry, base);
+
+    let reason: PruneCandidate["reason"] | undefined;
+    if (isMergedCandidate(state)) reason = "merged";
+    else if (state.goneUpstream) reason = "gone upstream";
+    else if (options.atDefault && state.tipIsDefaultTip) reason = "at default";
+    else if (options.all) reason = "all";
+    if (reason !== undefined) candidates.push({ entry, reason, state });
+  }
+  return candidates;
+}
+
+/** Resolves `p` and, on Windows, lowercases it so that comparisons ignore case. */
+function normaliseForComparison(p: string): string {
+  const resolved = resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Whether `path` is `dir` or inside it. On Windows the comparison ignores case.
+ */
+export function isInside(path: string, dir: string): boolean {
+  const rel = relative(
+    normaliseForComparison(dir),
+    normaliseForComparison(path),
+  );
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  );
+}

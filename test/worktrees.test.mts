@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 
 // src/git.mts spawns git with process.env, so the isolated settings go there too.
 // node --test runs each test file in its own process, so this doesn't leak.
@@ -21,7 +21,21 @@ import {
   type CreateResult,
 } from "../src/worktrees.mts";
 import { isolatedGitEnv } from "./support/git-env.mts";
+import {
+  createRepoTemplate,
+  type RepoTemplate,
+} from "./support/repo-template.mts";
 import { withTempDir } from "./support/temp.mts";
+
+let template: RepoTemplate;
+
+before(() => {
+  template = createRepoTemplate();
+});
+
+after(() => {
+  template.dispose();
+});
 
 function run(cwd: string, args: string[]): string {
   return execFileSync("git", args, {
@@ -42,24 +56,9 @@ function commitFile(dir: string, name: string): void {
   run(dir, ["commit", "-q", "-m", `add ${name}`]);
 }
 
-/** Creates a repository on `branch` with one commit, and no remote. */
-function initRepo(dir: string, branch: string): void {
-  mkdirSync(dir, { recursive: true });
-  run(dir, ["init", "-q"]);
-  run(dir, ["symbolic-ref", "HEAD", `refs/heads/${branch}`]);
-  commitFile(dir, "README.md");
-}
-
-/** Creates a bare `origin` with `main` pushed from a clone, and returns both paths. */
+/** A fresh copy of the template's bare `origin` with `main` pushed, and its clone. Returns both paths. */
 function cloneWithOrigin(base: string): { origin: string; clone: string } {
-  const origin = join(base, "origin.git");
-  const clone = join(base, "clone");
-  mkdirSync(origin);
-  run(origin, ["init", "--bare", "-q"]);
-  initRepo(clone, "main");
-  run(clone, ["remote", "add", "origin", origin]);
-  run(clone, ["push", "-q", "-u", "origin", "main"]);
-  return { origin, clone };
+  return template.cloneTemplate(base);
 }
 
 function created(result: CreateResult): Extract<CreateResult, { ok: true }> {

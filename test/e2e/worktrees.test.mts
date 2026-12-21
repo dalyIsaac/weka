@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { isolatedGitEnv } from "../support/git-env.mts";
+import {
+  createRepoTemplate,
+  type RepoTemplate,
+} from "../support/repo-template.mts";
 import {
   FIXTURE_REPO,
   ensureBuilt,
@@ -45,26 +49,22 @@ interface Fixture {
 
 const created: string[] = [];
 
+/** Built once in `before` from a copy of the fixture. It is never modified. */
+let template: RepoTemplate;
+
 function track(path: string): string {
   created.push(path);
   return path;
 }
 
-/** A fresh clone of the fixture, pushed to a fresh bare origin. The fixture itself is never modified. */
+/**
+ * A fresh clone of the fixture, pushed to a fresh bare origin, copied from the
+ * template. Both live inside one temporary folder, which is removed after the run.
+ */
 function freshRepo(): Fixture {
-  const origin = track(makeTempDir("weka-origin-"));
-  git(origin, ["init", "--bare", "-q"]);
-
-  const primary = track(makeTempDir());
-  cpSync(FIXTURE_REPO, primary, { recursive: true });
-  git(primary, ["init", "-q"]);
-  git(primary, ["symbolic-ref", "HEAD", "refs/heads/main"]);
-  git(primary, ["add", "-A"]);
-  git(primary, ["commit", "-q", "-m", "Initial commit"]);
-  git(primary, ["remote", "add", "origin", origin]);
-  git(primary, ["push", "-q", "-u", "origin", "main"]);
-
-  const worktrees = track(`${primary}.worktrees`);
+  const dir = track(makeTempDir());
+  const { origin, clone: primary } = template.cloneTemplate(dir);
+  const worktrees = `${primary}.worktrees`;
   return { primary, origin, worktrees };
 }
 
@@ -115,9 +115,11 @@ function branches(repo: string): string[] {
 
 before(() => {
   ensureBuilt();
+  template = createRepoTemplate({ fixture: FIXTURE_REPO });
 });
 
 after(() => {
+  template.dispose();
   for (const path of created) removeDir(path);
 });
 
@@ -192,6 +194,33 @@ describe("weka new", () => {
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, /weka new needs a branch or name/);
+  });
+
+  it("branches from the default branch of a real git clone", () => {
+    // The template copies repositories, so this one is made by `git clone` as a
+    // user's is: its origin/HEAD points at origin's default branch, here `trunk`.
+    const fx = freshRepo();
+    git(fx.primary, ["switch", "-q", "-c", "trunk"]);
+    writeFileSync(join(fx.primary, "trunk.txt"), "trunk\n");
+    git(fx.primary, ["add", "-A"]);
+    git(fx.primary, ["commit", "-q", "-m", "Work on trunk"]);
+    git(fx.primary, ["push", "-q", "origin", "trunk"]);
+    git(fx.origin, ["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+
+    const clone = join(track(makeTempDir()), "clone");
+    git(fx.primary, ["clone", "-q", fx.origin, clone]);
+    assert.equal(
+      git(clone, ["symbolic-ref", "refs/remotes/origin/HEAD"]),
+      "refs/remotes/origin/trunk",
+    );
+
+    const result = weka(clone, ["new", "from-clone"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /created from trunk/);
+    assert.equal(
+      git(clone, ["rev-parse", "from-clone"]),
+      git(clone, ["rev-parse", "origin/trunk"]),
+    );
   });
 });
 

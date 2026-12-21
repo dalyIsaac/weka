@@ -146,7 +146,7 @@ On a repository that is already set up it prints `already set up` and changes no
 
 It exits with an error when:
 
-- Any prerequisite is missing: `git`, `docker`, Node.js 22.18.0 or later, or the dev container CLI (`npm install --global @devcontainers/cli`).
+- Any prerequisite is missing: `git`, Docker or a Docker-compatible CLI (such as Podman, which provides a `docker` command), Node.js 22.18.0 or later, or the dev container CLI (`npm install --global @devcontainers/cli`).
 - There is no URL and the current folder isn't in a git repository.
 - It is run from a linked worktree and its primary clone can't be found.
 - The clone target exists and isn't a git clone.

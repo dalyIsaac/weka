@@ -127,6 +127,14 @@ The packaging test (`test/e2e/pack.test.mts`) installs the packed tarball with n
 It skips itself, and says so in the output, when the registry is unreachable.
 In CI, a test that would skip fails instead, with the reason in its message.
 
+### Dev container tests
+
+weka needs Docker or a Docker-compatible CLI that provides `docker`.
+Tests use a fake `docker` and `devcontainer` on `PATH` (`makeFakeDocker()` in `test/support/fake-docker.mts`), so they run everywhere without Docker.
+`WEKA_FAKE_DOCKER_DOWN=1` makes the engine look stopped, and `WEKA_FAKE_FAIL=<tool>:<first arg>` makes one command fail.
+Tests against real containers run only on Linux CI.
+Elsewhere, they skip.
+
 ## Pull requests
 
 - Keep each pull request focused on a single change.

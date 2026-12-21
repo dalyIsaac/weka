@@ -35,3 +35,15 @@ export function tempDirInsideRepoReason(): string | undefined {
     ? `the OS temp folder (${tmpdir()}) is inside a git repository`
     : undefined;
 }
+
+/** Like withTempDir, for an async `fn`: the folder is removed once its promise settles. */
+export async function withTempDirAsync<T>(
+  fn: (dir: string) => Promise<T>,
+): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), "weka-test-"));
+  try {
+    return await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

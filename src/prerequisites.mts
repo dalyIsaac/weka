@@ -27,7 +27,7 @@ export const PREREQUISITES: readonly Prerequisite[] = [
     name: "docker",
     command: "docker",
     args: ["--version"],
-    hint: "https://docs.docker.com/get-docker/",
+    hint: "https://docs.docker.com/get-docker/ (or Podman with its docker-compatible `docker` command: https://podman.io/docs/installation)",
   },
   {
     name: "node",
@@ -79,6 +79,20 @@ export function checkPrerequisites(
     }
   }
   return problems;
+}
+
+/**
+ * Checks that the container engine answers, by running `docker info`.
+ * Podman's docker-compatible command works here too. Returns a problem line, or undefined when it works.
+ */
+export function checkContainerEngine(
+  options: { run?: Runner } = {},
+): string | undefined {
+  const run = options.run ?? defaultRunner;
+  if (run("docker", ["info"]).ok) {
+    return undefined;
+  }
+  return "the container engine isn't running or isn't reachable (docker info failed). Start Docker or Podman and try again.";
 }
 
 /** Formats problem lines as one message, one bullet per problem. */

@@ -1,0 +1,121 @@
+import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { z } from "zod";
+
+import { makeTempDir, removeDir, writeText } from "../e2e/helpers.mts";
+
+const CallSchema: z.ZodType<FakeCall> = z.object({
+  tool: z.string(),
+  args: z.array(z.string()),
+  cwd: z.string(),
+});
+
+const StateSchema: z.ZodType<{ containers: FakeContainer[] }> = z.object({
+  containers: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      labels: z.record(z.string(), z.string()),
+      running: z.boolean(),
+    }),
+  ),
+});
+
+const SCRIPT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "fake-docker-cli.mjs",
+);
+
+export interface FakeCall {
+  tool: string;
+  args: string[];
+  cwd: string;
+}
+
+export interface FakeContainer {
+  id: string;
+  name: string;
+  labels: Record<string, string>;
+  running: boolean;
+}
+
+export interface FakeDocker {
+  /** Holds the `docker` and `devcontainer` launchers. Put it first on PATH. */
+  binDir: string;
+  /** Holds calls.jsonl and state.json. */
+  dataDir: string;
+  /** A copy of base with binDir first on PATH and WEKA_FAKE_DOCKER_DIR set. */
+  env(base?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+  /** Every recorded invocation, oldest first. */
+  calls(): FakeCall[];
+  /** The containers as the fake daemon currently sees them. */
+  state(): { containers: FakeContainer[] };
+  /** Deletes binDir and dataDir. */
+  remove(): void;
+}
+
+/** Writes a `docker` or `devcontainer` launcher for the fake CLI into binDir. */
+function writeLauncher(binDir: string, tool: string): void {
+  if (process.platform === "win32") {
+    writeText(
+      join(binDir, `${tool}.cmd`),
+      `@"${process.execPath}" "${SCRIPT}" ${tool} %*\r\n`,
+    );
+  } else {
+    const file = join(binDir, tool);
+    writeText(
+      file,
+      `#!/bin/sh\nexec "${process.execPath}" "${SCRIPT}" ${tool} "$@"\n`,
+    );
+    chmodSync(file, 0o755);
+  }
+}
+
+/**
+ * A fake `docker` and `devcontainer` for the end-to-end tests. Each call is
+ * recorded, and containers persist between calls in dataDir. Remove it with
+ * remove() when the test finishes.
+ */
+export function makeFakeDocker(): FakeDocker {
+  const binDir = makeTempDir("weka-fake-bin-");
+  const dataDir = makeTempDir("weka-fake-data-");
+  writeLauncher(binDir, "docker");
+  writeLauncher(binDir, "devcontainer");
+
+  return {
+    binDir,
+    dataDir,
+    env(base = process.env) {
+      const env: NodeJS.ProcessEnv = { ...base };
+      // Windows may spell the variable "Path"; drop every casing before setting PATH.
+      const rest: string[] = [];
+      for (const key of Object.keys(env)) {
+        if (key.toUpperCase() !== "PATH") continue;
+        if (env[key]) rest.push(env[key]);
+        delete env[key];
+      }
+      env.PATH = [binDir, ...rest].join(delimiter);
+      env.WEKA_FAKE_DOCKER_DIR = dataDir;
+      return env;
+    },
+    calls() {
+      const path = join(dataDir, "calls.jsonl");
+      if (!existsSync(path)) return [];
+      return readFileSync(path, "utf8")
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => CallSchema.parse(JSON.parse(line)));
+    },
+    state() {
+      const path = join(dataDir, "state.json");
+      if (!existsSync(path)) return { containers: [] };
+      return StateSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    },
+    remove() {
+      removeDir(binDir);
+      removeDir(dataDir);
+    },
+  };
+}

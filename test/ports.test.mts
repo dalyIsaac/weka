@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { z } from "zod";
+
+import {
+  heldPorts,
+  isPortFree,
+  registryPath,
+  releasePorts,
+  reservePorts,
+  stateDir,
+  withLock,
+} from "../src/ports.mts";
+import { withTempDirAsync } from "./support/temp.mts";
+
+const RANGE = { min: 30000, max: 30199 };
+
+function defined<T>(value: T | undefined): T {
+  if (value === undefined) throw new TypeError("expected a value");
+  return value;
+}
+const CHILD = fileURLToPath(
+  new URL("./support/reserve-ports-child.mts", import.meta.url),
+);
+
+describe("stateDir", () => {
+  it("prefers WEKA_STATE_DIR, then the platform's usual place", () => {
+    assert.equal(stateDir({ WEKA_STATE_DIR: "/x" }, "linux", "/h"), "/x");
+    assert.equal(
+      stateDir({ XDG_STATE_HOME: "/s" }, "linux", "/h"),
+      join("/s", "weka"),
+    );
+    assert.equal(
+      stateDir({}, "darwin", "/h"),
+      join("/h", ".local", "state", "weka"),
+    );
+    assert.equal(
+      stateDir({ LOCALAPPDATA: "C:\\L" }, "win32", "C:\\h"),
+      join("C:\\L", "weka"),
+    );
+  });
+});
+
+describe("reservePorts", () => {
+  it("keeps a worktree's ports across calls and releases them", async () => {
+    await withTempDirAsync(async (dir) => {
+      const key = { repo: "/r", worktree: "a" };
+      const first = await reservePorts(
+        key,
+        { web: 3000, api: 8080 },
+        { dir, range: RANGE },
+      );
+      const again = await reservePorts(
+        key,
+        { web: 3000, api: 8080 },
+        { dir, range: RANGE },
+      );
+      assert.deepEqual(again, first);
+      assert.deepEqual(heldPorts(key, { dir }), first);
+      await releasePorts(key, { dir });
+      assert.deepEqual(heldPorts(key, { dir }), {});
+    });
+  });
+
+  it("skips ports that something is using", async () => {
+    await withTempDirAsync(async (dir) => {
+      const key = { repo: "/r", worktree: "a" };
+      const first = defined(
+        Object.values(
+          await reservePorts(key, { web: 3000 }, { dir, range: RANGE }),
+        )[0],
+      );
+      await releasePorts(key, { dir });
+      const server = createServer();
+      await new Promise<void>((resolve) =>
+        server.listen(first, "127.0.0.1", resolve),
+      );
+      try {
+        assert.equal(await isPortFree(first), false);
+        const [second] = Object.values(
+          await reservePorts(key, { web: 3000 }, { dir, range: RANGE }),
+        );
+        assert.notEqual(second, first);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+  });
+
+  it("keeps a held port even while something (its own container) listens on it", async () => {
+    await withTempDirAsync(async (dir) => {
+      const key = { repo: "/r", worktree: "a" };
+      const [port] = Object.values(
+        await reservePorts(key, { web: 3000 }, { dir, range: RANGE }),
+      );
+      const server = createServer();
+      await new Promise<void>((resolve) =>
+        server.listen(port, "127.0.0.1", resolve),
+      );
+      try {
+        const again = await reservePorts(
+          key,
+          { web: 3000 },
+          { dir, range: RANGE },
+        );
+        assert.deepEqual(Object.values(again), [port]);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+  });
+
+  it("reports a corrupt registry instead of overwriting it", async () => {
+    await withTempDirAsync(async (dir) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(registryPath(dir), "{not json");
+      await assert.rejects(
+        reservePorts(
+          { repo: "/r", worktree: "a" },
+          { web: 1 },
+          { dir, range: RANGE },
+        ),
+        /isn't valid JSON/,
+      );
+      assert.equal(readFileSync(registryPath(dir), "utf8"), "{not json");
+    });
+  });
+
+  it("never hands out the same port to parallel weka processes", async () => {
+    await withTempDirAsync(async (dir) => {
+      const count = 8;
+      const runs = Array.from(
+        { length: count },
+        (_, i) =>
+          new Promise<Record<string, number>>((resolve, reject) => {
+            const child = spawn(
+              process.execPath,
+              [CHILD, dir, `wt-${i}`, String(RANGE.min), String(RANGE.max)],
+              { stdio: ["ignore", "pipe", "inherit"] },
+            );
+            let out = "";
+            child.stdout.on("data", (chunk) => (out += String(chunk)));
+            child.on("error", reject);
+            child.on("close", (code) => {
+              if (code !== 0) reject(new Error(`child ${i} exited ${code}`));
+              else
+                resolve(
+                  z.record(z.string(), z.number()).parse(JSON.parse(out)),
+                );
+            });
+          }),
+      );
+      const results = await Promise.all(runs);
+      const ports = results.flatMap((r) => Object.values(r));
+      assert.equal(ports.length, count * 2);
+      assert.equal(
+        new Set(ports).size,
+        ports.length,
+        "a port was handed out twice",
+      );
+    });
+  });
+});
+
+describe("withLock", () => {
+  it("runs one holder at a time", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      let active = 0;
+      let max = 0;
+      await Promise.all(
+        Array.from({ length: 5 }, () =>
+          withLock(lock, async () => {
+            active++;
+            max = Math.max(max, active);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            active--;
+          }),
+        ),
+      );
+      assert.equal(max, 1);
+    });
+  });
+
+  it("releases the lock when the function throws", async () => {
+    await withTempDirAsync(async (dir) => {
+      const lock = join(dir, "l");
+      await assert.rejects(
+        withLock(lock, async () => {
+          throw new Error("boom");
+        }),
+        /boom/,
+      );
+      assert.equal(await withLock(lock, async () => "ok"), "ok");
+    });
+  });
+});

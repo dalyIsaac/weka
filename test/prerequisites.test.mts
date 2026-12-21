@@ -7,6 +7,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import {
   MINIMUM_NODE,
   PREREQUISITES,
+  checkContainerEngine,
   checkPrerequisites,
   prerequisiteError,
   type Runner,
@@ -76,6 +77,28 @@ describe("checkPrerequisites", () => {
         assert.deepEqual(nodeProblems, []);
       }
     }));
+});
+
+describe("checkContainerEngine", () => {
+  it("runs docker info, and reports a problem exactly when it fails", () =>
+    hegel.test((tc) => {
+      const ok = tc.draw(gs.booleans());
+      const calls: string[][] = [];
+      const run: Runner = (command, args) => {
+        calls.push([command, ...args]);
+        return { ok };
+      };
+      const problem = checkContainerEngine({ run });
+      assert.deepEqual(calls, [["docker", "info"]]);
+      assert.equal(problem === undefined, ok);
+    }));
+
+  it("gives the exact problem line when docker info fails", () => {
+    assert.equal(
+      checkContainerEngine({ run: fakeRunner(new Set()) }),
+      "the container engine isn't running or isn't reachable (docker info failed). Start Docker or Podman and try again.",
+    );
+  });
 });
 
 describe("prerequisiteError", () => {

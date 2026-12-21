@@ -48,5 +48,6 @@ It exits with an error when:
 - There is no URL and the current folder isn't in a git repository.
 - It is run from a linked worktree rather than the primary clone.
 - The clone target exists and isn't a git clone.
+- The clone target is a clone of a different repository, or has no `origin` remote. It is left untouched; run `weka setup` inside it to adopt it.
 - The running weka is older than `minimumVersion` in the cloned `weka.json`.
   The clone is kept.

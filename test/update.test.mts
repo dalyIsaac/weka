@@ -12,7 +12,6 @@ import {
   decideFastForward,
   DEFAULT_INTERVAL_MINUTES,
   shouldCheck,
-  type Decision,
   type RepoState,
 } from "../src/update.mts";
 import { gitInit, withTempDir } from "./support/temp.mts";
@@ -37,16 +36,70 @@ function repoStates(): gs.PrintableGenerator<RepoState> {
 }
 
 describe("decideFastForward", () => {
-  it("fast-forwards exactly when behind, not ahead, clean and on the default branch", () =>
+  it("is up to date whenever nothing is behind", () =>
     hegel.test((tc) => {
       const state = tc.draw(repoStates());
-      const decision = decideFastForward(state);
-      const shouldFastForward =
-        state.behind > 0 &&
-        state.ahead === 0 &&
-        !state.dirty &&
-        state.branch === state.defaultBranch;
-      assert.equal(decision.action === "fast-forward", shouldFastForward);
+      assert.deepEqual(decideFastForward({ ...state, behind: 0 }), {
+        action: "up-to-date",
+      });
+    }));
+
+  it("warns about divergence whenever there are local commits and remote commits", () =>
+    hegel.test((tc) => {
+      const state = tc.draw(repoStates());
+      tc.assume(state.ahead > 0 && state.behind > 0);
+      assert.deepEqual(decideFastForward(state), {
+        action: "warn",
+        reason: "diverged",
+      });
+    }));
+
+  it("fast-forwards a clean clone on the default branch that is only behind", () =>
+    hegel.test((tc) => {
+      const behind = tc.draw(gs.integers({ minValue: 1, maxValue: 3 }));
+      assert.deepEqual(
+        decideFastForward({
+          branch: "main",
+          defaultBranch: "main",
+          dirty: false,
+          ahead: 0,
+          behind,
+        }),
+        { action: "fast-forward" },
+      );
+    }));
+
+  it("warns about uncommitted changes when only the working tree is dirty", () =>
+    hegel.test((tc) => {
+      const behind = tc.draw(gs.integers({ minValue: 1, maxValue: 3 }));
+      assert.deepEqual(
+        decideFastForward({
+          branch: "main",
+          defaultBranch: "main",
+          dirty: true,
+          ahead: 0,
+          behind,
+        }),
+        { action: "warn", reason: "dirty" },
+      );
+    }));
+
+  it("warns about the checkout when only it is off the default branch, detached included", () =>
+    hegel.test((tc) => {
+      const behind = tc.draw(gs.integers({ minValue: 1, maxValue: 3 }));
+      const branch = tc.draw(
+        gs.sampledFrom<string | undefined>(["feature", undefined]),
+      );
+      assert.deepEqual(
+        decideFastForward({
+          branch,
+          defaultBranch: "main",
+          dirty: false,
+          ahead: 0,
+          behind,
+        }),
+        { action: "warn", reason: "not-on-default-branch" },
+      );
     }));
 
   it("never fast-forwards when the local branch has commits of its own", () =>
@@ -56,32 +109,13 @@ describe("decideFastForward", () => {
       assert.notEqual(decideFastForward(state).action, "fast-forward");
     }));
 
-  it("warns exactly when behind and not fast-forwardable, with the matching reason", () =>
+  it("ignores uncommitted changes when nothing is behind", () =>
     hegel.test((tc) => {
-      const state = tc.draw(repoStates());
-      const decision = decideFastForward(state);
-      const expected: Decision | undefined =
-        state.behind === 0
-          ? { action: "up-to-date" }
-          : state.ahead > 0
-            ? { action: "warn", reason: "diverged" }
-            : state.branch !== state.defaultBranch
-              ? { action: "warn", reason: "not-on-default-branch" }
-              : state.dirty
-                ? { action: "warn", reason: "dirty" }
-                : undefined;
-      if (expected === undefined) {
-        assert.deepEqual(decision, { action: "fast-forward" });
-      } else {
-        assert.deepEqual(decision, expected);
-      }
-    }));
-
-  it("is up to date whenever nothing is behind", () =>
-    hegel.test((tc) => {
-      const state = tc.draw(repoStates());
-      tc.assume(state.behind === 0);
-      assert.deepEqual(decideFastForward(state), { action: "up-to-date" });
+      const state = { ...tc.draw(repoStates()), behind: 0 };
+      assert.deepEqual(
+        decideFastForward({ ...state, dirty: true }),
+        decideFastForward({ ...state, dirty: false }),
+      );
     }));
 });
 
@@ -182,7 +216,7 @@ describe("checkPrimaryClone", () => {
       );
     }));
 
-  it("returns nothing, without throwing, when origin is unreachable", () =>
+  it("returns nothing, without throwing, when origin is unreachable; records the stamp and leaves HEAD unchanged", () =>
     withTempDir((dir) => {
       const origin = join(dir, "origin.git");
       const primary = join(dir, "primary");
@@ -193,11 +227,26 @@ describe("checkPrimaryClone", () => {
       git(primary, ["push", "-q", "origin", "HEAD:refs/heads/main"]);
       git(primary, ["fetch", "-q", "origin"]);
       git(primary, ["remote", "set-url", "origin", join(dir, "missing.git")]);
+      const headBefore = git(primary, ["rev-parse", "HEAD"]);
 
+      const now = 1_700_000_000_000;
       assert.deepEqual(
-        checkPrimaryClone(primary, { now: Date.now(), intervalMinutes: 0 }),
+        checkPrimaryClone(primary, { now, intervalMinutes: 0 }),
         [],
       );
+      // Only the stamp, the absence of a throw and an unchanged HEAD are asserted here. Fetching is covered by the real-git property test below.
+      assert.equal(readFileSync(stampPath(primary), "utf8"), `${now}`);
+      assert.equal(git(primary, ["rev-parse", "HEAD"]), headBefore);
+
+      assert.deepEqual(
+        checkPrimaryClone(primary, {
+          now: now + 1_000,
+          intervalMinutes: DEFAULT_INTERVAL_MINUTES,
+        }),
+        [],
+      );
+      assert.equal(readFileSync(stampPath(primary), "utf8"), `${now}`);
+      assert.equal(git(primary, ["rev-parse", "HEAD"]), headBefore);
     }));
 });
 

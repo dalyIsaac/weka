@@ -54,9 +54,10 @@ export function shouldCheck(
   return nowMs - lastCheckMs >= intervalMs;
 }
 
-/** Runs git without ever prompting, so a background check can't stall a command. */
+/** Runs git in `root` with `env`. Callers pass an env from gitEnv, so git never prompts and a background check can't stall a command. */
 function git(
   root: string,
+  env: NodeJS.ProcessEnv,
   args: string[],
   options: { timeout?: number; quiet?: boolean } = {},
 ) {
@@ -66,16 +67,27 @@ function git(
     timeout: options.timeout ?? FETCH_TIMEOUT_MS,
     // No pipes to hold open, so the timeout also applies on Windows.
     stdio: options.quiet ? "ignore" : ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
-    },
+    env,
   });
 }
 
 function succeeded(result: ReturnType<typeof git>): boolean {
   return result.error === undefined && result.status === 0;
+}
+
+/**
+ * The environment for git in `root`. It never prompts. Batch-mode ssh is only
+ * set when the user has no GIT_SSH_COMMAND and no core.sshCommand, so an ssh
+ * setup they chose always wins.
+ */
+function gitEnv(root: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  if (process.env.GIT_SSH_COMMAND) return env;
+  const configured = git(root, env, ["config", "--get", "core.sshCommand"]);
+  const hasSshCommand =
+    succeeded(configured) && configured.stdout.trim() !== "";
+  if (!hasSshCommand) env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
+  return env;
 }
 
 function readStamp(root: string): number | undefined {
@@ -97,8 +109,11 @@ function writeStamp(root: string, nowMs: number): void {
 }
 
 /** The branch origin/HEAD points at, or main or master when those exist on origin. */
-function findDefaultBranch(root: string): string | undefined {
-  const head = git(root, [
+function findDefaultBranch(
+  root: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const head = git(root, env, [
     "symbolic-ref",
     "--short",
     "refs/remotes/origin/HEAD",
@@ -108,7 +123,7 @@ function findDefaultBranch(root: string): string | undefined {
     if (name !== "") return name;
   }
   for (const candidate of ["main", "master"]) {
-    const ref = git(root, [
+    const ref = git(root, env, [
       "show-ref",
       "--verify",
       "--quiet",
@@ -122,17 +137,27 @@ function findDefaultBranch(root: string): string | undefined {
 function readRepoState(
   root: string,
   defaultBranch: string,
+  env: NodeJS.ProcessEnv,
 ): RepoState | undefined {
-  const branchResult = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
+  const branchResult = git(root, env, [
+    "symbolic-ref",
+    "--short",
+    "-q",
+    "HEAD",
+  ]);
   const branch =
     succeeded(branchResult) && branchResult.stdout.trim() !== ""
       ? branchResult.stdout.trim()
       : undefined;
 
-  const status = git(root, ["status", "--porcelain", "--untracked-files=no"]);
+  const status = git(root, env, [
+    "status",
+    "--porcelain",
+    "--untracked-files=no",
+  ]);
   const dirty = succeeded(status) && status.stdout.trim() !== "";
 
-  const counts = git(root, [
+  const counts = git(root, env, [
     "rev-list",
     "--left-right",
     "--count",
@@ -166,18 +191,20 @@ export function checkPrimaryClone(
   options: { now: number; intervalMinutes: number },
 ): string[] {
   try {
-    const remote = git(root, ["remote", "get-url", "origin"]);
+    const env = gitEnv(root);
+    const remote = git(root, env, ["remote", "get-url", "origin"]);
     if (!succeeded(remote)) return [];
 
     const intervalMs = options.intervalMinutes * 60_000;
     if (!shouldCheck(readStamp(root), options.now, intervalMs)) return [];
     writeStamp(root, options.now);
 
-    const defaultBranch = findDefaultBranch(root);
+    const defaultBranch = findDefaultBranch(root, env);
     if (defaultBranch === undefined) return [];
 
     const fetch = git(
       root,
+      env,
       [
         "fetch",
         "--quiet",
@@ -188,7 +215,7 @@ export function checkPrimaryClone(
     );
     if (!succeeded(fetch)) return [];
 
-    const state = readRepoState(root, defaultBranch);
+    const state = readRepoState(root, defaultBranch, env);
     if (state === undefined) return [];
     const decision = decideFastForward(state);
     switch (decision.action) {
@@ -199,6 +226,7 @@ export function checkPrimaryClone(
       case "fast-forward": {
         const merge = git(
           root,
+          env,
           ["merge", "--ff-only", `origin/${defaultBranch}`],
           { quiet: true },
         );

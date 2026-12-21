@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 import {
@@ -56,6 +62,79 @@ export function primaryCloneRoot(root: string): string | undefined {
   return basename(common) === ".git" ? dirname(common) : undefined;
 }
 
+/** True for a URL such as `https://host/o/r` or `git@host:o/r`, false for a local path. */
+function isRemote(location: string): boolean {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(location)) return true;
+  if (/^[A-Za-z]:[\\/]/.test(location)) return false;
+  return /^(?:[^\s/\\:@]+@)?[^\s/\\:]+:/.test(location);
+}
+
+/** A remote URL without cosmetic differences: no trailing slashes or `.git`, lowercase host. */
+function normalizeRemote(url: string): string {
+  const trimmed = url
+    .trim()
+    .replace(/[/\\]+$/, "")
+    .replace(/\.git$/, "")
+    .replace(/[/\\]+$/, "");
+  const withScheme = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)(.*)$/i.exec(trimmed);
+  if (withScheme) {
+    const [, scheme = "", authority = "", rest = ""] = withScheme;
+    const at = authority.lastIndexOf("@");
+    const userInfo = authority.slice(0, at + 1);
+    const host = authority.slice(at + 1).toLowerCase();
+    return `${scheme}${userInfo}${host}${rest}`;
+  }
+  const scp = /^((?:[^@/\\:]+@)?)([^/\\:]+)(:.*)$/.exec(trimmed);
+  if (scp) {
+    const [, userInfo = "", host = "", rest = ""] = scp;
+    return `${userInfo}${host.toLowerCase()}${rest}`;
+  }
+  return trimmed;
+}
+
+/** A local path made absolute against `cwd` with symlinks resolved; case-folded on Windows and macOS. */
+function normalizeLocal(path: string, cwd: string): string {
+  const absolute = resolve(cwd, path.trim());
+  const real = existsSync(absolute) ? realpathSync.native(absolute) : absolute;
+  const caseInsensitive =
+    process.platform === "win32" || process.platform === "darwin";
+  return caseInsensitive ? real.toLowerCase() : real;
+}
+
+/**
+ * The location of a clone's `origin`, as seen from the clone. A relative local
+ * path (git allows `../x`) is relative to the clone's folder, not the cwd; remote
+ * URLs are returned unchanged.
+ */
+export function originLocation(origin: string, cloneRoot: string): string {
+  return isRemote(origin) ? origin : resolve(cloneRoot, origin.trim());
+}
+
+/**
+ * True when two repository locations name the same repository. Trailing
+ * slashes, a trailing `.git` and the case of a remote's host are ignored; local
+ * paths are resolved against `cwd` and compared as real paths. https and ssh
+ * forms of one repository are different locations.
+ */
+export function sameRepository(a: string, b: string, cwd: string): boolean {
+  const key = (location: string): string =>
+    isRemote(location)
+      ? `remote\n${normalizeRemote(location)}`
+      : `local\n${normalizeLocal(location, cwd)}`;
+  return key(a) === key(b);
+}
+
+/** The URL of the `origin` remote of the clone at `dir`, or undefined when it has none. */
+function originUrl(dir: string): string | undefined {
+  const result = spawnSync("git", ["remote", "get-url", "origin"], {
+    cwd: dir,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (result.status !== 0) return undefined;
+  return result.stdout.trim();
+}
+
 function isEmptyDir(path: string): boolean {
   return readdirSync(path).length === 0;
 }
@@ -109,6 +188,15 @@ export function setup(parsed: Parsed, context: Context): RunResult {
       if (isLinkedWorktree(target)) {
         return failure(
           `weka setup: ${target} is a worktree, not a primary clone\n`,
+        );
+      }
+      const origin = originUrl(target);
+      if (
+        origin === undefined ||
+        !sameRepository(originLocation(origin, target), url, context.cwd)
+      ) {
+        return failure(
+          `weka setup: ${target} is a clone of ${origin || "no remote"}, not ${url}. Run 'weka setup' inside it to adopt it, or choose another folder.\n`,
         );
       }
       root = target;

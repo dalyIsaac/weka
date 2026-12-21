@@ -32,16 +32,16 @@ interface Expected {
 /** The command table, as documented. */
 const EXPECTED: Expected[] = [
   { name: "init", args: "", issues: [] },
-  { name: "new", args: BRANCH, issues: [4] },
+  { name: "new", args: BRANCH, issues: [] },
   { name: "up", args: BRANCH, issues: [5] },
   { name: "down", args: BRANCH, issues: [5] },
   { name: "shell", args: BRANCH, issues: [5] },
   { name: "exec", args: `${BRANCH} -- <command>`, issues: [5] },
   { name: "rebuild", args: BRANCH, issues: [5] },
   { name: "code", args: BRANCH, issues: [5] },
-  { name: "rm", aliases: ["remove"], args: BRANCH, issues: [4] },
-  { name: "prune", args: "", issues: [4] },
-  { name: "ls", aliases: ["list"], args: "", issues: [4, 5] },
+  { name: "rm", aliases: ["remove"], args: BRANCH, issues: [5] },
+  { name: "prune", args: "", issues: [] },
+  { name: "ls", aliases: ["list"], args: "", issues: [5] },
   { name: "about", args: "[--laser]", issues: [] },
   { name: "setup", args: "[<url> [<dir>]]", issues: [] },
 ];
@@ -115,7 +115,7 @@ describe("help", () => {
 
 describe("placeholder commands", () => {
   for (const expected of EXPECTED.filter(
-    (c) => c.name !== "init" && c.name !== "setup" && c.name !== "about",
+    (c) => findCommand(c.name)?.handler === undefined,
   )) {
     for (const name of [expected.name, ...(expected.aliases ?? [])]) {
       it(`${name} is not implemented and links its issues`, () => {

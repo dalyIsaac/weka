@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+// src/git.mts spawns git with process.env, so the isolated settings go there too.
+// node --test runs each test file in its own process, so this doesn't leak.
+Object.assign(process.env, isolatedGitEnv());
+
+import { branchExists } from "../src/git.mts";
+import { shortHash } from "../src/names.mts";
+import {
+  createWorktree,
+  isInside,
+  listEntries,
+  pickSlug,
+  pruneCandidates,
+  removeEntry,
+  resolveEntry,
+  type CreateResult,
+} from "../src/worktrees.mts";
+import { isolatedGitEnv } from "./support/git-env.mts";
+import { withTempDir } from "./support/temp.mts";
+
+function run(cwd: string, args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: isolatedGitEnv(),
+  }).trim();
+}
+
+function real(path: string): string {
+  return realpathSync.native(path);
+}
+
+function commitFile(dir: string, name: string): void {
+  writeFileSync(join(dir, name), `${name}\n`);
+  run(dir, ["add", name]);
+  run(dir, ["commit", "-q", "-m", `add ${name}`]);
+}
+
+/** Creates a repository on `branch` with one commit, and no remote. */
+function initRepo(dir: string, branch: string): void {
+  mkdirSync(dir, { recursive: true });
+  run(dir, ["init", "-q"]);
+  run(dir, ["symbolic-ref", "HEAD", `refs/heads/${branch}`]);
+  commitFile(dir, "README.md");
+}
+
+/** Creates a bare `origin` with `main` pushed from a clone, and returns both paths. */
+function cloneWithOrigin(base: string): { origin: string; clone: string } {
+  const origin = join(base, "origin.git");
+  const clone = join(base, "clone");
+  mkdirSync(origin);
+  run(origin, ["init", "--bare", "-q"]);
+  initRepo(clone, "main");
+  run(clone, ["remote", "add", "origin", origin]);
+  run(clone, ["push", "-q", "-u", "origin", "main"]);
+  return { origin, clone };
+}
+
+function created(result: CreateResult): Extract<CreateResult, { ok: true }> {
+  if (!result.ok) throw new Error(result.error);
+  return result;
+}
+
+describe("createWorktree", () => {
+  it("creates a new branch from the default branch", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const worktrees = join(base, "worktrees");
+
+      const result = created(createWorktree(clone, worktrees, "topic"));
+      assert.equal(result.how, "new");
+      assert.equal(result.entry.name, "topic");
+      assert.equal(result.entry.branch, "topic");
+      assert.equal(result.entry.slug, "topic");
+      assert.equal(real(result.entry.path), real(join(worktrees, "topic")));
+      assert.equal(branchExists(clone, "topic"), "local");
+    }));
+
+  it("checks out an existing local branch", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      run(clone, ["branch", "local-only"]);
+
+      const result = created(
+        createWorktree(clone, join(base, "worktrees"), "local-only"),
+      );
+      assert.equal(result.how, "existing-local");
+      assert.equal(result.entry.branch, "local-only");
+    }));
+
+  it("tracks an existing remote branch", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      run(clone, ["push", "-q", "origin", "main:refs/heads/remote-only"]);
+      run(clone, ["fetch", "-q", "origin"]);
+
+      const result = created(
+        createWorktree(clone, join(base, "worktrees"), "remote-only"),
+      );
+      assert.equal(result.how, "existing-remote");
+      assert.equal(branchExists(clone, "remote-only"), "local");
+    }));
+
+  it("turns a branch name with a slash into a folder name with a dash", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const result = created(
+        createWorktree(clone, join(base, "worktrees"), "feature/x"),
+      );
+      assert.equal(result.entry.slug, "feature-x");
+      assert.equal(result.entry.branch, "feature/x");
+      assert.equal(
+        real(result.entry.path),
+        real(join(base, "worktrees", "feature-x")),
+      );
+    }));
+
+  it("appends a hash when the folder name collides case-insensitively", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const worktrees = join(base, "worktrees");
+      created(createWorktree(clone, worktrees, "feature/x"));
+
+      // `@` isn't allowed in a folder name, so this also becomes `feature-x`.
+      const result = created(createWorktree(clone, worktrees, "feature@x"));
+      assert.equal(result.entry.slug, `feature-x-${shortHash("feature@x")}`);
+    }));
+
+  it("refuses a name or slug that is already a worktree", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const worktrees = join(base, "worktrees");
+      created(createWorktree(clone, worktrees, "feature/x"));
+
+      const byName = createWorktree(clone, worktrees, "feature/x");
+      assert.equal(byName.ok, false);
+      assert.match(byName.ok ? "" : byName.error, /already exists/);
+
+      const bySlug = createWorktree(clone, worktrees, "feature-x");
+      assert.equal(bySlug.ok, false);
+      assert.match(bySlug.ok ? "" : bySlug.error, /already exists/);
+    }));
+});
+
+describe("pickSlug", () => {
+  it("keeps the slug when nothing collides, ignoring case", () => {
+    assert.equal(pickSlug("feature/x", ["other"]), "feature-x");
+    assert.equal(
+      pickSlug("Feature/X", ["feature-x"]),
+      `Feature-X-${shortHash("Feature/X")}`,
+    );
+  });
+});
+
+describe("resolveEntry and listEntries", () => {
+  it("lists linked worktrees without the primary clone, and resolves by name or slug", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      created(createWorktree(clone, join(base, "worktrees"), "feature/x"));
+
+      const entries = listEntries(clone);
+      assert.equal(entries.length, 1);
+      assert.equal(resolveEntry(clone, "feature/x")?.slug, "feature-x");
+      assert.equal(resolveEntry(clone, "feature-x")?.name, "feature/x");
+      assert.equal(resolveEntry(clone, "missing"), undefined);
+    }));
+});
+
+describe("removeEntry", () => {
+  it("removes a clean worktree and its merged branch", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const { entry } = created(
+        createWorktree(clone, join(base, "worktrees"), "clean"),
+      );
+
+      const result = removeEntry(clone, entry, {
+        force: false,
+        deleteBranch: true,
+      });
+      assert.deepEqual(result, { ok: true, branchDeleted: true });
+      assert.equal(existsSync(entry.path), false);
+      assert.equal(branchExists(clone, "clean"), "none");
+    }));
+
+  it("refuses a dirty worktree without force, and removes it with force", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const { entry } = created(
+        createWorktree(clone, join(base, "worktrees"), "dirty"),
+      );
+      writeFileSync(join(entry.path, "scratch.txt"), "unsaved\n");
+
+      const refused = removeEntry(clone, entry, {
+        force: false,
+        deleteBranch: false,
+      });
+      assert.equal(refused.ok, false);
+      assert.equal(existsSync(entry.path), true);
+
+      const forced = removeEntry(clone, entry, {
+        force: true,
+        deleteBranch: false,
+      });
+      assert.equal(forced.ok, true);
+      assert.equal(existsSync(entry.path), false);
+    }));
+});
+
+describe("pruneCandidates", () => {
+  it("finds merged and gone-upstream worktrees, and every worktree with all", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const worktrees = join(base, "worktrees");
+
+      // Same commit as main, so it is merged.
+      created(createWorktree(clone, worktrees, "merged-one"));
+
+      // Pushed, then deleted on origin, so its upstream is gone.
+      const gone = created(createWorktree(clone, worktrees, "gone-one"));
+      commitFile(gone.entry.path, "gone.txt");
+      run(gone.entry.path, ["push", "-q", "-u", "origin", "gone-one"]);
+      run(clone, ["push", "-q", "origin", "--delete", "gone-one"]);
+      run(clone, ["fetch", "-q", "--prune", "origin"]);
+
+      // Unpushed and unmerged, so it is only a candidate with all.
+      const open = created(createWorktree(clone, worktrees, "open-one"));
+      commitFile(open.entry.path, "open.txt");
+
+      const names = (all: boolean) =>
+        pruneCandidates(clone, { all })
+          .map((c) => [c.entry.name, c.reason])
+          .toSorted((a, b) => (a[0] ?? "").localeCompare(b[0] ?? ""));
+
+      assert.deepEqual(names(false), [
+        ["gone-one", "gone upstream"],
+        ["merged-one", "merged"],
+      ]);
+      assert.deepEqual(names(true), [
+        ["gone-one", "gone upstream"],
+        ["merged-one", "merged"],
+        ["open-one", "all"],
+      ]);
+    }));
+
+  it("includes detached worktrees only with all", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const path = join(base, "worktrees", "detached");
+      mkdirSync(join(base, "worktrees"), { recursive: true });
+      run(clone, ["worktree", "add", "-q", "--detach", path]);
+
+      assert.deepEqual(pruneCandidates(clone, { all: false }), []);
+      const all = pruneCandidates(clone, { all: true });
+      assert.equal(all.length, 1);
+      assert.equal(all[0]?.entry.name, "detached");
+      assert.equal(all[0]?.reason, "merged");
+    }));
+});
+
+describe("isInside", () => {
+  it("is true for the directory itself and its children, and false for siblings", () => {
+    const dir = join("some", "worktrees");
+    assert.equal(isInside(dir, dir), true);
+    assert.equal(isInside(join(dir, "feature-x"), dir), true);
+    assert.equal(isInside(`${dir}-other`, dir), false);
+    assert.equal(isInside(join(dir, "..", "clone"), dir), false);
+  });
+});

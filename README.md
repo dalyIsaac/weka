@@ -29,15 +29,15 @@ This creates `weka.json` and a local copy of its schema, and sets up editors to 
 
 ## Commands
 
-`weka init`, `weka setup` and `weka about` are the only commands implemented so far.
-The rest are placeholders that print a link to the issue that tracks them and exit with a non-zero code.
+`weka init`, `weka setup`, `weka about`, `weka new`, `weka ls`, `weka rm` and `weka prune` are implemented.
+The dev container commands are placeholders that print a link to the issue that tracks them and exit with a non-zero code.
 
 | Command                    | What it does                                                     |
 | -------------------------- | ---------------------------------------------------------------- |
 | `init`                     | Create `weka.json` and the schema copy                           |
 | `about`                    | Print the logo and version                                       |
 | `setup`                    | Clone or adopt the primary clone and create its worktrees folder |
-| `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees                         |
+| `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees (containers: #5)        |
 | `up`, `down`, `rebuild`    | Start, stop and rebuild a dev container                          |
 | `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container  |
 

@@ -443,3 +443,42 @@ export function drawRemoteUrl(tc: TestCase): string {
   const shownHost = upperHost ? host.toUpperCase() : host;
   return `https://${shownHost}/${path}${gitSuffix ? ".git" : ""}${slashes}`;
 }
+
+/** Pieces that are unsafe in folder, branch or container names. */
+const UNSAFE_WORDS = [
+  "CON",
+  "nul",
+  "COM1.txt",
+  "lpt9.log",
+  "AUX",
+  "",
+  " ",
+  ".",
+  "...",
+  "-",
+  "--",
+  "trailing.",
+  "trailing-",
+  "/",
+  "\\",
+  "a:b",
+  "*?",
+  "x y",
+  "feature/x",
+  "\t",
+  "é",
+  "日本語",
+  "😀",
+];
+
+/** Names that slugify has to make safe: slashes, spaces, dots, unicode, device names, empty-ish text. */
+export function unsafeName(): gs.PrintableGenerator<string> {
+  return gs.composite((tc) => {
+    const count = tc.draw(gs.integers({ minValue: 0, maxValue: 4 }));
+    const separator = tc.draw(gs.sampledFrom(["", " ", ".", "-", "/"]));
+    const parts = Array.from({ length: count }, () =>
+      tc.draw(gs.oneOf(gs.sampledFrom(UNSAFE_WORDS), gs.text({ maxSize: 40 }))),
+    );
+    return parts.join(separator);
+  });
+}

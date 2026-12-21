@@ -1,0 +1,519 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import { isolatedGitEnv } from "../support/git-env.mts";
+import {
+  FIXTURE_REPO,
+  ensureBuilt,
+  makeTempDir,
+  removeDir,
+  runCli,
+  type CliResult,
+} from "./helpers.mts";
+
+/** Every git and weka child process runs with this, so developer git config never applies. */
+function env(): NodeJS.ProcessEnv {
+  return isolatedGitEnv();
+}
+
+/** `git` in `cwd`, with its output trimmed. Throws when git fails. */
+function git(cwd: string, args: readonly string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    env: env(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+/** Runs weka in `cwd` with the isolated environment and optional stdin. */
+function weka(cwd: string, args: readonly string[], input?: string): CliResult {
+  return runCli(cwd, args, env(), input);
+}
+
+interface Fixture {
+  /** The primary clone, on main, with origin set up. */
+  primary: string;
+  /** The bare origin repository. */
+  origin: string;
+  /** Where weka puts worktrees by default: a folder beside the clone. */
+  worktrees: string;
+}
+
+const created: string[] = [];
+
+function track(path: string): string {
+  created.push(path);
+  return path;
+}
+
+/** A fresh clone of the fixture, pushed to a fresh bare origin. The fixture itself is never modified. */
+function freshRepo(): Fixture {
+  const origin = track(makeTempDir("weka-origin-"));
+  git(origin, ["init", "--bare", "-q"]);
+
+  const primary = track(makeTempDir());
+  cpSync(FIXTURE_REPO, primary, { recursive: true });
+  git(primary, ["init", "-q"]);
+  git(primary, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+  git(primary, ["add", "-A"]);
+  git(primary, ["commit", "-q", "-m", "Initial commit"]);
+  git(primary, ["remote", "add", "origin", origin]);
+  git(primary, ["push", "-q", "-u", "origin", "main"]);
+
+  const worktrees = track(`${primary}.worktrees`);
+  return { primary, origin, worktrees };
+}
+
+/** The folder of the worktree that has `branch` checked out, or undefined. */
+function worktreeOf(cwd: string, branch: string): string | undefined {
+  let current: string | undefined;
+  for (const line of git(cwd, ["worktree", "list", "--porcelain"]).split(
+    /\r?\n/,
+  )) {
+    if (line.startsWith("worktree ")) current = line.slice("worktree ".length);
+    if (line === `branch refs/heads/${branch}`) return current;
+  }
+  return undefined;
+}
+
+/** Creates a worktree with `weka new` and returns its folder. */
+function newWorktree(fx: Fixture, name: string): string {
+  const result = weka(fx.primary, ["new", name]);
+  assert.equal(result.status, 0, result.stderr);
+  const path = worktreeOf(fx.primary, name);
+  assert.ok(path, `a worktree for ${name}`);
+  return path;
+}
+
+/** Commits a new file in `dir`. */
+function commitIn(dir: string, name: string): void {
+  writeFileSync(join(dir, `${name}.txt`), name);
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "-m", `Add ${name}`]);
+}
+
+/** Leaves an untracked file in `dir`, so it has uncommitted changes. */
+function makeDirty(dir: string): void {
+  writeFileSync(join(dir, "untracked.txt"), "uncommitted");
+}
+
+/** Whether a file or folder exists. */
+function exists(path: string): boolean {
+  return existsSync(path);
+}
+
+/** The branch names that exist in `repo`. */
+function branches(repo: string): string[] {
+  return git(repo, ["branch", "--format=%(refname:short)"])
+    .split(/\r?\n/)
+    .filter((name) => name !== "");
+}
+
+before(() => {
+  ensureBuilt();
+});
+
+after(() => {
+  for (const path of created) removeDir(path);
+});
+
+describe("weka new", () => {
+  it("creates a new branch from the default branch", () => {
+    const fx = freshRepo();
+    const result = weka(fx.primary, ["new", "feat/one"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /created from main/);
+    assert.match(
+      result.stdout,
+      /Dev container: not created yet \(tracked in #5\)/,
+    );
+    const path = join(fx.worktrees, "feat-one");
+    assert.ok(exists(path), "the folder is feat-one");
+    assert.equal(
+      git(fx.primary, ["rev-parse", "feat/one"]),
+      git(fx.primary, ["rev-parse", "main"]),
+    );
+  });
+
+  it("checks out an existing local branch", () => {
+    const fx = freshRepo();
+    git(fx.primary, ["branch", "local-only"]);
+
+    const result = weka(fx.primary, ["new", "local-only"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /existing local branch/);
+    assert.ok(worktreeOf(fx.primary, "local-only"));
+  });
+
+  it("tracks an existing remote branch", () => {
+    const fx = freshRepo();
+    git(fx.primary, ["push", "-q", "origin", "main:refs/heads/remote-only"]);
+    assert.ok(!branches(fx.primary).includes("remote-only"));
+
+    const result = weka(fx.primary, ["new", "remote-only"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /existing remote branch origin\/remote-only/);
+    const path = worktreeOf(fx.primary, "remote-only");
+    assert.ok(path);
+    assert.equal(
+      git(path, ["rev-parse", "--abbrev-ref", "@{upstream}"]),
+      "origin/remote-only",
+    );
+  });
+
+  it("turns a slash in the name into a dash in the folder", () => {
+    const fx = freshRepo();
+    assert.equal(weka(fx.primary, ["new", "feature/x"]).status, 0);
+    assert.ok(exists(join(fx.worktrees, "feature-x")));
+  });
+
+  it("adds a hash to the folder when its name is taken", () => {
+    const fx = freshRepo();
+    assert.equal(weka(fx.primary, ["new", "feature-x"]).status, 0);
+
+    const result = weka(fx.primary, ["new", "feature/x"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    const path = worktreeOf(fx.primary, "feature/x") ?? "";
+    assert.match(basename(path), /^feature-x-[0-9a-f]{6}$/);
+  });
+
+  it("needs a branch or name", () => {
+    const fx = freshRepo();
+    const result = weka(fx.primary, ["new"]);
+
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /weka new needs a branch or name/);
+  });
+});
+
+describe("weka ls", () => {
+  it("lists the same worktrees as git worktree list", () => {
+    const fx = freshRepo();
+    newWorktree(fx, "alpha");
+    newWorktree(fx, "beta/two");
+
+    const result = weka(fx.primary, ["ls"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    const rows = result.stdout.trimEnd().split(/\r?\n/).slice(1);
+    const listed = git(fx.primary, ["worktree", "list", "--porcelain"])
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("worktree ")).length;
+    assert.equal(rows.length, listed);
+    assert.match(result.stdout, /\(primary\)/);
+    for (const branch of ["alpha", "beta/two", "main"]) {
+      assert.ok(result.stdout.includes(branch), branch);
+    }
+    assert.match(result.stdout, /CONTAINER/);
+    assert.match(result.stdout, /\bnone\b/);
+  });
+
+  it("marks the worktree that contains the current folder", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "alpha");
+
+    const result = weka(path, ["ls"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    const marked = result.stdout
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("*"));
+    assert.equal(marked.length, 1);
+    assert.ok(marked[0]?.includes("alpha"));
+  });
+
+  it("shows a detached worktree as (detached)", () => {
+    const fx = freshRepo();
+    git(fx.primary, [
+      "worktree",
+      "add",
+      "--detach",
+      join(fx.worktrees, "loose"),
+      "main",
+    ]);
+
+    const result = weka(fx.primary, ["ls"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\(detached\)/);
+  });
+});
+
+describe("weka rm", () => {
+  it("refuses a dirty worktree, and --force removes it", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "dirty");
+    makeDirty(path);
+
+    const refused = weka(fx.primary, ["rm", "dirty", "--yes"]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /uncommitted changes/);
+    assert.match(refused.stderr, /--force/);
+    assert.ok(exists(path));
+
+    const forced = weka(fx.primary, ["rm", "dirty", "--force", "--yes"]);
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("refuses a worktree with unpushed commits", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "unpushed");
+    commitIn(path, "local");
+
+    const result = weka(fx.primary, ["rm", "unpushed", "--yes"]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /unpushed commits/);
+    assert.ok(exists(path));
+  });
+
+  it("refuses pushed commits that are not merged into main", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "pushed");
+    commitIn(path, "pushed");
+    git(path, ["push", "-q", "-u", "origin", "pushed"]);
+
+    const result = weka(fx.primary, ["rm", "pushed", "--yes"]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /unmerged commits/);
+    assert.doesNotMatch(result.stderr, /unpushed commits/);
+    assert.ok(exists(path));
+  });
+
+  it("asks, and removes on y", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "asked");
+
+    const result = weka(fx.primary, ["rm", "asked"], "y\n");
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("aborts on n", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "declined");
+
+    const result = weka(fx.primary, ["rm", "declined"], "n\n");
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Aborted/);
+    assert.ok(exists(path));
+  });
+
+  it("skips the prompt with --yes", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "yes-flag");
+
+    const result = weka(fx.primary, ["rm", "yes-flag", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("still asks with --force alone", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "force-asks");
+    makeDirty(path);
+
+    const result = weka(fx.primary, ["rm", "force-asks", "--force"], "n\n");
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Aborted/);
+    assert.ok(exists(path));
+  });
+
+  it("keeps the branch unless --delete-branch is given", () => {
+    const fx = freshRepo();
+    newWorktree(fx, "kept");
+    assert.equal(weka(fx.primary, ["rm", "kept", "--yes"]).status, 0);
+    assert.ok(branches(fx.primary).includes("kept"));
+
+    newWorktree(fx, "gone");
+    const result = weka(fx.primary, ["rm", "gone", "--yes", "--delete-branch"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!branches(fx.primary).includes("gone"));
+  });
+
+  it("refuses the worktree the current folder is in", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "here");
+
+    const result = weka(path, ["rm", "here", "--yes"]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /cd out/);
+    assert.ok(exists(path));
+  });
+
+  it("accepts the branch name or the folder name", () => {
+    const fx = freshRepo();
+    const byBranch = newWorktree(fx, "feat/orig");
+    const bySlug = newWorktree(fx, "feat/slug-test");
+
+    assert.equal(weka(fx.primary, ["rm", "feat/orig", "--yes"]).status, 0);
+    assert.equal(weka(fx.primary, ["rm", "feat-slug-test", "--yes"]).status, 0);
+    assert.ok(!exists(byBranch));
+    assert.ok(!exists(bySlug));
+  });
+
+  it("refuses the primary clone and unknown names", () => {
+    const fx = freshRepo();
+
+    const primary = weka(fx.primary, ["rm", "main", "--yes"]);
+    assert.equal(primary.status, 1);
+    assert.match(primary.stderr, /primary clone/);
+
+    const unknown = weka(fx.primary, ["rm", "nope", "--yes"]);
+    assert.equal(unknown.status, 1);
+    assert.match(unknown.stderr, /no worktree named nope/);
+  });
+});
+
+describe("weka prune", () => {
+  it("removes a worktree whose branch is merged, and its branch", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "merged");
+
+    const result = weka(fx.primary, ["prune", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path));
+    assert.ok(!branches(fx.primary).includes("merged"));
+  });
+
+  it("removes a merged branch whose upstream was deleted", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "shipped");
+    commitIn(path, "shipped");
+    git(path, ["push", "-q", "-u", "origin", "shipped"]);
+    git(fx.primary, [
+      "merge",
+      "--no-ff",
+      "-q",
+      "-m",
+      "Merge shipped",
+      "shipped",
+    ]);
+    git(fx.primary, ["push", "-q", "origin", "main"]);
+    git(fx.primary, ["push", "-q", "origin", "--delete", "shipped"]);
+
+    const result = weka(fx.primary, ["prune", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("skips an unmerged branch whose upstream is gone, unless --force", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "abandoned");
+    commitIn(path, "abandoned");
+    git(path, ["push", "-q", "-u", "origin", "abandoned"]);
+    git(fx.primary, ["push", "-q", "origin", "--delete", "abandoned"]);
+
+    const skipped = weka(fx.primary, ["prune", "--yes"]);
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.match(skipped.stdout, /Skipped/);
+    assert.match(skipped.stdout, /unmerged commits/);
+    assert.ok(exists(path));
+
+    const forced = weka(fx.primary, ["prune", "--yes", "--force"]);
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("considers unmerged worktrees only with --all", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "keep");
+    commitIn(path, "keep");
+    git(path, ["push", "-q", "-u", "origin", "keep"]);
+
+    const plain = weka(fx.primary, ["prune", "--dry-run"]);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.stdout, /Nothing to prune/);
+
+    const all = weka(fx.primary, ["prune", "--dry-run", "--all"]);
+    assert.equal(all.status, 0, all.stderr);
+    assert.match(all.stdout, /keep/);
+    assert.match(all.stdout, /unmerged commits/);
+    assert.ok(exists(path));
+
+    const forced = weka(fx.primary, ["prune", "--all", "--force", "--yes"]);
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("changes nothing with --dry-run", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "planned");
+
+    const result = weka(fx.primary, ["prune", "--dry-run"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Would remove/);
+    assert.match(result.stdout, /planned/);
+    assert.ok(exists(path));
+    assert.ok(branches(fx.primary).includes("planned"));
+  });
+
+  it("skips a dirty worktree unless --force is given", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "messy");
+    makeDirty(path);
+
+    const skipped = weka(fx.primary, ["prune", "--yes"]);
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.match(skipped.stdout, /uncommitted changes/);
+    assert.ok(exists(path));
+
+    const forced = weka(fx.primary, ["prune", "--yes", "--force"]);
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("asks once for the whole batch", () => {
+    const fx = freshRepo();
+    const one = newWorktree(fx, "batch-one");
+    const two = newWorktree(fx, "batch-two");
+
+    const declined = weka(fx.primary, ["prune"], "n\n");
+    assert.equal(declined.status, 1);
+    assert.match(declined.stderr, /Aborted/);
+    assert.ok(exists(one) && exists(two));
+
+    const accepted = weka(fx.primary, ["prune"], "y\n");
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.ok(!exists(one) && !exists(two));
+  });
+
+  it("skips the worktree the current folder is in", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "current");
+
+    const result = weka(path, ["prune", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /worktree you are in/);
+    assert.ok(exists(path));
+  });
+
+  it("reports nothing to prune", () => {
+    const fx = freshRepo();
+
+    const result = weka(fx.primary, ["prune", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Nothing to prune/);
+  });
+});

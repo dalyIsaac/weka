@@ -23,7 +23,7 @@ weka
 │   │   └── --delete-branch                 Also delete the branch
 │   │
 │   └── prune                               Remove worktrees whose branches are merged or gone upstream
-│       ├── --all                           Cover every worktree
+│       ├── --all                           Also consider worktrees that aren't merged or gone upstream (never the default branch's worktree)
 │       ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
 │       ├── --dry-run                       List what would be removed and change nothing
 │       ├── --yes                           Don't ask for confirmation
@@ -93,6 +93,7 @@ Pass `--yes` to skip the question.
 Answering anything but `y` or `yes` aborts.
 
 The branch is kept unless you pass `--delete-branch`.
+If the worktree is removed but its branch can't be deleted, `weka rm` says so and exits with a non-zero code.
 
 ## prune
 
@@ -107,7 +108,7 @@ If the fetch fails, it warns and continues with the state it has.
 Each worktree it removes also has its branch deleted.
 
 - `--at-default` also removes worktrees whose branch tip is the same commit as the default branch's tip.
-- `--all` also considers worktrees that aren't merged or gone upstream, such as an unmerged branch with nothing unpushed.
+- `--all` also considers worktrees that aren't merged or gone upstream (never the default branch's worktree), such as an unmerged branch with nothing unpushed.
 - `--dry-run` lists what would be removed and what would be skipped, and changes nothing.
 - `--yes` skips the one confirmation for the whole batch.
 - `--force` removes worktrees that have uncommitted, unpushed or unmerged work.

@@ -131,6 +131,32 @@ describe("createWorktree", () => {
       assert.equal(result.entry.slug, `feature-x-${shortHash("feature@x")}`);
     }));
 
+  it("gives a folder that is already in the worktrees folder a hashed name", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const worktrees = join(base, "worktrees");
+      // A leftover folder that git doesn't know about.
+      mkdirSync(join(worktrees, "feature-x"), { recursive: true });
+
+      const result = created(createWorktree(clone, worktrees, "feature/x"));
+      assert.equal(result.entry.slug, `feature-x-${shortHash("feature/x")}`);
+      assert.equal(
+        real(result.entry.path),
+        real(join(worktrees, `feature-x-${shortHash("feature/x")}`)),
+      );
+    }));
+
+  it("gives a file in the worktrees folder a hashed name too", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const worktrees = join(base, "worktrees");
+      mkdirSync(worktrees, { recursive: true });
+      writeFileSync(join(worktrees, "topic"), "leftover\n");
+
+      const result = created(createWorktree(clone, worktrees, "topic"));
+      assert.equal(result.entry.slug, `topic-${shortHash("topic")}`);
+    }));
+
   it("refuses a name that is already a worktree", () =>
     withTempDir((base) => {
       const { clone } = cloneWithOrigin(base);
@@ -216,9 +242,35 @@ describe("removeEntry", () => {
         force: false,
         deleteBranch: true,
       });
-      assert.deepEqual(result, { ok: true, branchDeleted: true });
+      assert.deepEqual(result, {
+        ok: true,
+        worktreeRemoved: true,
+        branchDeleted: true,
+      });
       assert.equal(existsSync(entry.path), false);
       assert.equal(branchExists(clone, "clean"), "none");
+    }));
+
+  it("reports the worktree as removed when its branch can't be deleted", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const { entry } = created(
+        createWorktree(clone, join(base, "worktrees"), "stuck"),
+      );
+      // A second worktree on the same branch, which git allows with --force,
+      // makes git refuse to delete the branch.
+      run(clone, ["worktree", "add", "--force", join(base, "second"), "stuck"]);
+
+      const result = removeEntry(clone, entry, {
+        force: false,
+        deleteBranch: true,
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.worktreeRemoved, true);
+      assert.equal(result.branchDeleted, false);
+      assert.equal(existsSync(entry.path), false);
+      assert.match(result.error ?? "", /couldn't delete branch stuck: /);
+      assert.equal(branchExists(clone, "stuck"), "local");
     }));
 
   it("refuses a dirty worktree without force, and removes it with force", () =>

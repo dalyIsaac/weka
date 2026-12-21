@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -66,6 +66,39 @@ function freshRepo(): Fixture {
   const { origin, clone: primary } = template.cloneTemplate(dir);
   const worktrees = `${primary}.worktrees`;
   return { primary, origin, worktrees };
+}
+
+/**
+ * A fresh repository whose primary clone folder is called `name`, so that
+ * `weka new name` has a worktree that shares the primary clone's folder name.
+ */
+function freshRepoNamed(name: string): Fixture {
+  const dir = track(makeTempDir());
+  const { origin, clone } = template.cloneTemplate(dir);
+  const primary = join(dir, name);
+  renameSync(clone, primary);
+  return { primary, origin, worktrees: `${primary}.worktrees` };
+}
+
+/**
+ * Makes `name` a worktree whose commit is in origin's main, while local main is
+ * behind it and another branch is checked out in the primary clone. The branch
+ * has no upstream, so only the default branch says it is merged.
+ */
+function mergedIntoOriginOnly(fx: Fixture, name: string): string {
+  const path = newWorktree(fx, name);
+  commitIn(path, name);
+  const next = git(path, [
+    "commit-tree",
+    "HEAD^{tree}",
+    "-p",
+    "HEAD",
+    "-m",
+    "After",
+  ]);
+  git(path, ["push", "-q", "origin", `${next}:refs/heads/main`]);
+  git(fx.primary, ["switch", "-q", "-c", "other"]);
+  return path;
 }
 
 /** The folder of the worktree that has `branch` checked out, or undefined. */
@@ -412,6 +445,53 @@ describe("weka rm", () => {
     assert.ok(!exists(bySlug));
   });
 
+  it("removes a worktree named like the primary clone's folder", () => {
+    const fx = freshRepoNamed("widget");
+    const path = newWorktree(fx, "widget");
+
+    const result = weka(fx.primary, ["rm", "widget", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Removed worktree/);
+    assert.ok(!exists(path));
+    assert.ok(branches(fx.primary).includes("widget"));
+  });
+
+  it("refuses the primary clone by branch or folder when no worktree matches", () => {
+    const fx = freshRepoNamed("widget");
+
+    const byBranch = weka(fx.primary, ["rm", "main", "--yes"]);
+    assert.equal(byBranch.status, 1);
+    assert.match(
+      byBranch.stderr,
+      /main is the primary clone, which weka won't remove/,
+    );
+
+    const byFolder = weka(fx.primary, ["rm", "widget", "--yes"]);
+    assert.equal(byFolder.status, 1);
+    assert.match(
+      byFolder.stderr,
+      /widget is the primary clone, which weka won't remove/,
+    );
+  });
+
+  it("removes a branch merged into origin's default branch, when the primary clone is behind", () => {
+    const fx = freshRepo();
+    const path = mergedIntoOriginOnly(fx, "shipped");
+
+    const result = weka(fx.primary, [
+      "rm",
+      "shipped",
+      "--yes",
+      "--delete-branch",
+    ]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Deleted branch shipped/);
+    assert.ok(!exists(path));
+    assert.ok(!branches(fx.primary).includes("shipped"));
+  });
+
   it("refuses the primary clone and unknown names", () => {
     const fx = freshRepo();
 
@@ -426,6 +506,18 @@ describe("weka rm", () => {
 });
 
 describe("weka prune", () => {
+  it("removes a worktree merged into origin's default branch when the primary clone is behind", () => {
+    const fx = freshRepo();
+    const path = mergedIntoOriginOnly(fx, "shipped");
+
+    const result = weka(fx.primary, ["prune", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Pruned 1 of 1 worktrees/);
+    assert.ok(!exists(path));
+    assert.ok(!branches(fx.primary).includes("shipped"));
+  });
+
   it("removes a worktree whose branch is merged, and its branch", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "merged");

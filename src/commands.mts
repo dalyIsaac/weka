@@ -148,7 +148,8 @@ export const COMMANDS: readonly Command[] = [
     summary: "Remove worktrees whose branches are merged or gone upstream",
     maxPositionals: 0,
     flags: {
-      "--all": "Also consider worktrees that aren't merged or gone upstream",
+      "--all":
+        "Also consider worktrees that aren't merged or gone upstream (never the default branch's worktree)",
       "--at-default":
         "Also prune worktrees whose branch is at the default branch's tip",
       "--dry-run": "List what would be removed and skipped, and change nothing",

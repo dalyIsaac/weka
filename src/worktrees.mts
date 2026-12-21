@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -41,9 +41,13 @@ export interface RemovalDecision {
 }
 
 export interface RemoveResult {
+  /** Whether everything was removed: the worktree, its branch when asked, and git's worktree data. */
   ok: boolean;
-  error?: string;
+  /** Whether the worktree itself was removed. It can be true even when `ok` is false. */
+  worktreeRemoved: boolean;
   branchDeleted: boolean;
+  /** Why it failed. After the worktree was removed, it says what is left undone. */
+  error?: string;
 }
 
 export interface PruneCandidate {
@@ -103,6 +107,15 @@ export function resolveEntry(repo: string, input: string): Entry | undefined {
   return entries.find((entry) => entry === match);
 }
 
+/** The names of the files and folders in `dir`. Empty when `dir` doesn't exist. */
+function folderNames(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Creates a worktree for `input`. An existing local branch is checked out,
  * an existing remote branch is tracked, and otherwise a new branch is made
@@ -120,6 +133,11 @@ export function createWorktree(
   if (existing.some((entry) => entry.name === input)) {
     return { ok: false, error: `${input} already exists` };
   }
+  // Anything in the worktrees folder takes its name, even if git doesn't know it.
+  const taken = [
+    ...existing.map((entry) => entry.slug),
+    ...folderNames(worktreesDir),
+  ];
 
   const location = branchExists(repo, input);
   const mode: AddWorktreeMode =
@@ -129,13 +147,7 @@ export function createWorktree(
         ? "existing-remote"
         : "new";
   const branch = input;
-  const path = join(
-    worktreesDir,
-    pickSlug(
-      input,
-      existing.map((e) => e.slug),
-    ),
-  );
+  const path = join(worktreesDir, pickSlug(input, taken));
 
   try {
     mkdirSync(worktreesDir, { recursive: true });
@@ -177,7 +189,11 @@ export function decideRemoval(
 
 /**
  * Removes the worktree, then optionally its branch, then the worktree's
- * administrative data. The branch is removed even when git refuses to delete it.
+ * administrative data. The caller must have checked removal with decideRemoval
+ * first: the branch is then deleted with `-D`, because git's `-d` compares
+ * against the upstream or the primary clone's HEAD, not the default branch weka
+ * used. A failure after the worktree is removed is reported with
+ * `worktreeRemoved` set, so the caller can say the worktree is gone.
  */
 export function removeEntry(
   repo: string,
@@ -186,23 +202,32 @@ export function removeEntry(
 ): RemoveResult {
   const removed = removeWorktree(repo, entry.path, options.force);
   if (!removed.ok) {
-    return { ok: false, error: removed.stderr, branchDeleted: false };
+    return {
+      ok: false,
+      worktreeRemoved: false,
+      error: removed.stderr,
+      branchDeleted: false,
+    };
   }
 
   let branchDeleted = false;
   let error: string | undefined;
   if (options.deleteBranch && entry.branch !== undefined) {
-    const deleted = deleteBranch(repo, entry.branch, options.force);
+    const deleted = deleteBranch(repo, entry.branch, true);
     branchDeleted = deleted.ok;
-    if (!deleted.ok) error = deleted.stderr;
+    if (!deleted.ok) {
+      error = `couldn't delete branch ${entry.branch}: ${deleted.stderr}`;
+    }
   }
 
   const pruned = pruneWorktreeMetadata(repo);
-  if (!pruned.ok && error === undefined) error = pruned.stderr;
+  if (!pruned.ok && error === undefined) {
+    error = `couldn't clean up git's worktree data: ${pruned.stderr}`;
+  }
 
   return error === undefined
-    ? { ok: true, branchDeleted }
-    : { ok: false, error, branchDeleted };
+    ? { ok: true, worktreeRemoved: true, branchDeleted }
+    : { ok: false, worktreeRemoved: true, branchDeleted, error };
 }
 
 /** The state of a detached worktree, judged by its commit alone, relative to `base`. */

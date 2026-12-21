@@ -190,17 +190,20 @@ export function removeWorktreeCommand(
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
 
-    const primary = primaryInfo(repo.primary);
-    if (
-      primary !== undefined &&
-      (primary.branch === input || basename(primary.path) === input)
-    ) {
-      return fail(
-        `weka rm: ${input} is the primary clone, which weka won't remove`,
-      );
-    }
+    // A managed worktree wins, even when its name matches the primary clone's.
     const entry = resolveEntry(repo.primary, input);
-    if (entry === undefined) return fail(`weka rm: no worktree named ${input}`);
+    if (entry === undefined) {
+      const primary = primaryInfo(repo.primary);
+      if (
+        primary !== undefined &&
+        (primary.branch === input || basename(primary.path) === input)
+      ) {
+        return fail(
+          `weka rm: ${input} is the primary clone, which weka won't remove`,
+        );
+      }
+      return fail(`weka rm: no worktree named ${input}`);
+    }
 
     if (isInside(repo.cwd, entry.path)) {
       return fail(
@@ -234,9 +237,14 @@ export function removeWorktreeCommand(
     }
 
     const removed = removeEntry(repo.primary, entry, { force, deleteBranch });
-    if (!removed.ok) {
+    if (!removed.ok && !removed.worktreeRemoved) {
       return fail(
         `weka rm: ${removed.error ?? "couldn't remove the worktree"}`,
+      );
+    }
+    if (!removed.ok) {
+      return fail(
+        `Removed worktree ${entry.path}, but ${removed.error ?? "something was left undone"}`,
       );
     }
     let stdout = `Removed worktree ${entry.path}\n`;
@@ -320,20 +328,25 @@ export function pruneWorktrees(parsed: Parsed, context: Context): RunResult {
     }
 
     let stdout = "";
+    let pruned = 0;
     let failures = 0;
     for (const { entry, reason } of removable) {
       const removed = removeEntry(repo.primary, entry, {
         force,
         deleteBranch: true,
       });
+      if (removed.worktreeRemoved) pruned++;
       if (removed.ok) {
         stdout += `Removed ${entry.name} (${reason}): ${entry.path}\n`;
       } else {
         failures++;
-        stderr += `weka prune: couldn't remove ${entry.name}: ${removed.error ?? "unknown error"}\n`;
+        const error = removed.error ?? "unknown error";
+        stderr += removed.worktreeRemoved
+          ? `weka prune: Removed worktree ${entry.path}, but ${error}\n`
+          : `weka prune: couldn't remove ${entry.name}: ${error}\n`;
       }
     }
-    stdout += `Pruned ${removable.length - failures} of ${removable.length} worktrees.\n${skippedNote}`;
+    stdout += `Pruned ${pruned} of ${removable.length} worktrees.\n${skippedNote}`;
     return { exitCode: failures > 0 ? 1 : 0, stdout, stderr };
   } catch (error) {
     return fail(`weka prune: ${errorMessage(error)}`);

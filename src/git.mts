@@ -1,0 +1,246 @@
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+
+/** The outcome of a git command. `stdout` and `stderr` are trimmed. */
+export interface GitResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+export interface WorktreeInfo {
+  /** The absolute path of the worktree. */
+  path: string;
+  head: string;
+  /** The short branch name, or undefined when the worktree is detached. */
+  branch: string | undefined;
+  bare: boolean;
+  prunable: boolean;
+}
+
+export interface BranchState {
+  /** Uncommitted or untracked files in the worktree. */
+  dirty: boolean;
+  /** Commits that aren't on the branch's upstream (or, without one, that aren't merged). */
+  unpushed: boolean;
+  /** Commits that aren't reachable from the default branch. */
+  unmerged: boolean;
+  mergedIntoDefault: boolean;
+  /** The branch's upstream has been deleted on the remote. */
+  goneUpstream: boolean;
+}
+
+export type BranchLocation = "local" | "remote" | "none";
+
+export type AddWorktreeMode = "existing-local" | "existing-remote" | "new";
+
+/**
+ * Runs `git <args>` in `cwd`. Never throws: a failure to start git is reported
+ * as `ok: false` with the error message in `stderr`.
+ */
+export function git(cwd: string, args: readonly string[]): GitResult {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+  if (result.error !== undefined) {
+    return { ok: false, stdout: "", stderr: result.error.message };
+  }
+  return {
+    ok: result.status === 0,
+    stdout: (result.stdout ?? "").trim(),
+    stderr: (result.stderr ?? "").trim(),
+  };
+}
+
+function refExists(repo: string, ref: string): boolean {
+  return git(repo, ["show-ref", "--verify", "--quiet", ref]).ok;
+}
+
+/**
+ * The repository's default branch: origin/HEAD if set, else init.defaultBranch
+ * when that branch exists locally, else `main` or `master` if either exists,
+ * else the current branch.
+ */
+export function defaultBranch(repo: string): string {
+  const originHead = git(repo, [
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD",
+  ]);
+  if (originHead.ok && originHead.stdout !== "") {
+    return originHead.stdout.replace(/^origin\//, "");
+  }
+
+  const configured = git(repo, ["config", "init.defaultBranch"]).stdout;
+  if (configured !== "" && refExists(repo, `refs/heads/${configured}`)) {
+    return configured;
+  }
+  for (const name of ["main", "master"]) {
+    if (refExists(repo, `refs/heads/${name}`)) return name;
+  }
+  return git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout;
+}
+
+/** The worktrees of the repository at `repo`; the first is the primary clone. Empty when git fails. */
+export function listWorktrees(repo: string): WorktreeInfo[] {
+  const result = git(repo, ["worktree", "list", "--porcelain"]);
+  if (!result.ok) return [];
+
+  const worktrees: WorktreeInfo[] = [];
+  let current: WorktreeInfo | undefined;
+  for (const line of result.stdout.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) {
+      current = {
+        path: resolve(line.slice("worktree ".length)),
+        head: "",
+        branch: undefined,
+        bare: false,
+        prunable: false,
+      };
+      worktrees.push(current);
+    } else if (current === undefined) {
+      continue;
+    } else if (line.startsWith("HEAD ")) {
+      current.head = line.slice("HEAD ".length);
+    } else if (line.startsWith("branch ")) {
+      current.branch = line
+        .slice("branch ".length)
+        .replace(/^refs\/heads\//, "");
+    } else if (line === "bare") {
+      current.bare = true;
+    } else if (line.startsWith("prunable")) {
+      current.prunable = true;
+    }
+  }
+  return worktrees;
+}
+
+/** Whether `name` is a local branch, a remote-tracking branch on origin, or neither. */
+export function branchExists(repo: string, name: string): BranchLocation {
+  if (refExists(repo, `refs/heads/${name}`)) return "local";
+  if (refExists(repo, `refs/remotes/origin/${name}`)) return "remote";
+  return "none";
+}
+
+/** Fetches and prunes from origin. Succeeds without doing anything when there is no origin. */
+export function fetchPrune(repo: string): { ok: boolean; stderr: string } {
+  if (!git(repo, ["remote", "get-url", "origin"]).ok) {
+    return { ok: true, stderr: "" };
+  }
+  const result = git(repo, ["fetch", "--prune", "origin"]);
+  return { ok: result.ok, stderr: result.stderr };
+}
+
+/**
+ * Adds a worktree at `path` for `branch`. `new` creates the branch from `base`
+ * (default: the default branch), preferring `origin/<base>` when it exists.
+ */
+export function addWorktree(
+  repo: string,
+  path: string,
+  branch: string,
+  mode: AddWorktreeMode,
+  base?: string,
+): { ok: boolean; stderr: string } {
+  const target = resolve(repo, path);
+  let args: string[];
+  if (mode === "existing-local") {
+    args = ["worktree", "add", target, branch];
+  } else if (mode === "existing-remote") {
+    args = [
+      "worktree",
+      "add",
+      "--track",
+      "-b",
+      branch,
+      target,
+      `origin/${branch}`,
+    ];
+  } else {
+    const start = base ?? defaultBranch(repo);
+    const commit = refExists(repo, `refs/remotes/origin/${start}`)
+      ? `origin/${start}`
+      : start;
+    args = ["worktree", "add", "--no-track", "-b", branch, target, commit];
+  }
+  const result = git(repo, args);
+  return { ok: result.ok, stderr: result.stderr };
+}
+
+/** Removes the worktree at `path`. `force` also removes one with local changes. */
+export function removeWorktree(
+  repo: string,
+  path: string,
+  force: boolean,
+): { ok: boolean; stderr: string } {
+  const args = ["worktree", "remove"];
+  if (force) args.push("--force");
+  args.push(path);
+  const result = git(repo, args);
+  return { ok: result.ok, stderr: result.stderr };
+}
+
+/** Deletes a local branch: `-d` by default, `-D` when `force` is set. */
+export function deleteBranch(
+  repo: string,
+  branch: string,
+  force: boolean,
+): { ok: boolean; stderr: string } {
+  const result = git(repo, ["branch", force ? "-D" : "-d", branch]);
+  return { ok: result.ok, stderr: result.stderr };
+}
+
+/** Removes administrative data for worktrees whose folders no longer exist. */
+export function pruneWorktreeMetadata(repo: string): {
+  ok: boolean;
+  stderr: string;
+} {
+  const result = git(repo, ["worktree", "prune"]);
+  return { ok: result.ok, stderr: result.stderr };
+}
+
+/** The state of `branch`, checked out at `worktreePath`, relative to the default branch and its upstream. */
+export function branchState(
+  repo: string,
+  worktreePath: string,
+  branch: string,
+): BranchState {
+  const dirty = git(worktreePath, ["status", "--porcelain"]).stdout !== "";
+
+  const current = defaultBranch(repo);
+  const defaultRef = refExists(repo, `refs/remotes/origin/${current}`)
+    ? `refs/remotes/origin/${current}`
+    : `refs/heads/${current}`;
+  const mergedIntoDefault = git(repo, [
+    "merge-base",
+    "--is-ancestor",
+    `refs/heads/${branch}`,
+    defaultRef,
+  ]).ok;
+  const unmerged = !mergedIntoDefault;
+
+  const goneUpstream = git(repo, [
+    "for-each-ref",
+    "--format=%(upstream:track)",
+    `refs/heads/${branch}`,
+  ]).stdout.includes("[gone]");
+
+  // A gone upstream has nothing to compare against, so it counts as no upstream.
+  const upstream = goneUpstream
+    ? undefined
+    : git(repo, ["rev-parse", "--abbrev-ref", `${branch}@{upstream}`]);
+  let unpushed = unmerged;
+  if (upstream?.ok) {
+    const ahead = git(repo, [
+      "rev-list",
+      "--count",
+      `${upstream.stdout}..refs/heads/${branch}`,
+    ]);
+    unpushed = !ahead.ok || Number(ahead.stdout) > 0;
+  }
+
+  return { dirty, unpushed, unmerged, mergedIntoDefault, goneUpstream };
+}

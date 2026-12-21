@@ -22,19 +22,21 @@ Node runs them directly by stripping the types, so you don't need a build step d
 Because of that, source code may only use [erasable TypeScript syntax](https://nodejs.org/api/typescript.html#type-stripping): no `enum`, no `namespace` and no parameter properties.
 The `erasableSyntaxOnly` compiler option enforces this.
 
-| Command                | What it does                                                            |
-| ---------------------- | ----------------------------------------------------------------------- |
-| `npm start -- ...`     | Run the CLI from source                                                 |
-| `npm test`             | Build, then run all tests (unit, Hegel and end-to-end) with `node:test` |
-| `npm run test:e2e`     | Run only the end-to-end tests. They rebuild `dist/` when it is stale    |
-| `npm run typecheck`    | Type-check with `tsc`                                                   |
-| `npm run lint`         | Lint with oxlint and check formatting with oxfmt                        |
-| `npm run format`       | Format all files with oxfmt                                             |
-| `npm run build`        | Compile to `dist/` (runs automatically on pack)                         |
-| `npm run schema`       | Regenerate `schema.json` from `src/config.mts` and `schemas/`           |
-| `npm run schema:check` | Fail if `schema.json` is out of date                                    |
+| Command                 | What it does                                                            |
+| ----------------------- | ----------------------------------------------------------------------- |
+| `npm start -- ...`      | Run the CLI from source                                                 |
+| `npm test`              | Build, then run all tests (unit, Hegel and end-to-end) with `node:test` |
+| `npm run test:e2e`      | Run only the end-to-end tests. They rebuild `dist/` when it is stale    |
+| `npm run test:coverage` | Run all tests with coverage of `src/`; writes `coverage/lcov.info`      |
+| `npm run typecheck`     | Type-check with `tsc`                                                   |
+| `npm run lint`          | Lint with oxlint and check formatting with oxfmt                        |
+| `npm run format`        | Format all files with oxfmt                                             |
+| `npm run build`         | Compile to `dist/` (runs automatically on pack)                         |
+| `npm run schema`        | Regenerate `schema.json` from `src/config.mts` and `schemas/`           |
+| `npm run schema:check`  | Fail if `schema.json` is out of date                                    |
 
 CI runs the type check, the linter, the schema check and the tests on every pull request.
+A separate job runs the tests with coverage, shows the table in the job summary and uploads `coverage/lcov.info` as an artifact.
 The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current LTS.
 
 ## Testing

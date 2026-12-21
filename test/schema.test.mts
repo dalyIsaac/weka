@@ -23,11 +23,13 @@ import { getVersion } from "../src/index.mts";
 import {
   MUTATIONS,
   REJECTED_DEVCONTAINER_KEYS,
+  drawConflictingRunArgs,
   drawDevcontainer,
   drawInvalidPortName,
   editedWekaConfig,
   mutateConfig,
   portName,
+  drawRunArgs,
   portNumber,
   semverVersion,
   wekaConfig,
@@ -219,6 +221,63 @@ describe("devcontainer section in the embedded schema", () => {
         );
       },
       { testCases: 100 },
+    );
+  });
+
+  it("accepts and rejects the runArgs and containerEnv weka owns exactly as the validator does", () => {
+    hegel.test(
+      (tc) => {
+        const devcontainer = tc.draw(gs.composite(drawDevcontainer));
+        const conflicting = tc.draw(gs.booleans());
+        if (conflicting && tc.draw(gs.booleans())) {
+          devcontainer["runArgs"] = tc.draw(
+            gs.composite(drawConflictingRunArgs),
+          );
+        } else if (conflicting) {
+          devcontainer["containerEnv"] = {
+            WEKA_PORT_WEB: "1",
+            ...(tc.draw(gs.booleans()) ? { WEKA_HOST_PORT_WEB: "2" } : {}),
+          };
+        } else if (tc.draw(gs.booleans())) {
+          devcontainer["runArgs"] = tc.draw(gs.composite(drawRunArgs));
+        }
+        const value = { minimumVersion: "0.1.0", devcontainer };
+        const json = JSON.stringify(value);
+        assert.equal(parseConfigValue(value).ok, !conflicting, json);
+        assert.equal(schemaAccepts(value), !conflicting, json);
+      },
+      { testCases: 200 },
+    );
+  });
+
+  it("rejects each runArgs token and containerEnv key weka owns", () => {
+    for (const runArgs of [
+      ["--name=x"],
+      ["-P"],
+      ["--publish-all"],
+      ["-p3000:3000"],
+      ["--label", "weka.repo=x"],
+      ["-lweka.worktree=x"],
+    ]) {
+      assert.equal(
+        devcontainerPlain({ image: "x", runArgs }),
+        false,
+        JSON.stringify(runArgs),
+      );
+    }
+    assert.equal(
+      devcontainerPlain({
+        image: "x",
+        containerEnv: { WEKA_HOST_PORT_WEB: "1" },
+      }),
+      false,
+    );
+    assert.equal(
+      devcontainerPlain({
+        image: "x",
+        runArgs: ["--label", "team=core", "-lweka.other=1"],
+      }),
+      true,
     );
   });
 

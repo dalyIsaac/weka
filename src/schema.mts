@@ -4,7 +4,9 @@ import { z } from "zod";
 
 import {
   LOCAL_SCHEMA_PATH,
+  OWNED_RUN_ARGS,
   UNSUPPORTED_DEVCONTAINER_PROPERTIES,
+  WEKA_PORT_ENV_PATTERN,
   configSchema,
 } from "./config.mts";
 
@@ -83,7 +85,7 @@ export function buildSchema(version: string, devcontainerSchema: Json): Json {
     $defs: {
       devcontainer: embedDevcontainer({
         ...devcontainerRoot,
-        definitions: removeUnsupported(definitions ?? {}),
+        definitions: constrainOwnedFields(removeUnsupported(definitions ?? {})),
       }),
     },
   };
@@ -118,6 +120,60 @@ function removeUnsupported(definitions: unknown): unknown {
         `'${key}' isn't in the devcontainer schema; update UNSUPPORTED_DEVCONTAINER_PROPERTIES`,
       );
     }
+  }
+  return copy;
+}
+
+/**
+ * Rejects the runArgs tokens and containerEnv keys weka owns (see
+ * ownedFieldProblems), so editors and the JSON Schema flag them as well. Throws
+ * when `runArgs` or `containerEnv` isn't found, so a schema update that moves
+ * them is noticed.
+ */
+function constrainOwnedFields(definitions: unknown): unknown {
+  const copy = structuredClone(definitions);
+  if (typeof copy !== "object" || copy === null) {
+    throw new TypeError("the devcontainer schema has no definitions");
+  }
+  const ownedRunArgs = {
+    anyOf: OWNED_RUN_ARGS.flatMap(({ patterns }) =>
+      patterns.map((pattern) => ({ pattern: pattern.source })),
+    ),
+  };
+  let runArgsFound = false;
+  let containerEnvFound = false;
+  for (const definition of Object.values(copy)) {
+    const properties: unknown =
+      typeof definition === "object" && definition !== null
+        ? Reflect.get(definition, "properties")
+        : undefined;
+    if (typeof properties !== "object" || properties === null) continue;
+    const runArgs: unknown = Reflect.get(properties, "runArgs");
+    const items: unknown =
+      typeof runArgs === "object" && runArgs !== null
+        ? Reflect.get(runArgs, "items")
+        : undefined;
+    if (typeof items === "object" && items !== null) {
+      Reflect.set(items, "not", ownedRunArgs);
+      runArgsFound = true;
+    }
+    const containerEnv: unknown = Reflect.get(properties, "containerEnv");
+    if (typeof containerEnv === "object" && containerEnv !== null) {
+      Reflect.set(containerEnv, "propertyNames", {
+        not: { pattern: WEKA_PORT_ENV_PATTERN.source },
+      });
+      containerEnvFound = true;
+    }
+  }
+  if (!runArgsFound) {
+    throw new Error(
+      "'runArgs' isn't in the devcontainer schema; update constrainOwnedFields",
+    );
+  }
+  if (!containerEnvFound) {
+    throw new Error(
+      "'containerEnv' isn't in the devcontainer schema; update constrainOwnedFields",
+    );
   }
   return copy;
 }

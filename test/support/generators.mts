@@ -70,6 +70,73 @@ export function drawDevcontainer(tc: TestCase): Record<string, unknown> {
   return out;
 }
 
+/** Run args that weka doesn't own: they pass through to the dev container unchanged. */
+const CLEAN_RUN_ARGS: string[][] = [
+  ["--rm"],
+  ["--cap-add", "SYS_PTRACE"],
+  ["--privileged"],
+  ["--label", "team=core"],
+  ["--label", "weka.other=1"],
+  ["-l", "team=core"],
+  ["-lweka.other=1"],
+  ["--env", "A=1"],
+  ["--network", "host"],
+  ["-v", "/a:/b"],
+  ["-it"],
+  ["-d"],
+  ["-eFOOP=1"],
+  ["-e", "P=1"],
+];
+
+/**
+ * Run args weka owns, in each spelling: the container name, published ports
+ * and weka's own labels. Each one conflicts with weka.json (see ownedFieldProblems).
+ */
+const CONFLICTING_RUN_ARGS: string[][] = [
+  ["--name", "x"],
+  ["--name=x"],
+  ["--name"],
+  ["-p", "3000:3000"],
+  ["-p3000:3000"],
+  ["--publish", "3000:3000"],
+  ["--publish=3000:3000"],
+  ["-P"],
+  ["--publish-all"],
+  ["--label", "weka.worktree=bad"],
+  ["--label", "weka.repo=x"],
+  ["--label=weka.repo=x"],
+  ["-l", "weka.repo=x"],
+  ["-lweka.worktree=x"],
+  ["--label", "weka.repo"],
+  ["--label=weka.worktree"],
+  ["-dP"],
+  ["-dp8080:80"],
+  ["-Pd"],
+  ["-itP"],
+  ["-e", "WEKA_PORT_WEB=1"],
+  ["--env=WEKA_PORT_WEB=1"],
+  ["-eWEKA_HOST_PORT_X=1"],
+  ["--env", "WEKA_HOST_PORT_X=1"],
+];
+
+/** A user's runArgs with no conflicts, as a flat list in its original order. */
+export function drawRunArgs(tc: TestCase): string[] {
+  const picks = tc.draw(
+    gs.arrays(gs.sampledFrom(CLEAN_RUN_ARGS), { maxSize: 6 }),
+  );
+  return picks.flat();
+}
+
+/** A user's runArgs with at least one conflict with weka's own, mixed in with clean args. */
+export function drawConflictingRunArgs(tc: TestCase): string[] {
+  const clean = drawRunArgs(tc);
+  const conflicts = tc.draw(
+    gs.arrays(gs.sampledFrom(CONFLICTING_RUN_ARGS), { minSize: 1, maxSize: 3 }),
+  );
+  const at = tc.draw(gs.integers({ minValue: 0, maxValue: clean.length }));
+  return [...clean.slice(0, at), ...conflicts.flat(), ...clean.slice(at)];
+}
+
 /** A valid weka.json value (never with duplicate port numbers). */
 export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
   const config: Record<string, unknown> = {

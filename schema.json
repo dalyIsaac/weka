@@ -147,7 +147,12 @@
               "additionalProperties": {
                 "type": "string"
               },
-              "description": "Container environment variables."
+              "description": "Container environment variables.",
+              "propertyNames": {
+                "not": {
+                  "pattern": "^WEKA_(HOST_)?PORT_"
+                }
+              }
             },
             "containerUser": {
               "type": "string",
@@ -422,7 +427,29 @@
               "type": "array",
               "description": "The arguments required when starting in the container.",
               "items": {
-                "type": "string"
+                "type": "string",
+                "not": {
+                  "anyOf": [
+                    {
+                      "pattern": "^--name(=|$)"
+                    },
+                    {
+                      "pattern": "^(-p|--publish)(=|$)"
+                    },
+                    {
+                      "pattern": "^-[dit]*[pP]"
+                    },
+                    {
+                      "pattern": "^--publish-all$"
+                    },
+                    {
+                      "pattern": "^((-l|--label)=?)?weka\\.(repo|worktree)(=|$)"
+                    },
+                    {
+                      "pattern": "^((-e|--env)=?)?WEKA_(HOST_)?PORT_"
+                    }
+                  ]
+                }
               }
             },
             "shutdownAction": {

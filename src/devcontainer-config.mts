@@ -104,10 +104,12 @@ function yamlString(value: string): string {
 
 /**
  * Builds a worktree's `.devcontainer/devcontainer.json` from the `devcontainer`
- * section plus the fields weka owns. weka's values always win over the
- * section's, and `mounts`, `runArgs`, `containerEnv` and (for Compose)
- * `dockerComposeFile` are merged rather than replaced. The result depends only
- * on the input, so generating twice gives the same file.
+ * section plus the fields weka owns. A section that sets something weka owns
+ * (see ownedFieldProblems) is an error and throws. weka's `name`, `appPort`
+ * and `workspaceMount` replace the section's, and `mounts`, `runArgs`,
+ * `containerEnv` and (for Compose) `dockerComposeFile` are merged rather than
+ * replaced. The result depends only on the input, so generating twice gives the
+ * same file.
  */
 export function generateDevcontainer(input: GenerateInput): Generated {
   const problems = [

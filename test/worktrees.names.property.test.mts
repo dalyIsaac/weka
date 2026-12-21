@@ -60,21 +60,35 @@ function isValidBranch(name: string): boolean {
   return result.status === 0;
 }
 
+/** A branch such as `x/y`, whose slug `x-y` is also a valid branch name. */
+const slashedName = (): gs.PrintableGenerator<string> =>
+  gs.fromRegex("[a-z][a-z0-9]{0,5}/[a-z][a-z0-9]{0,5}", { fullmatch: true });
+
 /**
  * One to four distinct valid branch names. None is `main` or `HEAD`, and none is
- * a folder of another (git can't hold both `a` and `a/b`).
+ * a folder of another (git can't hold both `a` and `a/b`). Often includes a
+ * slash name and its slug-collision twin, such as `x/y` and `x-y`.
  */
 function drawNames(tc: hegel.TestCase): string[] {
   const names = tc.draw(
     gs.arrays(branchName(), { minSize: 1, maxSize: 4, unique: true }),
   );
+  if (tc.draw(gs.booleans())) {
+    const slashed = tc.draw(slashedName());
+    const twin = slashed.replace("/", "-");
+    const head = slashed.split("/")[0] ?? "";
+    const clashes = names.some(
+      (name) => name === slashed || name === twin || name === head,
+    );
+    if (!clashes) names.push(slashed, twin);
+  }
   tc.assume(!names.includes("main") && !names.includes("HEAD"));
   tc.assume(names.every((a) => names.every((b) => !b.startsWith(`${a}/`))));
   tc.assume(names.every(isValidBranch));
   return names;
 }
 
-/** Creates one worktree per name in `clone`, in order, and returns the entries. */
+/** Creates one worktree per name in `clone`, in the given order, and returns the entries. */
 function populate(clone: string, worktrees: string, names: string[]): Entry[] {
   return names.map(
     (name) => created(createWorktree(clone, worktrees, name)).entry,
@@ -95,27 +109,34 @@ describe("every command accepts the name and the slug", () => {
       const names = drawNames(tc);
       const label = JSON.stringify(names);
 
-      withTempDir((base) => {
-        const { clone } = template.cloneTemplate(join(base, "main"));
-        const worktrees = join(base, "worktrees");
-        const entries = populate(clone, worktrees, names);
+      // Creation order must not matter, so check both the given order and the reverse.
+      for (const order of [names, names.toReversed()]) {
+        withTempDir((base) => {
+          const { clone } = template.cloneTemplate(join(base, "main"));
+          const worktrees = join(base, "worktrees");
+          const entries = populate(clone, worktrees, order);
+          const orderLabel = `${label} created as ${JSON.stringify(order)}`;
 
-        const lowered = entries.map((entry) => entry.slug.toLowerCase());
-        assert.equal(new Set(lowered).size, lowered.length, label);
+          const lowered = entries.map((entry) => entry.slug.toLowerCase());
+          assert.equal(new Set(lowered).size, lowered.length, orderLabel);
 
-        for (const entry of entries) {
-          const byName = resolveEntry(clone, entry.name);
-          assert.ok(byName, `${label}: no entry for name ${entry.name}`);
-          assert.equal(real(byName.path), real(entry.path), label);
-          assert.equal(basename(entry.path), entry.slug, label);
+          for (const entry of entries) {
+            const byName = resolveEntry(clone, entry.name);
+            assert.ok(byName, `${orderLabel}: no entry for name ${entry.name}`);
+            assert.equal(real(byName.path), real(entry.path), orderLabel);
+            assert.equal(basename(entry.path), entry.slug, orderLabel);
 
-          if (!slugIsShadowed(entry, entries)) {
-            const bySlug = resolveEntry(clone, entry.slug);
-            assert.ok(bySlug, `${label}: no entry for slug ${entry.slug}`);
-            assert.equal(real(bySlug.path), real(entry.path), label);
+            if (!slugIsShadowed(entry, entries)) {
+              const bySlug = resolveEntry(clone, entry.slug);
+              assert.ok(
+                bySlug,
+                `${orderLabel}: no entry for slug ${entry.slug}`,
+              );
+              assert.equal(real(bySlug.path), real(entry.path), orderLabel);
+            }
           }
-        }
-      });
+        });
+      }
     }, CASES);
   });
 });

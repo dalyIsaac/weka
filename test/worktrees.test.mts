@@ -131,7 +131,7 @@ describe("createWorktree", () => {
       assert.equal(result.entry.slug, `feature-x-${shortHash("feature@x")}`);
     }));
 
-  it("refuses a name or slug that is already a worktree", () =>
+  it("refuses a name that is already a worktree", () =>
     withTempDir((base) => {
       const { clone } = cloneWithOrigin(base);
       const worktrees = join(base, "worktrees");
@@ -140,10 +140,43 @@ describe("createWorktree", () => {
       const byName = createWorktree(clone, worktrees, "feature/x");
       assert.equal(byName.ok, false);
       assert.match(byName.ok ? "" : byName.error, /already exists/);
+    }));
 
-      const bySlug = createWorktree(clone, worktrees, "feature-x");
-      assert.equal(bySlug.ok, false);
-      assert.match(bySlug.ok ? "" : bySlug.error, /already exists/);
+  it("creates a branch whose name is another worktree's slug, in either order", () =>
+    withTempDir((base) => {
+      // Slash first, then the dash name.
+      const first = cloneWithOrigin(join(base, "first"));
+      const worktreesA = join(base, "worktrees-a");
+      const slashFirst = created(
+        createWorktree(first.clone, worktreesA, "a/b"),
+      );
+      const dashSecond = created(
+        createWorktree(first.clone, worktreesA, "a-b"),
+      );
+      assert.equal(slashFirst.entry.slug, "a-b");
+      assert.equal(dashSecond.entry.name, "a-b");
+      assert.notEqual(real(slashFirst.entry.path), real(dashSecond.entry.path));
+      assert.equal(
+        dashSecond.entry.slug,
+        pickSlug("a-b", [slashFirst.entry.slug]),
+      );
+      assert.equal(resolveEntry(first.clone, "a/b")?.branch, "a/b");
+      assert.equal(resolveEntry(first.clone, "a-b")?.branch, "a-b");
+
+      // Dash first, then the slash name.
+      const second = cloneWithOrigin(join(base, "second"));
+      const worktreesB = join(base, "worktrees-b");
+      const dashFirst = created(
+        createWorktree(second.clone, worktreesB, "a-b"),
+      );
+      const slashSecond = created(
+        createWorktree(second.clone, worktreesB, "a/b"),
+      );
+      assert.equal(dashFirst.entry.slug, "a-b");
+      assert.equal(slashSecond.entry.name, "a/b");
+      assert.notEqual(real(dashFirst.entry.path), real(slashSecond.entry.path));
+      assert.equal(resolveEntry(second.clone, "a/b")?.branch, "a/b");
+      assert.equal(resolveEntry(second.clone, "a-b")?.branch, "a-b");
     }));
 });
 

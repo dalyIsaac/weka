@@ -114,11 +114,13 @@ export function createWorktree(
   input: string,
   base?: string,
 ): CreateResult {
-  if (resolveEntry(repo, input) !== undefined) {
+  // Only an exact name is a clash. A slug equal to `input` is not: the new
+  // worktree gets a hashed folder name instead (see pickSlug).
+  const existing = listEntries(repo);
+  if (existing.some((entry) => entry.name === input)) {
     return { ok: false, error: `${input} already exists` };
   }
 
-  const existing = listEntries(repo);
   const location = branchExists(repo, input);
   const mode: AddWorktreeMode =
     location === "local"

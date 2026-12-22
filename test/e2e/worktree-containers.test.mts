@@ -298,7 +298,7 @@ describe("weka rm with a dev container", () => {
     assert.equal(declined.status, 1);
     assert.match(
       declined.stderr,
-      /This also removes:\n {2}dev container \(running\)\nRemove worktree /,
+      /^Worktree to remove:\n {2}a: .*\n {4}dev container \(running\)\nRemove the worktree\? /,
     );
     assert.deepEqual(changes(fx.fake, start), []);
     assert.equal(fx.fake.state().containers.length, 2);
@@ -719,7 +719,7 @@ describe("removing the images of a worktree", () => {
   });
 });
 
-/** Runs a command with `answers`, by the first word that a question has. Others get their fallback, or yes. */
+/** Runs a command with `answers`, by what a question ends with. The last question gets yes, and others their fallback. */
 const runAnswering = (
   fx: ReturnType<typeof fixture>,
   command: "removeWorktreeCommand" | "pruneWorktrees",
@@ -740,9 +740,10 @@ const runAnswering = (
         confirm: (question, fallback) => {
           asked.push(question);
           const about = Object.keys(answers).find((word) =>
-            question.startsWith("Keep the " + word) ||
-            question.toLowerCase().startsWith(word));
-          return about === undefined ? (fallback ?? true) : answers[about];
+            question.endsWith("Remove " + word + "?"));
+          // The last question, which Enter would answer with no.
+          if (/Remove (the|\\d+) worktree/.test(question)) return true;
+          return about === undefined ? fallback : answers[about];
         },
       },
     );
@@ -788,30 +789,37 @@ const rmOf = (name: string, ...flags: string[]) => ({
   flags,
 });
 
-describe("asking what to keep", () => {
+describe("asking what to remove", () => {
   it("asks weka rm's questions first, and does what the answers say", () => {
     const fx = imageFixture();
     for (const name of ["a", "b", "c"]) fx.ok("new", name);
 
     const enter = runAnswering(fx, "removeWorktreeCommand", rmOf("a"), {});
     assert.equal(enter.asked.length, 3);
-    assert.equal(enter.asked[0], "Keep the branch a?");
-    assert.equal(enter.asked[1], `Keep the image ${fx.image("a")}?`);
-    assert.ok(enter.asked[2]?.includes(`  image ${fx.image("a")}\n`));
+    const [first = "", ...others] = enter.asked;
+    assert.ok(first.includes(`    image ${fx.image("a")}\n`), first);
+    assert.match(first, /\nRemove its branch\?$/);
+    assert.deepEqual(others, [
+      "Remove its image?",
+      "Remove the worktree and its image?",
+    ]);
     assert.deepEqual([fx.hasBranch("a"), fx.hasImage("a")], [true, false]);
 
     const other = runAnswering(fx, "removeWorktreeCommand", rmOf("b"), {
-      branch: false,
-      image: true,
+      "its branch": true,
+      "its image": false,
     });
-    assert.match(other.asked[2] ?? "", /and delete branch b\?$/);
-    assert.doesNotMatch(other.asked[2] ?? "", /image/);
+    assert.equal(other.asked[2], "Remove the worktree and its branch?");
     assert.deepEqual([fx.hasBranch("b"), fx.hasImage("b")], [false, true]);
 
     // The options already answer both.
     const flags = rmOf("c", "--delete-branch", "--keep-images");
     const decided = runAnswering(fx, "removeWorktreeCommand", flags, {});
     assert.equal(decided.asked.length, 1);
+    assert.match(
+      decided.asked[0] ?? "",
+      /\nRemove the worktree and its branch\?$/,
+    );
     assert.deepEqual([fx.hasBranch("c"), fx.hasImage("c")], [false, true]);
   });
 
@@ -819,20 +827,34 @@ describe("asking what to keep", () => {
     const fx = imageFixture();
     const all = { positionals: [], flags: ["--all"] };
     for (const name of ["a", "b"]) fx.ok("new", name);
+    git(fx.primary, ["worktree", "add", "-q", "-b", "c", fx.path("c")]);
+    writeText(join(fx.path("c"), "new.txt"), "");
     const kept = runAnswering(fx, "pruneWorktrees", all, {
-      branches: true,
-      images: true,
+      "their branches": false,
+      "their images": false,
     });
     assert.equal(kept.asked.length, 3);
-    assert.equal(kept.asked[0], "Branches:\n  a\n  b\nKeep them?");
-    assert.match(kept.asked[2] ?? "", /and keep their branches\?$/);
+    // Everything is listed once, before the first question.
+    const [first = "", ...others] = kept.asked;
+    assert.match(first, /^Worktrees to remove:\n {2}a \(all\)/);
+    for (const name of ["a", "b"]) {
+      assert.ok(first.includes(`    image ${fx.image(name)}\n`), first);
+    }
+    assert.match(first, /^ {2}c \(.*\): uncommitted changes/m);
+    assert.match(first, /\nRemove their branches\?$/);
+    assert.deepEqual(others, ["Remove their images?", "Remove 2 worktrees?"]);
+    assert.doesNotMatch(kept.stdout, /Skipped/);
     assert.match(kept.stdout, /^ {2}Kept branch a$/m);
     for (const name of ["a", "b"]) {
       assert.deepEqual([fx.hasBranch(name), fx.hasImage(name)], [true, true]);
       fx.ok("new", name);
     }
 
-    runAnswering(fx, "pruneWorktrees", all, {});
+    const enter = runAnswering(fx, "pruneWorktrees", all, {});
+    assert.equal(
+      enter.asked[2],
+      "Remove 2 worktrees, their branches and their images?",
+    );
     for (const name of ["a", "b"]) {
       assert.deepEqual([fx.hasBranch(name), fx.hasImage(name)], [false, false]);
     }
@@ -873,7 +895,7 @@ describe("asking what to keep", () => {
       ] as const) {
         const script = `
           import { confirmFromStdin } from ${source("confirm.mts")};
-          process.stdout.write(String(confirmFromStdin("Keep it?", ${fallback})));`;
+          process.stdout.write(String(confirmFromStdin("Remove it?", ${fallback})));`;
         const result = spawnSync(
           process.execPath,
           ["--input-type=module", "-e", script],
@@ -882,7 +904,7 @@ describe("asking what to keep", () => {
         assert.equal(result.stdout, String(expected), JSON.stringify(input));
         assert.equal(
           result.stderr,
-          `Keep it? ${fallback ? "[Y/n]" : "[y/N]"} `,
+          `Remove it? ${fallback ? "[Y/n]" : "[y/N]"} `,
         );
       }
     }

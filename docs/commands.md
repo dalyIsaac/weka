@@ -21,7 +21,7 @@ weka
 │   ├── ls                                  List worktrees, with their dev containers and ports (alias list)
 │   ├── rm <branch or name>                 Remove a worktree and its dev container (alias remove)
 │   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes, or when its container can't be removed
-│   │   ├── --yes                           Don't ask for confirmation
+│   │   ├── --yes                           Ask nothing: remove the worktree with its containers, volumes and images, and keep the branch
 │   │   ├── --delete-branch                 Also delete the branch
 │   │   └── --keep-images                   Keep the images that were built for the worktree
 │   │
@@ -29,7 +29,7 @@ weka
 │       ├── --all                           Also consider worktrees that aren't merged or gone upstream (never the default branch's worktree)
 │       ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
 │       ├── --dry-run                       List what would be removed and change nothing
-│       ├── --yes                           Don't ask for confirmation
+│       ├── --yes                           Ask nothing: remove the worktrees with their containers, volumes, images and branches
 │       ├── --force                         Remove worktrees that would be skipped as unsafe, or whose container can't be removed
 │       └── --keep-images                   Keep the images that were built for the worktrees
 │
@@ -121,16 +121,28 @@ Pass `--force` to remove a worktree in the last three cases.
 `--force` doesn't skip the confirmation.
 
 Before it removes anything, `weka rm` lists what it will remove and asks for confirmation.
-Pass `--yes` to skip the question.
-Answering anything but `y` or `yes` aborts.
 
-In a terminal, it first asks whether to keep the branch, and any images that were built for the worktree.
-Press Enter to keep the branch and remove the images.
-It doesn't ask about what `--delete-branch` or `--keep-images` already decides.
-With `--yes`, or when stdin or stderr isn't a terminal, it asks neither, and does the same as Enter.
-Without a terminal, it still reads the confirmation from stdin, so pass `--yes` in scripts.
+In a terminal, it asks up to three questions after the list, each of which starts with `Remove`:
 
-The branch is kept unless you pass `--delete-branch` or answer that you don't want it.
+1. Whether to remove the branch. Enter keeps it.
+2. Whether to remove the images that were built for the worktree. Enter removes them.
+3. Whether to remove the worktree, with what you chose. Enter aborts.
+
+`--delete-branch` and `--keep-images` skip their own question.
+Without a terminal on both stdin and stderr, only the last question is asked, and its answer is read from stdin.
+
+`--yes` asks nothing, and does what Enter does for the first two questions and `y` for the last:
+
+- it removes the worktree, its containers and its networks;
+- it **deletes the volumes of its Compose project, with the data in them**;
+- it removes the images that were built for it, unless you pass `--keep-images`;
+- it keeps the branch, unless you pass `--delete-branch`.
+
+`--yes` doesn't turn off any check.
+weka still refuses to remove a worktree with uncommitted, unpushed or unmerged work, unless you also pass `--force`.
+Use `--yes` in scripts, where nobody can answer.
+
+The branch is kept unless you pass `--delete-branch` or choose to remove it.
 If the worktree is removed but its branch can't be deleted, `weka rm` says so and exits with a non-zero code.
 
 ### Containers and volumes
@@ -142,13 +154,12 @@ For a Compose config, it removes everything that belongs to the worktree's Compo
 - its networks;
 - its volumes, including anonymous ones, **with the data in them**.
 
-The confirmation names the volumes, because their data can't be recovered.
-`--yes` skips the confirmation, so it deletes them without asking.
+The list names the volumes, because their data can't be recovered.
 
 weka keeps volumes and networks that other worktrees may share: external ones, and those with their own `name` in the Compose file.
 It also keeps every volume of a dev container that doesn't use Compose.
 
-It also removes the images that were built for the worktree, unless you pass `--keep-images` or answer that you want to keep them.
+It also removes the images that were built for the worktree, unless you pass `--keep-images` or choose to keep them.
 They can be built again from the same files, and Docker's build cache is kept, so that is usually quick.
 weka keeps images that were pulled, base images, and those with an `image` name of their own in the Compose file, because other worktrees may use them.
 If an image can't be removed, weka warns and carries on.
@@ -171,16 +182,15 @@ Use `--at-default` to remove those too.
 Before it looks, it fetches from `origin` and prunes stale remote branches.
 If the fetch fails, it warns and continues with the state it has.
 
-Each worktree it removes also has its branch deleted, unless you answer that you want to keep the branches.
-In a terminal, prune asks that once for the whole batch, and whether to keep the images that were built for the worktrees.
-Press Enter to remove both.
-With `--yes`, or when stdin or stderr isn't a terminal, it asks neither, and removes both.
-`--keep-images` keeps the images without asking.
+Each worktree it removes also has its branch deleted, unless you choose to keep the branches.
+Unless you pass `--yes`, prune first lists every worktree it will remove, with its containers, networks, volumes and images, and the worktrees it skips.
+Then it asks the same questions as [`weka rm`](#rm), once for all the worktrees.
+Here, Enter removes the branches too.
 
 - `--at-default` also removes worktrees whose branch tip is the same commit as the default branch's tip.
 - `--all` also considers worktrees that aren't merged or gone upstream (never the default branch's worktree), such as an unmerged branch with nothing unpushed.
 - `--dry-run` lists what would be removed, including containers, networks, volumes and images, and what would be skipped. It changes nothing.
-- `--yes` skips all the questions, including the one confirmation for the whole batch.
+- `--yes` asks nothing. It removes every worktree that prune would list, with its containers, networks, volumes (**and the data in them**), images and branch. Pass `--keep-images` to keep the images. It still skips worktrees with uncommitted, unpushed or unmerged work, unless you also pass `--force`. Run `weka prune --dry-run` first to see what would go.
 - `--force` removes worktrees that have uncommitted, unpushed or unmerged work, that have submodules, or whose containers can't be checked or removed.
 
 Without `--force`, a worktree with any of that work is listed as skipped, with its reasons.

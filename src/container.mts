@@ -19,6 +19,8 @@ export interface Container {
   id: string;
   labels: Record<string, string>;
   running: boolean;
+  /** The image's name, as the container was made with it. */
+  image: string;
   /** The names of the volumes mounted in it, anonymous ones too. */
   volumes: string[];
 }
@@ -38,6 +40,7 @@ const containersSchema = z.array(
     State: z.object({ Running: z.boolean() }),
     Config: z.object({
       Labels: z.record(z.string(), z.string()).nullish(),
+      Image: z.string().nullish(),
     }),
     Mounts: z
       .array(z.object({ Type: z.string(), Name: z.string().optional() }))
@@ -145,6 +148,7 @@ function containersWithLabels(
     id: c.Id,
     labels: c.Config.Labels ?? {},
     running: c.State.Running,
+    image: c.Config.Image ?? "",
     volumes: (c.Mounts ?? []).flatMap((mount) =>
       mount.Type === "volume" && mount.Name !== undefined ? [mount.Name] : [],
     ),
@@ -309,6 +313,46 @@ export function removeResources(
   cwd: string,
 ): void {
   docker(cwd, [kind, "rm", ...ids], `docker ${kind} rm`);
+}
+
+/** An image that the dev container CLI named after a folder, with what it adds for later stages. */
+const CLI_IMAGE = /^(vsc-.+-[0-9a-f]{64})(-features)?(-uid)?(:latest)?$/;
+
+/**
+ * The images that were built for one worktree: those named after its Compose
+ * project, which weka and Compose both do, and those that the dev container CLI
+ * named after its folder, for weka's `own` containers. An image that the
+ * Compose file names itself isn't one, since other worktrees may use it.
+ */
+export function worktreeImages(
+  project: string,
+  own: readonly Container[],
+  cwd: string,
+): string[] {
+  const stems = new Set(own.flatMap((c) => CLI_IMAGE.exec(c.image)?.[1] ?? []));
+  return outputLines(
+    docker(
+      cwd,
+      ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
+      "docker image ls",
+    ),
+  )
+    .filter((ref) => ref.endsWith(":latest"))
+    .map((ref) => ref.slice(0, -":latest".length))
+    .filter((ref) => {
+      // Podman puts this before the name of an image that was built locally.
+      const name = ref.replace(/^localhost\//, "");
+      return (
+        name === project ||
+        name.startsWith(`${project}-`) ||
+        stems.has(CLI_IMAGE.exec(name)?.[1] ?? "")
+      );
+    });
+}
+
+/** Removes an image by name. Docker refuses while any container uses it. */
+export function removeImage(ref: string, cwd: string): void {
+  docker(cwd, ["image", "rm", ref], "docker image rm");
 }
 
 /**

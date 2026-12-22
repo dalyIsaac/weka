@@ -526,6 +526,22 @@ describe(
       const second = fx.container();
       assert.notEqual(second, first);
       assert.equal(fx.inside(second, "cat /opt/copied.txt"), "two");
+
+      // The image goes with the worktree, and its base image stays.
+      imageId();
+      const removed = await fx.weka(
+        ["rm", fx.slug, "--yes", "--force"],
+        fx.primary,
+      );
+      assert.equal(removed.status, 0, removed.stderr);
+      assert.equal(removed.stderr, "");
+      assert.ok(removed.stdout.includes(`  image ${fx.project}\n`));
+      const names = lines(docker("images", "--format", "{{.Repository}}"));
+      assert.deepEqual(
+        names.filter((name) => name.includes(fx.slug)),
+        [],
+      );
+      docker("image", "inspect", IMAGE);
     });
 
     it("uses a newer base image only with --rebuild", async (t) => {

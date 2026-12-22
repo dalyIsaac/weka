@@ -156,7 +156,7 @@ function changes(fake: FakeDocker, from = 0): string[] {
     .slice(from)
     .filter((c) => c.tool === "docker")
     .map((c) => c.args.join(" "))
-    .filter((c) => /^(stop|rm|volume rm|network rm)\b/.test(c));
+    .filter((c) => /^(stop|rm|volume rm|network rm|image rm)\b/.test(c));
 }
 
 describe("weka new with a dev container", () => {
@@ -166,8 +166,14 @@ describe("weka new with a dev container", () => {
     assert.match(result.stdout, /^Created worktree .*\n {2}Branch feat\/one/);
     assert.match(
       result.stdout,
-      /Created the dev container for feat\/one\.\n {2}web: localhost:\d+ -> 3000\n$/,
+      /Created the dev container for feat\/one\.\n {2}web: localhost:\d+ -> 3000\n\nNext:\n {2}weka shell feat\/one +Open/,
     );
+    assert.match(result.stdout, /\n {2}weka exec feat\/one -- <command> /);
+    // A name that a shell would read differently: its folder name is listed.
+    const odd = fx.ok("new", "a$b&c", "--from", "feat/one").stdout;
+    const listed = /^ {2}weka shell (\S+)/m.exec(odd)?.[1];
+    assert.match(listed ?? "", /^[\w-]+$/);
+    fx.ok("rm", listed ?? "", "--yes", "--force");
     assert.equal(fx.fake.state().containers.length, 1);
     assert.equal(fx.fake.state().containers[0]?.running, true);
   });
@@ -651,6 +657,65 @@ describe("weka rm with a dev container", () => {
     assert.deepEqual(changes(fx.fake), []);
     assert.equal(fx.fake.state().containers.length, 1);
     assert.equal(fx.ports().length, 1);
+  });
+});
+
+const images = (fx: ReturnType<typeof fixture>): string[] =>
+  Object.keys(fx.fake.state().images).toSorted();
+
+describe("removing the images of a worktree", () => {
+  /** A Compose project that builds one image under its own name, and one under a name of its choice. */
+  const builds = {
+    services: {
+      app: { build: { context: "." } },
+      side: { build: { context: "." }, image: "shared-build" },
+      db: { image: "db:1" },
+    },
+  };
+  const buildFixture = () =>
+    fixture({ "weka.json": COMPOSE_CONFIG, "compose.json": builds });
+
+  it("removes only those built for it, and none with --keep-images", () => {
+    const fx = buildFixture();
+    writeText(join(fx.primary, "Dockerfile"), "FROM base:1\n");
+    git(fx.primary, ["add", "-A"]);
+    git(fx.primary, ["commit", "-q", "-m", "Add a Dockerfile"]);
+    git(fx.primary, ["push", "-q", "origin", "main"]);
+    for (const name of ["a", "a-b", "c", "d"]) fx.ok("new", name);
+    const own = (slug: string): string => `${fx.project(slug)}-app`;
+    const shared = ["base:1", "db:1", "shared-build"];
+    assert.deepEqual(
+      images(fx),
+      [...["a", "a-b", "c", "d"].map(own), ...shared].toSorted(),
+    );
+
+    const declined = fx.weka(["rm", "a"], { input: "n\n" });
+    assert.ok(declined.stderr.includes(`  image ${own("a")}\n`));
+    const removed = fx.ok("rm", "a", "--yes");
+    assert.ok(removed.stdout.includes(`  image ${own("a")}\n`));
+    const left = [...["a-b", "c", "d"].map(own), ...shared].toSorted();
+    assert.deepEqual(images(fx), left);
+
+    const kept = fx.ok("rm", "a-b", "--yes", "--keep-images");
+    assert.doesNotMatch(kept.stdout, /image/);
+    assert.deepEqual(images(fx), left);
+    // The image left behind doesn't get in the way of the same name again.
+    fx.ok("new", "a-b");
+    fx.ok("rm", "a-b", "--yes");
+    assert.ok(!images(fx).includes(own("a-b")));
+
+    const dry = fx.ok("prune", "--all", "--dry-run", "--keep-images");
+    assert.doesNotMatch(dry.stdout, /image/);
+    // An image that can't be removed is only a warning.
+    const failed = fx.weka(["rm", "c", "--yes"], {
+      fake: { WEKA_FAKE_FAIL: "docker:image rm" },
+    });
+    assert.equal(failed.status, 0, failed.stderr);
+    assert.match(failed.stderr, /warning: couldn't remove the image .*-app: /);
+    assert.doesNotMatch(failed.stdout, /image/);
+
+    fx.ok("prune", "--all", "--yes");
+    assert.deepEqual(images(fx), [own("c"), ...shared].toSorted());
   });
 });
 

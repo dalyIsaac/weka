@@ -18,6 +18,7 @@ import {
   projectEnv,
   pullImage,
   removeContainers,
+  runAsRoot,
   stopContainers,
   stopRunning,
   worktreeContainers,
@@ -46,7 +47,7 @@ import {
 } from "./devcontainer-config.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { baseImages } from "./dockerfile.mts";
-import { exec, execShell, type ExecOptions, type ExecResult } from "./exec.mts";
+import { exec, execShell, type ExecResult } from "./exec.mts";
 import { git } from "./git.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, reservePorts, type WorktreeKey } from "./ports.mts";
@@ -183,32 +184,6 @@ export function findTarget(
 /** The worktree's dev container, running or not. */
 export function ownContainer({ key, entry }: Target): Container | undefined {
   return findContainers(key, entry.path)[0];
-}
-
-/** Runs `args` in a container of the target, as the remote user in the workspace folder. */
-export function execInContainer(
-  { key, entry }: Target,
-  container: Container,
-  args: readonly string[],
-  options: Pick<ExecOptions, "output" | "timeoutMs">,
-): ExecResult {
-  return runDevcontainer(
-    [
-      "exec",
-      "--container-id",
-      container.id,
-      "--workspace-folder",
-      ".",
-      // Without it, the CLI reads a command that starts with a dash as an option.
-      "--",
-      ...args,
-    ],
-    {
-      cwd: entry.path,
-      env: projectEnv(composeProjectName(key.repo, key.worktree)),
-      ...options,
-    },
-  );
 }
 
 /** Throws unless the tools are installed and the container engine answers. */
@@ -540,7 +515,7 @@ function refuseComposePorts(
   );
 }
 
-/** Far longer than it takes, for a shell that hangs while it starts. */
+/** Far longer than it takes, for a container that hangs. */
 const SET_UP_TIMEOUT_MS = 60_000;
 
 /** Makes VS Code's terminals in the target's container show `title`. Failures only warn. */
@@ -554,14 +529,13 @@ function setUpTerminals(
   try {
     const container = ownContainer(target);
     if (container === undefined) throw new Error("the container is gone");
-    const result = execInContainer(
-      target,
-      container,
+    const stdout = runAsRoot(
+      container.id,
       setUpTerminalsCommand(title, colour),
-      { output: "capture", timeoutMs: SET_UP_TIMEOUT_MS },
+      target.entry.path,
+      SET_UP_TIMEOUT_MS,
     );
-    if (!result.ok) throw cliError("exec", result);
-    for (const line of result.stdout.split(/\r?\n/).filter(Boolean)) {
+    for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
       warn(`in the dev container: ${line}`);
     }
   } catch (error) {

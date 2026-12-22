@@ -18,7 +18,7 @@
 //                          "fake failure" and exits 1.
 //   WEKA_FAKE_IMAGE_VERSION  The version a pull fetches. Default "1". It is part
 //                          of the pulled image's layers.
-//   WEKA_FAKE_EXEC         What the command given to `devcontainer exec` does, as
+//   WEKA_FAKE_EXEC         What the command given to `docker exec` or `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
 //                          first, and "env" names a variable to print the value of.
@@ -27,6 +27,8 @@
 //   docker --version | info
 //   docker ps [-a] [--filter label=k[=v]]... [--format "{{json .}}"]
 //                          Prints names, or one JSON object per line.
+//   docker exec -u <user> <id> <cmd>...
+//                          As `devcontainer exec`, below.
 //   docker inspect | container inspect <name or id>...
 //   docker image inspect <ref or id>...
 //   docker pull <ref>
@@ -719,6 +721,9 @@ function docker(sub, rest) {
       return 0;
     case "ps":
       return ps(rest);
+    case "exec":
+      // After `-u <user>`, which weka always passes.
+      return execInside(rest[2]);
     case "inspect":
       return inspectContainers(rest);
     case "container":
@@ -789,7 +794,7 @@ function devcontainer(sub, rest) {
     case "build":
       return build(rest);
     case "exec":
-      return execInside(rest);
+      return execInside(flagValue(rest, "--container-id"));
     default:
       return 0;
   }
@@ -1050,8 +1055,7 @@ function up(rest) {
 }
 
 /** Stands in for running a command in a container (see WEKA_FAKE_EXEC). */
-function execInside(rest) {
-  const id = flagValue(rest, "--container-id");
+function execInside(id) {
   const container = findContainer(loadState(), id);
   if (!container) return noSuchContainer(id);
   if (!container.running) {

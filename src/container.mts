@@ -123,6 +123,18 @@ export function projectEnv(project: string): NodeJS.ProcessEnv {
   return env;
 }
 
+/** Runs `command` in a running container as root, and returns what it printed. */
+export function runAsRoot(
+  id: string,
+  command: readonly string[],
+  cwd: string,
+  timeoutMs: number,
+): string {
+  return docker(cwd, ["exec", "-u", "0", id, ...command], "docker exec", {
+    timeoutMs,
+  });
+}
+
 /** Every container, running or not, that has all of `labels` (`name=value`). */
 function containersWithLabels(
   labels: readonly string[],

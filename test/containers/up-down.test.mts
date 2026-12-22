@@ -419,16 +419,38 @@ describe(
 
       // The base image has bash and zsh, but no fish.
       const startupFiles = (): string =>
-        fx.inside(id, "stat -c '%n %a %Y' ~/.bashrc ~/.zshrc ~/.config/weka/*");
-      const files = startupFiles();
-      const title = `${fx.slug}\x1b[K\x1b[0m`;
-      for (const shell of ["bash", "zsh"]) {
-        const shown = fx.inside(
+        fx.inside(
           id,
-          `TERM_PROGRAM=vscode TERM=xterm script -qec '${shell} -ic true' /dev/null`,
+          "stat -c '%n %a %U %Y' /etc/weka/* /etc/bash.bashrc /etc/zsh/zshrc",
         );
-        assert.equal(shown.split(title).length, 2, shell);
-      }
+      const files = startupFiles();
+      assert.equal(fx.inside(id, "stat -c '%a %U' /etc/weka"), "755 root");
+      assert.match(files, /^\/etc\/weka\/title 644 root/);
+      const title = `${fx.slug}\x1b[K\x1b[0m`;
+      const checkTitle = (): void => {
+        for (const shell of ["bash", "zsh"]) {
+          const shown = fx.inside(
+            id,
+            `TERM_PROGRAM=vscode TERM=xterm script -qec '${shell} -ic "echo rc=\\$MINE"' /dev/null`,
+          );
+          assert.equal(shown.split(title).length, 2, shell);
+          assert.ok(shown.includes(`rc=${mine}`), shown);
+        }
+      };
+      let mine = "";
+      checkTitle();
+      assert.equal(
+        fx.inside(id, "grep -rl WEKA ~ 2>/dev/null || true"),
+        "",
+        "nothing in the home folder",
+      );
+      // As dotfiles do, which VS Code installs after `weka up`.
+      mine = "dotfiles";
+      fx.inside(
+        id,
+        "for f in ~/.bashrc ~/.zshrc; do rm -f $f; echo MINE=dotfiles > $f; done",
+      );
+      checkTitle();
 
       const again = await fx.ok("up");
       assert.match(again.stdout, /already running/);

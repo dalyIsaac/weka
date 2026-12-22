@@ -8,7 +8,6 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -45,34 +44,57 @@ const env = (home: string, more: Record<string, string> = {}) => ({
   ...more,
 });
 
+const BASHRC = "etc/bash.bashrc";
+const TITLES = ["etc/weka/title", "etc/weka/title-plain"];
+
+/**
+ * Makes `root` a container's root folder, as far as the scripts see, with a
+ * home folder whose startup files read the system-wide ones in `root`. The
+ * shells here read this machine's own.
+ */
+function makeRoot(root: string): string {
+  mkdirSync(join(root, "etc/zsh"), { recursive: true });
+  mkdirSync(join(root, "home/.config/fish/conf.d"), { recursive: true });
+  writeFileSync(join(root, BASHRC), "");
+  for (const [file, source] of [
+    [".bashrc", BASHRC],
+    [".zshrc", "etc/zsh/zshrc"],
+    [".config/fish/conf.d/a.fish", "etc/fish/conf.d/weka.fish"],
+  ] as const) {
+    writeFileSync(join(root, "home", file), `. ${join(root, source)}\n`);
+  }
+  return root;
+}
+
+/** Runs `test` with a root folder from makeRoot. */
+function withRoot(test: (root: string) => void): void {
+  withTempDir((dir) => test(makeRoot(dir)));
+}
+
 /** Runs the set-up with `shell` as its sh. Returns what it couldn't do. */
-function setUp(home: string, title = ODD, shell = "sh"): string {
-  const [, ...args] = setUpTerminalsCommand(title, worktreeColour(title));
+function setUp(root: string, title = ODD, shell = "sh"): string {
+  const [, ...args] = setUpTerminalsCommand(title, worktreeColour(title), root);
   const result = spawnSync(shell, args, {
-    cwd: home,
-    env: env(home),
+    cwd: root,
+    env: env(root),
     encoding: "utf8",
     // Given a pipe of Node's, which is a socket, bash reads ~/.bashrc here too.
     stdio: ["ignore", "pipe", "pipe"],
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, "");
-  assert.ok(!existsSync(join(home, "pwned")));
-  assert.deepEqual(
-    readdirSync(join(home, ".config", "weka")).toSorted(),
-    ["title", "title-plain"],
-    "nothing temporary is left",
-  );
+  assert.ok(!existsSync(join(root, "pwned")));
   return result.stdout;
 }
 
 /** What `command` prints in a terminal of its own. */
 function shownBy(
-  home: string,
+  root: string,
   command: string,
   more: Record<string, string> = {},
 ): string {
-  const options = { cwd: home, env: env(home, { SHELL: "/bin/sh", ...more }) };
+  const home = join(root, "home");
+  const options = { cwd: root, env: env(home, { SHELL: "/bin/sh", ...more }) };
   return inTerminal(command, options).stdout;
 }
 
@@ -105,9 +127,8 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
       let n = 0;
       hegel.test(
         (tc) => {
-          const home = join(dir, String(n++));
-          mkdirSync(home);
-          const rc = join(home, ".bashrc");
+          const root = makeRoot(join(dir, String(n++)));
+          const rc = join(root, BASHRC);
           const line = gs.oneOf(
             gs.sampledFrom(["", "\r", " ", `${BEGIN} `, "x=$(echo \\n)", "%s"]),
             gs.text({
@@ -121,18 +142,18 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
           const shell = tc.draw(gs.sampledFrom(["sh", "bash"]));
           const title = drawCommandArgument(tc);
           writeFileSync(rc, before);
-          assert.equal(setUp(home, title, shell), "");
+          assert.equal(setUp(root, title, shell), "");
           const first = readFileSync(rc, "utf8");
           assert.ok(first.startsWith(`${BEGIN}\n`));
           assert.ok(first.endsWith(`${END}\n${before}`));
-          assert.equal(setUp(home, title, shell), "");
+          assert.equal(setUp(root, title, shell), "");
           assert.equal(readFileSync(rc, "utf8"), first);
 
           // An older block, wherever it is, is replaced where it is.
           const block = first.slice(0, first.length - before.length);
           const head = before === "" ? "" : `${before}\n`;
           writeFileSync(rc, `${head}${BEGIN}\nold\n${END}\n${after}`);
-          assert.equal(setUp(home, title, shell), "");
+          assert.equal(setUp(root, title, shell), "");
           assert.equal(readFileSync(rc, "utf8"), `${head}${block}${after}`);
         },
         { testCases: 25, suppressHealthCheck: [hegel.HealthCheck.TooSlow] },
@@ -140,37 +161,35 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
     }));
 
   it("writes only when something changed, through symlinks, and keeps the mode", () =>
-    withTempDir((home) => {
-      const rc = join(home, ".bashrc");
-      const real = join(home, "dotfiles-bashrc");
+    withRoot((root) => {
+      const rc = join(root, BASHRC);
+      const real = join(root, "etc/real-bashrc");
+      unlinkSync(rc);
       writeFileSync(real, "mine\n");
       chmodSync(real, 0o640);
-      symlinkSync("dotfiles-bashrc", rc);
-      assert.equal(setUp(home), "");
+      symlinkSync("real-bashrc", rc);
+      assert.equal(setUp(root), "");
       assert.ok(lstatSync(rc).isSymbolicLink());
       assert.equal(statSync(real).mode & 0o777, 0o640);
       assert.match(readFileSync(real, "utf8"), /mine\n$/);
 
-      const files = [
-        real,
-        ...["title", "title-plain"].map((f) => join(home, ".config/weka", f)),
-      ];
+      const files = [real, ...TITLES.map((file) => join(root, file))];
       const old = new Date(1_000_000_000_000);
       for (const file of files) utimesSync(file, old, old);
-      setUp(home);
+      setUp(root);
       for (const file of files) {
         assert.equal(statSync(file).mtimeMs, old.getTime(), file);
       }
       const text = readFileSync(real, "utf8");
-      setUp(home, "another");
+      setUp(root, "another");
       assert.equal(readFileSync(real, "utf8"), text, "the title isn't in it");
       assert.equal(readFileSync(files[1]!, "utf8"), `${bar("another")}\n`);
       assert.equal(readFileSync(files[2]!, "utf8"), "another\n");
     }));
 
   it("leaves a file with unpaired markers alone, and says so", () =>
-    withTempDir((home) => {
-      const rc = join(home, ".bashrc");
+    withRoot((root) => {
+      const rc = join(root, BASHRC);
       for (const text of [
         `a\n${BEGIN}\nb\n`,
         `a\n${END}\nb\n`,
@@ -179,53 +198,95 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
         `${BEGIN}\n${END}\n${BEGIN}\n${END}\n`,
       ]) {
         writeFileSync(rc, text);
-        assert.match(setUp(home), /^left ~\/\.bashrc alone/);
+        assert.match(setUp(root), /^left \/etc\/bash\.bashrc alone/);
         assert.equal(readFileSync(rc, "utf8"), text);
       }
     }));
 
   it("reports what it can't write, and does the rest", () =>
-    withTempDir((home) => {
-      mkdirSync(join(home, ".bashrc"));
-      assert.match(setUp(home), /^can't write ~\/\.bashrc, /);
-      assert.ok(existsSync(join(home, ".config", "weka", "title")));
+    withRoot((root) => {
+      unlinkSync(join(root, BASHRC));
+      mkdirSync(join(root, BASHRC));
+      assert.match(setUp(root), /^can't write \/etc\/bash\.bashrc, /);
+      assert.ok(existsSync(join(root, TITLES[0]!)));
 
-      const [, ...args] = setUpTerminalsCommand("a", worktreeColour("a"));
-      const other = join(home, "other");
-      mkdirSync(other);
-      writeFileSync(join(other, ".config"), "in the way");
-      const blocked = spawnSync("sh", args, {
-        env: env(other),
-        encoding: "utf8",
-      });
-      assert.equal(blocked.status, 0);
-      assert.match(blocked.stdout, /^can't write ~\/\.config\/weka, /);
-      assert.ok(!existsSync(join(other, ".bashrc")));
+      const other = makeRoot(join(root, "other"));
+      writeFileSync(join(other, "etc/weka"), "in the way");
+      assert.match(setUp(other), /^can't write \/etc\/weka, /);
+      assert.equal(readFileSync(join(other, BASHRC), "utf8"), "");
+    }));
+
+  it("uses the startup file that the container's shell reads", () =>
+    withTempDir((dir) => {
+      const files = ["etc/bash.bashrc", "etc/bash/bashrc", "etc/bashrc"];
+      for (const [i, expected] of files.entries()) {
+        const root = join(dir, String(i));
+        mkdirSync(join(root, "etc/bash"), { recursive: true });
+        // The ones after it are there too.
+        for (const file of files.slice(i)) writeFileSync(join(root, file), "");
+        assert.equal(setUp(root), "");
+        for (const file of files.slice(i)) {
+          const text = readFileSync(join(root, file), "utf8");
+          assert.equal(text.includes(BEGIN), file === expected, file);
+        }
+        // No /etc/zsh here.
+        assert.equal(existsSync(join(root, "etc/zshrc")), has("zsh"));
+        assert.ok(!existsSync(join(root, "etc/zsh")));
+      }
+
+      const none = join(dir, "none");
+      mkdirSync(none);
+      assert.match(setUp(none), /^bash has no system-wide startup file/);
+      assert.ok(!files.some((file) => existsSync(join(none, file))));
+    }));
+
+  it("lets every user read what it makes, and leaves nothing else", () =>
+    withRoot((root) => {
+      const umask = process.umask(0o077);
+      try {
+        assert.equal(setUp(root), "");
+      } finally {
+        process.umask(umask);
+      }
+      const made = [
+        ...TITLES,
+        ...(has("zsh") ? ["etc/zsh/zshrc"] : []),
+        ...(has("fish") ? ["etc/fish/conf.d/weka.fish"] : []),
+      ];
+      const mode = (path: string): number =>
+        statSync(join(root, path)).mode & 0o777;
+      for (const file of made) assert.equal(mode(file), 0o644, file);
+      assert.equal(mode("etc/weka"), 0o755);
+      if (has("fish")) assert.equal(mode("etc/fish/conf.d"), 0o755);
+      assert.deepEqual(readdirSync(join(root, "etc/weka")).toSorted(), [
+        "title",
+        "title-plain",
+      ]);
     }));
 
   it("bash shows it once, only in VS Code's own terminals", () =>
-    withTempDir((home) => {
-      writeFileSync(join(home, ".bashrc"), "set -u\n");
-      assert.equal(setUp(home), "");
+    withRoot((root) => {
+      writeFileSync(join(root, BASHRC), "set -u\n");
+      assert.equal(setUp(root), "");
       const vscode = { TERM_PROGRAM: "vscode" };
-      const shown = shownBy(home, "bash -ic true", vscode);
+      const shown = shownBy(root, "bash -ic true", vscode);
       assert.equal(count(shown, bar(ODD)), 1, JSON.stringify(shown));
       assert.doesNotMatch(shown, /unbound|not found/);
       // Before anything else that the startup file prints.
       assert.equal(shown.indexOf(bar(ODD)), 0);
 
       assert.equal(
-        count(shownBy(home, "bash -ic true"), ODD),
+        count(shownBy(root, "bash -ic true"), ODD),
         0,
         "another terminal",
       );
-      assert.equal(count(shownBy(home, "bash -c :", vscode), ODD), 0);
-      const nested = shownBy(home, "bash -ic 'bash -ic true; true'", vscode);
+      assert.equal(count(shownBy(root, "bash -c :", vscode), ODD), 0);
+      const nested = shownBy(root, "bash -ic 'bash -ic true; true'", vscode);
       assert.equal(count(nested, bar(ODD)), 1);
-      const strict = shownBy(home, "bash -uic true", vscode);
+      const strict = shownBy(root, "bash -uic true", vscode);
       assert.equal(count(strict, bar(ODD)), 1);
 
-      const plain = shownBy(home, "bash -ic true", {
+      const plain = shownBy(root, "bash -ic true", {
         ...vscode,
         NO_COLOR: "1",
       });
@@ -233,34 +294,34 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
       assert.equal(count(plain, "\x1b[48;2;"), 0);
 
       const piped = spawnSync("bash", ["-ic", "true"], {
-        env: env(home, vscode),
+        env: env(join(root, "home"), vscode),
         encoding: "utf8",
       });
       assert.equal(piped.stdout, "");
 
-      renameSync(join(home, ".config/weka/title"), join(home, "moved"));
-      const missing = shownBy(home, "bash -eic 'echo fine'", vscode);
+      unlinkSync(join(root, TITLES[0]!));
+      const missing = shownBy(root, "bash -eic 'echo fine'", vscode);
       assert.equal(missing.trim(), "fine", "no error without the file");
     }));
 
   for (const [shell, file] of [
-    ["zsh", ".zshrc"],
-    ["fish", ".config/fish/conf.d/weka.fish"],
+    ["zsh", "etc/zsh/zshrc"],
+    ["fish", "etc/fish/conf.d/weka.fish"],
   ] as const) {
     it(
       `${shell} shows it once, and in no other terminal`,
       { skip: has(shell) ? false : `${shell} isn't installed` },
       () =>
-        withTempDir((home) => {
-          assert.equal(setUp(home), "");
-          const text = readFileSync(join(home, file), "utf8");
-          setUp(home);
-          assert.equal(readFileSync(join(home, file), "utf8"), text);
+        withRoot((root) => {
+          assert.equal(setUp(root), "");
+          const text = readFileSync(join(root, file), "utf8");
+          setUp(root);
+          assert.equal(readFileSync(join(root, file), "utf8"), text);
           const vscode = { TERM_PROGRAM: "vscode" };
           const nested = `${shell} -ic '${shell} -ic true; true'`;
-          assert.equal(count(shownBy(home, nested, vscode), bar(ODD)), 1);
-          assert.equal(count(shownBy(home, nested), ODD), 0);
-          const plain = shownBy(home, nested, { ...vscode, NO_COLOR: "1" });
+          assert.equal(count(shownBy(root, nested, vscode), bar(ODD)), 1);
+          assert.equal(count(shownBy(root, nested), ODD), 0);
+          const plain = shownBy(root, nested, { ...vscode, NO_COLOR: "1" });
           assert.equal(count(plain, ODD), 1);
           assert.equal(count(plain, "\x1b[48;2;"), 0);
         }),
@@ -268,9 +329,9 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
   }
 
   it("weka shell's script shows it in a terminal only", () =>
-    withTempDir((home) => {
+    withRoot((root) => {
       const colour = worktreeColour(ODD);
-      const file = join(home, "script");
+      const file = join(root, "script");
       writeFileSync(file, SHOW_TITLE);
       for (const shell of ["sh", "bash"]) {
         for (const [given, expected] of [
@@ -279,7 +340,7 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
         ] as const) {
           const args = titleArguments(ODD, given);
           const quoted = args.map((a) => `'${a.replaceAll("'", "'\\''")}'`);
-          const shown = shownBy(home, `${shell} script ${quoted.join(" ")}`);
+          const shown = shownBy(root, `${shell} script ${quoted.join(" ")}`);
           assert.equal(shown, `${expected}\r\n`);
           const piped = spawnSync(shell, ["-c", SHOW_TITLE, "sh", ...args], {
             encoding: "utf8",
@@ -288,6 +349,6 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
         }
       }
       unlinkSync(file);
-      assert.ok(!existsSync(join(home, "pwned")));
+      assert.ok(!existsSync(join(root, "pwned")));
     }));
 });

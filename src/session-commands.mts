@@ -5,7 +5,6 @@ import { worktreeColour } from "./colour.mts";
 import {
   DEVCONTAINER_DIR,
   DEVCONTAINER_FILE,
-  execInContainer,
   failure,
   findTarget,
   ownContainer,
@@ -14,6 +13,7 @@ import {
   type Target,
 } from "./container-commands.mts";
 import { projectEnv } from "./container.mts";
+import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
 import { exec } from "./exec.mts";
 import { defaultRunner } from "./prerequisites.mts";
@@ -54,7 +54,7 @@ function runInside(
 ): RunResult {
   try {
     const target = openTarget(context, parsed.positionals[0]);
-    const { entry } = target;
+    const { entry, key } = target;
     const container = ownContainer(target);
     if (container?.running !== true) {
       throw new Error(
@@ -63,9 +63,23 @@ function runInside(
           : `the dev container for ${entry.name} isn't running. Start it with 'weka up ${entry.name}'.`,
       );
     }
-    const result = execInContainer(target, container, args(target), {
-      output: "inherit",
-    });
+    const result = runDevcontainer(
+      [
+        "exec",
+        "--container-id",
+        container.id,
+        "--workspace-folder",
+        ".",
+        // Without it, the CLI reads a command that starts with a dash as an option.
+        "--",
+        ...args(target),
+      ],
+      {
+        cwd: entry.path,
+        env: projectEnv(composeProjectName(key.repo, key.worktree)),
+        output: "inherit",
+      },
+    );
     if (result.status === undefined) {
       throw new Error(
         `devcontainer exec failed: ${result.stderr || "it was stopped"}`,

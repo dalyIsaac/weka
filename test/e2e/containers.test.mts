@@ -285,7 +285,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
     let from = fx.fake.calls().length;
     const again = await fx.ok(["up"]);
     assert.match(again.stdout, /is already running/);
-    assert.deepEqual(fx.cliCalls(from), ["up", "exec"]);
+    assert.deepEqual(fx.cliCalls(from), ["up"]);
     assert.equal(fx.container().id, first.id);
     assert.equal(readText(generatedPath(fx.worktree)), file);
 
@@ -296,7 +296,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
 
     from = fx.fake.calls().length;
     assert.match((await fx.ok(["up"])).stdout, /^Started/);
-    assert.deepEqual(fx.cliCalls(from), ["up", "exec"]);
+    assert.deepEqual(fx.cliCalls(from), ["up"]);
     assert.equal(fx.container().id, first.id);
     assert.equal(fx.container().running, true);
   });
@@ -341,8 +341,17 @@ describe("weka up and down", { concurrency: 4 }, () => {
       assert.match((await fx.ok(["up"])).stdout, /already running/);
       assert.deepEqual(colours(), withOwnStatusBar("feat/one"));
       const last = fx.fake.calls().findLast((c) => c.args[0] === "exec");
-      // `sh -c <script> sh <title>`, after exec's own arguments.
-      assert.equal(last?.args[10], "feat/one");
+      assert.equal(last?.tool, "docker");
+      assert.deepEqual(last.args.slice(0, 6), [
+        "exec",
+        "-u",
+        "0",
+        id,
+        "sh",
+        "-c",
+      ]);
+      // After the script and its $0.
+      assert.equal(last.args[8], "feat/one");
     }
 
     // Even another colour is no reason to recreate the container.
@@ -378,7 +387,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
   it("only warns when it can't add the title to the container's terminals", async () => {
     const fx = fixture();
     const failed = await fx.ok(["up"], {
-      fake: { WEKA_FAKE_FAIL: "devcontainer:exec" },
+      fake: { WEKA_FAKE_FAIL: "docker:exec" },
     });
     assert.match(failed.stdout, /^Created/);
     assert.match(failed.stderr, /warning: couldn't add the worktree's name/);
@@ -463,7 +472,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
 
     const from = fx.fake.calls().length;
     assert.match((await fx.ok(["up"])).stdout, /already running/);
-    assert.deepEqual(fx.cliCalls(from), ["build", "up", "exec"]);
+    assert.deepEqual(fx.cliCalls(from), ["build", "up"]);
 
     writeText(join(fx.worktree, "src", "hello.txt"), "changed\n");
     const failed = await fx.weka(["up", "--yes"], {

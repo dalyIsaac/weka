@@ -158,11 +158,13 @@ You don't need `weka code`: a window that you open with `code .` gets the colour
 A local window stays uncoloured, because VS Code applies these settings only in the container.
 
 VS Code's terminals in the container show the name on a coloured line at the top.
-For that, `weka up` edits the shell startup files of the container's user: `~/.bashrc`, and `~/.zshrc` or `~/.config/fish/conf.d/weka.fish` when zsh or fish is installed.
-In `~/.bashrc` and `~/.zshrc`, it changes only what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`.
-If it can't edit a file, it warns you and carries on.
-If one of these files is mounted from your machine, or is a symlink, the file that it leads to is edited.
-Containers that share a home folder show the name of the worktree that ran `weka up` last.
+For that, `weka up` runs as root in the container and edits the system-wide startup files of the shells that are installed: bash, zsh and fish.
+These are, for example, `/etc/bash.bashrc`, `/etc/zsh/zshrc` and `/etc/fish/conf.d/weka.fish`.
+In bash's and zsh's files, it changes only what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`.
+It doesn't touch the home folder, so your dotfiles can replace `~/.bashrc` and `~/.zshrc`.
+On Fedora and RHEL, bash shows the line only if `~/.bashrc` reads `/etc/bashrc`, as the default one does.
+If `weka up` can't edit a file, it warns you and carries on.
+A container that you rebuild from VS Code has no such line until the next `weka up`.
 
 The colours are never a reason to recreate a container.
 A container from before Weka had colours gets the coloured line in its terminals at the next `weka up`.

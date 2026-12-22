@@ -372,6 +372,79 @@ export function imageContents(refs: readonly string[], cwd: string): string[] {
   );
 }
 
+/**
+ * Makes BuildKit set every time in a new layer to 1970. A layer holds the
+ * modified times of the folders that its step wrote to, so without this, a step
+ * that runs again with the same input makes a layer with another digest. That
+ * happens whenever the build cache is lost.
+ */
+export const FIXED_TIMES_OUTPUT = "type=docker,rewrite-timestamp=true";
+
+/** `env` with the time that FIXED_TIMES_OUTPUT sets. Buildx passes it on to the build. */
+export function fixedTimesEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...env, SOURCE_DATE_EPOCH: "0" };
+}
+
+/** Whether the engine can build with FIXED_TIMES_OUTPUT: Docker with Buildx and the containerd image store. */
+export function supportsFixedTimes(cwd: string): boolean {
+  const info = exec("docker", ["info", "--format", "{{json .DriverStatus}}"], {
+    cwd,
+  });
+  if (!info.ok || !info.stdout.includes("io.containerd.snapshotter")) {
+    return false;
+  }
+  // Podman answers this too, with a version of its own.
+  const buildx = exec("docker", ["buildx", "version"], { cwd });
+  return buildx.ok && buildx.stdout.startsWith("github.com/docker/buildx");
+}
+
+/** What `docker compose build --print` prints: a Buildx bake file. */
+const bakeSchema = z.looseObject({
+  target: z.record(z.string(), z.looseObject({})),
+});
+
+/**
+ * Builds a Compose project's images again from the cache, with fixed times and
+ * names of their own, and returns those names. Compose has no option for the
+ * times, and its own images must stay as they are, or it would recreate the
+ * services that use them. Returns undefined when it can't, such as with a
+ * Compose that has no `--print`.
+ */
+export function buildComposeFixedTimes(
+  files: readonly string[],
+  project: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): string[] | undefined {
+  const options = { cwd, env: fixedTimesEnv(env) };
+  const printed = exec(
+    "docker",
+    [...composeArgs(files), "build", "--print"],
+    options,
+  );
+  if (!printed.ok) return undefined;
+  const bake = bakeSchema.parse(JSON.parse(printed.stdout));
+  const refs: string[] = [];
+  // Numbered, since a service's name may not be valid in an image's.
+  for (const [i, name] of Object.keys(bake.target).toSorted().entries()) {
+    // worktreeImages finds these by the project's name.
+    const ref = `${project}-weka-${i}`;
+    refs.push(ref);
+    Object.assign(bake.target[name]!, {
+      tags: [ref],
+      output: [FIXED_TIMES_OUTPUT],
+    });
+  }
+  // Bake asks before it uses folders outside the current one, or SSH keys.
+  // `docker compose build` has already used them.
+  const allow = ["--allow", "fs=*", "--allow", "ssh"];
+  const built = exec("docker", ["buildx", "bake", "-f", "-", ...allow], {
+    ...options,
+    input: JSON.stringify(bake),
+  });
+  return built.ok ? refs : undefined;
+}
+
 /** `compose` followed by a `-f` for each file. */
 export function composeArgs(files: readonly string[]): string[] {
   return ["compose", ...files.flatMap((file) => ["-f", file])];

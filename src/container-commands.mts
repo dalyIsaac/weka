@@ -9,15 +9,19 @@ import { join, resolve } from "node:path";
 
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
 import {
+  FIXED_TIMES_OUTPUT,
+  buildComposeFixedTimes,
   composeArgs,
   composeConfig,
   ensureImage,
+  fixedTimesEnv,
   imageContents,
   projectEnv,
   pullImage,
   removeContainers,
   stopContainers,
   stopRunning,
+  supportsFixedTimes,
   worktreeContainers,
   type ComposeBuild,
   type ComposeModel,
@@ -402,11 +406,29 @@ function prepareImage(images: Images, image: string): void {
   ensureImage(image, images.worktree);
 }
 
+/**
+ * Builds the project's images. Returns the names of the copies to compare them
+ * by, or undefined to compare the images themselves.
+ */
+function buildCompose(
+  files: readonly string[],
+  project: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): string[] | undefined {
+  const args = [...composeArgs(files), "build"];
+  const result = exec("docker", args, { cwd, env, output: "stream" });
+  if (!result.ok) throw new Error("docker compose build failed");
+  return supportsFixedTimes(cwd)
+    ? buildComposeFixedTimes(files, project, cwd, env)
+    : undefined;
+}
+
 function composeImages(images: Images, files: readonly string[]): string[] {
   const dir = join(images.worktree, DEVCONTAINER_DIR);
   const model = composeConfig(files, dir, images.env);
   const refs: string[] = [];
-  let builds = false;
+  let built: string[] = [];
   for (const [name, { image, build }] of Object.entries(model.services)) {
     if (build === undefined) {
       if (image === undefined) continue;
@@ -414,8 +436,7 @@ function composeImages(images: Images, files: readonly string[]): string[] {
       refs.push(image);
       continue;
     }
-    builds = true;
-    refs.push(image ?? `${model.name}-${name}`);
+    built.push(image ?? `${model.name}-${name}`);
     if (images.rebuild) {
       const buildArgs = Object.fromEntries(
         Object.entries(build.args ?? {}).flatMap(([key, value]) =>
@@ -425,15 +446,10 @@ function composeImages(images: Images, files: readonly string[]): string[] {
       pullBases(images, () => composeDockerfile(build, dir), buildArgs);
     }
   }
-  if (builds) {
-    const result = exec("docker", [...composeArgs(files), "build"], {
-      cwd: dir,
-      env: images.env,
-      output: "stream",
-    });
-    if (!result.ok) throw new Error("docker compose build failed");
+  if (built.length > 0) {
+    built = buildCompose(files, model.name, dir, images.env) ?? built;
   }
-  return imageContents(refs.toSorted(), dir);
+  return imageContents([...refs, ...built].toSorted(), dir);
 }
 
 /** Builds the Dockerfile that `build.dockerfile`, or the older `dockerFile`, names. */
@@ -457,9 +473,22 @@ function dockerfileImage(images: Images): string[] {
       pullBases(images, () => readFileSync(path, "utf8"), buildArgs);
     }
   }
+  // This image is only for comparing: `devcontainer up` builds its own.
+  const fixed = supportsFixedTimes(worktree);
   const result = runDevcontainer(
-    ["build", "--workspace-folder", ".", "--image-name", images.imageName],
-    { cwd: worktree, env: images.env, output: "progress" },
+    [
+      "build",
+      "--workspace-folder",
+      ".",
+      "--image-name",
+      images.imageName,
+      ...(fixed ? ["--output", FIXED_TIMES_OUTPUT] : []),
+    ],
+    {
+      cwd: worktree,
+      env: fixed ? fixedTimesEnv(images.env) : images.env,
+      output: "progress",
+    },
   );
   if (!result.ok) throw cliError("build", result);
   return imageContents([images.imageName], worktree);

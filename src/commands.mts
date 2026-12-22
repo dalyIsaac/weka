@@ -274,7 +274,7 @@ export const COMMANDS: readonly Command[] = [
     aliases: [],
     args: "[<url> [<dir>]]",
     summary:
-      "Clone a repository, or adopt the clone you are in, and create its worktrees folder",
+      "Clone a repository, or adopt the clone you are in, create its worktrees folder, and offer to set up your shell",
     maxPositionals: 2,
     flags: {},
     passthrough: false,

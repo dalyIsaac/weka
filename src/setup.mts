@@ -10,7 +10,7 @@ import {
   configProblem,
 } from "./config.mts";
 import { canonicalPath } from "./paths.mts";
-import { setUpPowerShell } from "./powershell.mts";
+import { setUpShell } from "./shell-setup.mts";
 import { checkPrerequisites, prerequisiteError } from "./prerequisites.mts";
 import { installSchema } from "./schema.mts";
 
@@ -270,8 +270,8 @@ export async function setup(
   if (loaded.status === "none") {
     stderr += `warning: ${root} has no ${CONFIG_FILE}; run 'weka init' in it.\n`;
   }
-  const powerShell = await setUpPowerShell(context);
-  stdout += powerShell.stdout;
-  stderr += powerShell.stderr;
+  const shell = await setUpShell(context);
+  stdout += shell.stdout;
+  stderr += shell.stderr;
   return { exitCode: 0, stdout, stderr };
 }

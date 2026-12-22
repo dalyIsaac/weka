@@ -13,22 +13,13 @@ import { describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { profileBlock, setUpPowerShell } from "../src/powershell.mts";
+import {
+  powerShellScript,
+  profileBlock,
+  setUpPowerShell,
+} from "../src/powershell.mts";
+import { withState } from "./support/state-dir.mts";
 import { withTempDir, withTempDirAsync } from "./support/temp.mts";
-
-const SCRIPT = join(import.meta.dirname, "..", "powershell", "weka.ps1");
-
-/** Runs `fn` with weka's state folder in `dir`. */
-async function withState<T>(dir: string, fn: () => Promise<T>): Promise<T> {
-  const before = process.env["WEKA_STATE_DIR"];
-  process.env["WEKA_STATE_DIR"] = dir;
-  try {
-    return await fn();
-  } finally {
-    if (before === undefined) delete process.env["WEKA_STATE_DIR"];
-    else process.env["WEKA_STATE_DIR"] = before;
-  }
-}
 
 describe("setting up a PowerShell profile", () => {
   it("only adds one block, after a yes, and keeps what was there", async () => {
@@ -84,7 +75,7 @@ describe("setting up a PowerShell profile", () => {
           assert.equal(rest.trimStart(), `${block}\r\n`);
           assert.deepEqual(
             readFileSync(join(state, "weka.ps1")),
-            readFileSync(SCRIPT),
+            powerShellScript(),
           );
 
           // Again: no question and no second block, but a fresh script.
@@ -141,7 +132,7 @@ describe("setting up a PowerShell profile", () => {
           assert.deepEqual(readFileSync(profile), damaged);
           assert.deepEqual(
             readFileSync(join(state, "weka.ps1")),
-            readFileSync(SCRIPT),
+            powerShellScript(),
           );
         },
         { testCases: 60 },
@@ -173,7 +164,7 @@ describe("weka in PowerShell", () => {
         // A quote in the path, to check the profile line too.
         const state = join(dir, "it's");
         mkdirSync(state);
-        writeFileSync(join(state, "weka.ps1"), readFileSync(SCRIPT));
+        writeFileSync(join(state, "weka.ps1"), powerShellScript());
 
         const word = gs.oneOf(
           gs.just("--"),

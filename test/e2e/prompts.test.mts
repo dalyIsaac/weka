@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -15,6 +15,7 @@ import {
   FIXTURE_REPO,
   ensureBuilt,
   makeTempDir,
+  readText,
   removeDir,
   runCli,
   writeText,
@@ -351,4 +352,88 @@ describe("questions in a terminal", () => {
     assert.equal(result.status, 0, result.output);
     assert.match(result.output, /Recreated/);
   });
+});
+
+describe("weka setup in a terminal", () => {
+  /** Each shell, with a startup file that it already has and a command that says whether it completes weka. */
+  const SHELLS = [
+    {
+      shell: "bash",
+      file: process.platform === "darwin" ? ".bash_profile" : ".bashrc",
+      before: "# mine\n",
+      check: [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `. ~/${process.platform === "darwin" ? ".bash_profile" : ".bashrc"}; complete -p weka`,
+      ],
+      expected: /-F _weka weka/,
+    },
+    {
+      shell: "zsh",
+      file: ".zshrc",
+      // -u, because the folders of a CI machine can have permissions that compinit asks about.
+      before: "autoload -Uz compinit && compinit -D -u\n",
+      check: ["-i", "-c", "print -r -- $_comps[weka]"],
+      expected: /^_weka$/m,
+    },
+    {
+      shell: "fish",
+      file: ".config/fish/config.fish",
+      before: "# mine\n",
+      // fish loads completion only for a command that exists.
+      check: ["-c", "function weka; echo prune; end; complete -C 'weka prun'"],
+      expected: /^prune$/m,
+    },
+  ];
+
+  for (const { shell, file, before: text, check, expected } of SHELLS) {
+    it(`sets up tab completion for ${shell}, once`, async (t) => {
+      const found = spawnSync(shell, ["-c", "exit 0"]).status === 0;
+      if (process.platform === "win32" || !found) {
+        t.skip(`needs ${shell} on macOS or Linux`);
+        return;
+      }
+      const fx = repoWith();
+      const home = makeTempDir();
+      created.push(home);
+      writeText(join(home, file), text);
+      const shellEnv: NodeJS.ProcessEnv = {
+        ...env(),
+        HOME: home,
+        SHELL: shell,
+        WEKA_STATE_DIR: join(home, "state"),
+      };
+      delete shellEnv["XDG_CONFIG_HOME"];
+      delete shellEnv["ZDOTDIR"];
+      const setup = (): Terminal =>
+        openTerminal(fx.primary, ["setup"], shellEnv);
+
+      const no = setup();
+      await no.waitFor(new RegExp(`Set up tab completion for ${shell}\\?`));
+      await no.waitFor(/○ Yes \/ ● No/);
+      no.type(KEYS.enter);
+      assert.equal((await no.exit()).status, 0);
+      assert.equal(readText(join(home, file)), text);
+
+      const yes = setup();
+      await yes.waitFor(/○ Yes \/ ● No/);
+      yes.type("y");
+      const result = await yes.exit();
+      assert.equal(result.status, 0, result.output);
+      assert.match(result.output, /Open a new terminal to use it/);
+      assert.ok(readText(join(home, file)).startsWith(text));
+
+      const started = spawnSync(shell, check, {
+        cwd: fx.primary,
+        env: shellEnv,
+        encoding: "utf8",
+      });
+      assert.match(started.stdout, expected, started.stderr);
+
+      const again = await setup().exit();
+      assert.equal(again.status, 0);
+      assert.doesNotMatch(again.output, /tab completion/);
+    });
+  }
 });

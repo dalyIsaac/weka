@@ -19,8 +19,9 @@
 //   WEKA_FAKE_IMAGE_VERSION  The version a pull fetches. Default "1". It is part
 //                          of the pulled image's layers.
 //   WEKA_FAKE_EXEC         What the command given to `devcontainer exec` does, as
-//                          JSON: {"status","stdout","stderr","stdin"}. All are
-//                          optional. `"stdin": true` copies stdin to stdout first.
+//                          JSON: {"status","stdout","stderr","stdin","env"}. All
+//                          are optional. `"stdin": true` copies stdin to stdout
+//                          first, and "env" names a variable to print the value of.
 //
 // Commands:
 //   docker --version | info
@@ -601,6 +602,34 @@ function inspectImages(rest) {
   );
 }
 
+/** `docker image`: ls, inspect and rm. As in Docker, one that a container uses can't be removed. */
+function images([sub, ...rest]) {
+  if (sub === "inspect") return inspectImages(rest);
+  const state = loadState();
+  if (sub === "ls") {
+    for (const ref of Object.keys(state.images)) console.log(normaliseRef(ref));
+  }
+  return sub === "rm" ? removeImages(state, targets(rest)) : 0;
+}
+
+function removeImages(state, names) {
+  let status = 0;
+  for (const ref of names) {
+    const key = imageKey(state, ref);
+    const used = state.containers.some(
+      (c) => normaliseRef(c.image) === normaliseRef(ref),
+    );
+    if (key === undefined || used) {
+      console.error(
+        `Error response from daemon: ${used ? "image is in use" : "No such image"}: ${ref}`,
+      );
+      status = 1;
+    } else delete state.images[key];
+  }
+  saveState(state);
+  return status;
+}
+
 function ps(rest) {
   const all = rest.includes("-a") || rest.includes("--all");
   const labelFilters = flagValues(rest, "--filter")
@@ -695,7 +724,7 @@ function docker(sub, rest) {
     case "container":
       return rest[0] === "inspect" ? inspectContainers(rest.slice(1)) : 0;
     case "image":
-      return rest[0] === "inspect" ? inspectImages(rest.slice(1)) : 0;
+      return images(rest);
     case "pull": {
       const state = loadState();
       for (const ref of refs(rest)) {
@@ -1032,6 +1061,7 @@ function execInside(rest) {
   const fake = JSON.parse(process.env.WEKA_FAKE_EXEC ?? "{}");
   if (fake.stdin) process.stdout.write(readFileSync(0));
   process.stdout.write(fake.stdout ?? "");
+  if (fake.env) process.stdout.write(process.env[fake.env] ?? "unset");
   process.stderr.write(fake.stderr ?? "");
   return fake.status ?? 0;
 }

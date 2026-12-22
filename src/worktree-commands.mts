@@ -16,6 +16,7 @@ import {
   hasMore,
   losesData,
   lookUp,
+  removeImages,
   tearDown,
   type Resources,
 } from "./teardown.mts";
@@ -62,6 +63,19 @@ function table(rows: readonly (readonly string[])[]): string {
     .join("\n")}\n`;
 }
 
+/** What to run next in a new worktree, by a name that no shell needs quoted. */
+function nextCommands(entry: Pick<Entry, "name" | "slug">): string {
+  const name = /^[\w.][\w./+-]*$/.test(entry.name) ? entry.name : entry.slug;
+  const rows = [
+    [`weka shell ${name}`, "Open a shell in the dev container"],
+    [`weka exec ${name} -- <command>`, "Run a command in it"],
+    [`weka code ${name}`, "Open it in VS Code"],
+    [`weka down ${name}`, "Stop it"],
+    [`weka rm ${name}`, "Remove the worktree and its dev container"],
+  ];
+  return `\nNext:\n${table(rows.map(([command, about]) => [`  ${command}`, about ?? ""]))}`;
+}
+
 export async function newWorktree(
   parsed: Parsed,
   context: Context,
@@ -100,7 +114,7 @@ export async function newWorktree(
           warnings += `warning: ${text}\n`;
         },
       );
-      return ok(`${stdout}${started}`, warnings);
+      return ok(`${stdout}${started}${nextCommands(entry)}`, warnings);
     } catch (error) {
       return {
         exitCode: 1,
@@ -277,7 +291,24 @@ interface Plan {
   problem?: string;
 }
 
-function planRemoval(primary: string, entry: Entry, force: boolean): Plan {
+/** The options that `weka rm` and `weka prune` share. */
+interface RemovalOptions {
+  force: boolean;
+  keepImages: boolean;
+}
+
+function removalOptions(parsed: Parsed): RemovalOptions {
+  return {
+    force: parsed.flags.includes("--force"),
+    keepImages: parsed.flags.includes("--keep-images"),
+  };
+}
+
+function planRemoval(
+  primary: string,
+  entry: Entry,
+  { force, keepImages }: RemovalOptions,
+): Plan {
   const nothing = { resources: undefined, names: [], warnings: [] };
   const blocker = removalBlocker(primary, entry, { force });
   if (blocker !== undefined) return { ...nothing, problem: blocker };
@@ -285,7 +316,13 @@ function planRemoval(primary: string, entry: Entry, force: boolean): Plan {
   const { names } = found;
   switch (found.status) {
     case "found":
-      return { resources: found.resources, names, warnings: [] };
+      return {
+        resources: keepImages
+          ? { ...found.resources, images: [] }
+          : found.resources,
+        names,
+        warnings: [],
+      };
     case "shared":
       return {
         ...nothing,
@@ -332,17 +369,17 @@ function planRemoval(primary: string, entry: Entry, force: boolean): Plan {
 function planAgain(
   repo: Repo,
   entry: Entry,
-  force: boolean,
+  options: RemovalOptions,
   before: Plan,
 ): Plan {
   const { allowed, reasons } = decideRemoval(
     entryState(repo.primary, entry, repo.base),
-    { force },
+    options,
   );
   if (!allowed) {
     return { ...before, problem: `it now has ${reasons.join(", ")}` };
   }
-  const now = planRemoval(repo.primary, entry, force);
+  const now = planRemoval(repo.primary, entry, options);
   if (now.problem === undefined && hasMore(now.resources, before.resources)) {
     return {
       ...now,
@@ -384,7 +421,16 @@ function runPlan(
   if (resources === undefined) return { warning: "", removed: undefined };
   try {
     tearDown(resources, primary);
-    return { warning: "", removed: resources };
+    const images = removeImages(resources.images, primary);
+    return {
+      warning: warningLines(
+        images.left.map(
+          ({ image, reason }) =>
+            `couldn't remove the image ${image}: ${reason}`,
+        ),
+      ),
+      removed: { ...resources, images: images.removed },
+    };
   } catch (error) {
     const reason = errorMessage(error);
     if (!force) {
@@ -408,7 +454,8 @@ export async function removeWorktreeCommand(
   parsed: Parsed,
   context: Context,
 ): Promise<RunResult> {
-  const force = parsed.flags.includes("--force");
+  const options = removalOptions(parsed);
+  const { force } = options;
   const yes = parsed.flags.includes("--yes");
   const deleteBranch = parsed.flags.includes("--delete-branch");
   const input = parsed.positionals[0];
@@ -448,7 +495,7 @@ export async function removeWorktreeCommand(
       );
     }
 
-    const plan = planRemoval(repo.primary, entry, force);
+    const plan = planRemoval(repo.primary, entry, options);
     if (plan.problem !== undefined) {
       return fail(`weka rm: can't remove ${entry.name}: ${plan.problem}`);
     }
@@ -470,7 +517,7 @@ export async function removeWorktreeCommand(
       if (!ask(question)) return fail("Aborted");
     }
 
-    const latest = planAgain(repo, entry, force, plan);
+    const latest = planAgain(repo, entry, options, plan);
     if (latest.problem !== undefined) {
       return fail(`weka rm: can't remove ${entry.name}: ${latest.problem}`);
     }
@@ -519,7 +566,8 @@ export async function pruneWorktrees(
   const atDefault = parsed.flags.includes("--at-default");
   const dryRun = parsed.flags.includes("--dry-run");
   const yes = parsed.flags.includes("--yes");
-  const force = parsed.flags.includes("--force");
+  const options = removalOptions(parsed);
+  const { force } = options;
   try {
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
@@ -553,7 +601,7 @@ export async function pruneWorktrees(
         skipped.push({ entry: candidate.entry, reasons: decision.reasons });
         continue;
       }
-      const plan = planRemoval(repo.primary, candidate.entry, force);
+      const plan = planRemoval(repo.primary, candidate.entry, options);
       if (plan.problem === undefined) removable.push({ ...candidate, plan });
       else blocked.push({ entry: candidate.entry, problem: plan.problem });
     }
@@ -621,7 +669,7 @@ export async function pruneWorktrees(
     let failures = blocked.length;
     const repoPath = canonicalPath(repo.primary);
     for (const { entry, reason, plan } of removable) {
-      const latest = planAgain(repo, entry, force, plan);
+      const latest = planAgain(repo, entry, options, plan);
       if (latest.problem !== undefined) {
         failures++;
         stderr += `weka prune: can't remove ${entry.name}: ${latest.problem}\n`;

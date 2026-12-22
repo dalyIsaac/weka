@@ -4,9 +4,11 @@ import {
   composeProjectOf,
   projectResources,
   removeContainers,
+  removeImage,
   removeResources,
   stopRunning,
   worktreeContainers,
+  worktreeImages,
   type ComposeResource,
   type Container,
 } from "./container.mts";
@@ -26,6 +28,8 @@ export interface Resources {
   networks: ComposeResource[];
   volumes: ComposeResource[];
   anonymous: string[];
+  /** The names of the images built for it. They can be built again. */
+  images: string[];
 }
 
 export type Lookup = {
@@ -48,6 +52,7 @@ const NOTHING: Resources = {
   networks: [],
   volumes: [],
   anonymous: [],
+  images: [],
 };
 
 function errorMessage(error: unknown): string {
@@ -69,6 +74,7 @@ function read(key: WorktreeKey, cwd: string): Resources {
       inProject.flatMap((c) => c.volumes),
       cwd,
     ),
+    images: worktreeImages(project, own, cwd),
   };
 }
 
@@ -87,10 +93,11 @@ function merge(parts: readonly Resources[]): Resources {
     networks: byId(parts.flatMap((p) => p.networks)),
     volumes: byId(parts.flatMap((p) => p.volumes)),
     anonymous: [...new Set(parts.flatMap((p) => p.anonymous))],
+    images: [...new Set(parts.flatMap((p) => p.images))],
   };
 }
 
-/** The ids of everything in `resources`. */
+/** The ids of everything in `resources` but the images, which hold nothing of the user's. */
 function ids(resources: Resources): string[] {
   const { containers, networks, volumes, anonymous } = resources;
   return [
@@ -153,30 +160,35 @@ export function lookUp(primary: string, entry: Entry): Lookup {
   }
 }
 
+/** The line for the containers, if there are any, with whether they run when `state` is set. */
+function describeContainers(resources: Resources, state: boolean): string[] {
+  const { containers, onlyDevContainer } = resources;
+  if (containers.length === 0) return [];
+  const running = containers.filter((c) => c.running).length;
+  if (onlyDevContainer) {
+    const status = running > 0 ? "running" : "stopped";
+    return [`dev container${state ? ` (${status})` : ""}`];
+  }
+  const s = containers.length === 1 ? "" : "s";
+  return [
+    `${containers.length} container${s}${state ? ` (${running} running)` : ""}`,
+  ];
+}
+
 /** One line for each thing that is removed, such as `dev container (running)`. Without `state`, it leaves out what was running. */
 export function describeResources(
   resources: Resources,
   options: { state: boolean } = { state: true },
 ): string[] {
-  const { containers, networks, volumes, anonymous } = resources;
-  const lines: string[] = [];
-  const running = containers.filter((c) => c.running).length;
-  if (resources.onlyDevContainer) {
-    const state = ` (${running > 0 ? "running" : "stopped"})`;
-    lines.push(`dev container${options.state ? state : ""}`);
-  } else if (containers.length > 0) {
-    const s = containers.length === 1 ? "" : "s";
-    const state = ` (${running} running)`;
-    lines.push(
-      `${containers.length} container${s}${options.state ? state : ""}`,
-    );
-  }
+  const { networks, volumes, anonymous, images } = resources;
+  const lines = describeContainers(resources, options.state);
   for (const network of networks) lines.push(`network ${network.name}`);
   for (const volume of volumes) lines.push(`volume ${volume.name}`);
   if (anonymous.length > 0) {
     const s = anonymous.length === 1 ? "" : "s";
     lines.push(`${anonymous.length} anonymous volume${s}`);
   }
+  for (const image of images) lines.push(`image ${image}`);
   return lines;
 }
 
@@ -188,6 +200,7 @@ export function losesData(resources: Resources): boolean {
 /**
  * Stops and removes the containers, then the volumes and networks that only
  * they used. Throws when Docker fails, with the rest left for another try.
+ * The images are left to removeImages.
  */
 export function tearDown(resources: Resources, cwd: string): void {
   const { containers, networks, volumes } = resources;
@@ -223,4 +236,25 @@ export function tearDown(resources: Resources, cwd: string): void {
       cwd,
     );
   }
+}
+
+/**
+ * Removes the images. One that can't be removed only costs disk space, so it
+ * is returned in `left` with Docker's reason, rather than thrown.
+ */
+export function removeImages(
+  images: readonly string[],
+  cwd: string,
+): { removed: string[]; left: { image: string; reason: string }[] } {
+  const removed: string[] = [];
+  const left: { image: string; reason: string }[] = [];
+  for (const image of images) {
+    try {
+      removeImage(image, cwd);
+      removed.push(image);
+    } catch (error) {
+      left.push({ image, reason: errorMessage(error) });
+    }
+  }
+  return { removed, left };
 }

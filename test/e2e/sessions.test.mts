@@ -121,6 +121,7 @@ const behaviour = (value: {
   stdout?: string;
   stderr?: string;
   stdin?: boolean;
+  env?: string;
 }): Record<string, string> => ({ WEKA_FAKE_EXEC: JSON.stringify(value) });
 
 describe("weka exec and shell", () => {
@@ -173,6 +174,17 @@ describe("weka exec and shell", () => {
       const input = "line one\nline two";
       const result = fx.ok(args, { fake: behaviour({ stdin: true }), input });
       assert.equal(result.stdout, input);
+    }
+  });
+
+  it("turn off Docker's tips, unless the user set them", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    for (const env of ["DOCKER_CLI_HINTS", "DOCKER_CLI_HOOKS"]) {
+      const fake = behaviour({ env });
+      assert.equal(fx.ok(["exec", "--", "x"], { fake }).stdout, "false");
+      const set = fx.ok(["shell"], { fake: { ...fake, [env]: "true" } });
+      assert.equal(set.stdout, "true");
     }
   });
 

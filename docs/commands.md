@@ -22,14 +22,16 @@ weka
 │   ├── rm <branch or name>                 Remove a worktree and its dev container (alias remove)
 │   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes, or when its container can't be removed
 │   │   ├── --yes                           Don't ask for confirmation
-│   │   └── --delete-branch                 Also delete the branch
+│   │   ├── --delete-branch                 Also delete the branch
+│   │   └── --keep-images                   Keep the images that were built for the worktree
 │   │
 │   └── prune                               Remove worktrees whose branches are merged or gone upstream, and their dev containers
 │       ├── --all                           Also consider worktrees that aren't merged or gone upstream (never the default branch's worktree)
 │       ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
 │       ├── --dry-run                       List what would be removed and change nothing
 │       ├── --yes                           Don't ask for confirmation
-│       └── --force                         Remove worktrees that would be skipped as unsafe, or whose container can't be removed
+│       ├── --force                         Remove worktrees that would be skipped as unsafe, or whose container can't be removed
+│       └── --keep-images                   Keep the images that were built for the worktrees
 │
 │
 ├── Use the dev container
@@ -74,7 +76,7 @@ Its folder is the name with `/` and other unsafe characters replaced by `-`, so 
 If another worktree already has that folder name, a six-character hash of the name is added, as in `feature-x-3f9a1c`.
 
 `weka new` prints the path and how the branch was found.
-It then does what [`weka up`](#up) does for the new worktree.
+It then does what [`weka up`](#up) does for the new worktree, and lists the commands you can run next.
 If that fails, `weka new` prints the error and exits with a non-zero code, but keeps the worktree.
 Fix the problem, then run `weka up`.
 That includes a `weka.json` with no `devcontainer` section.
@@ -138,7 +140,12 @@ The confirmation names the volumes, because their data can't be recovered.
 `--yes` skips the confirmation, so it deletes them without asking.
 
 weka keeps volumes and networks that other worktrees may share: external ones, and those with their own `name` in the Compose file.
-It also keeps every volume of a dev container that doesn't use Compose, and the images it built.
+It also keeps every volume of a dev container that doesn't use Compose.
+
+It also removes the images that were built for the worktree, unless you pass `--keep-images`.
+They can be built again from the same files, and Docker's build cache is kept, so that is usually quick.
+weka keeps images that were pulled, base images, and those with an `image` name of their own in the Compose file, because other worktrees may use them.
+If an image can't be removed, weka warns and carries on.
 
 If Docker fails part of the way, the worktree is kept, and running `weka rm` again removes the rest.
 With `--force`, weka warns about what may be left behind and removes the worktree anyway.
@@ -162,7 +169,7 @@ Each worktree it removes also has its branch deleted.
 
 - `--at-default` also removes worktrees whose branch tip is the same commit as the default branch's tip.
 - `--all` also considers worktrees that aren't merged or gone upstream (never the default branch's worktree), such as an unmerged branch with nothing unpushed.
-- `--dry-run` lists what would be removed, including containers, networks and volumes, and what would be skipped. It changes nothing.
+- `--dry-run` lists what would be removed, including containers, networks, volumes and images, and what would be skipped. It changes nothing.
 - `--yes` skips the one confirmation for the whole batch.
 - `--force` removes worktrees that have uncommitted, unpushed or unmerged work, that have submodules, or whose containers can't be checked or removed.
 
@@ -170,7 +177,8 @@ Without `--force`, a worktree with any of that work is listed as skipped, with i
 The worktree the current folder is in is always skipped.
 When nothing is left to remove, prune prints `Nothing to prune`.
 
-Like [`weka rm`](#containers-and-volumes), prune removes the dev container of each worktree it removes, deletes its Compose project's volumes, and releases its host ports.
+Like [`weka rm`](#containers-and-volumes), prune removes the dev container of each worktree it removes, deletes its Compose project's volumes and the images built for it, and releases its host ports.
+Pass `--keep-images` to keep the images.
 If a container can't be checked or removed, prune keeps that worktree, continues with the others, and exits with a non-zero code.
 
 ## up

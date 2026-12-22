@@ -17,12 +17,22 @@ function cliScript(): string {
 }
 
 /**
+ * Turns off the tips that Docker prints in a terminal after some commands, such
+ * as one for Docker Debug after every `docker exec`. The first name is for
+ * older versions. Neither replaces what the user has set.
+ */
+const NO_TIPS = { DOCKER_CLI_HINTS: "false", DOCKER_CLI_HOOKS: "false" };
+
+/**
  * Runs the dev container CLI. It runs in Node directly, because the .cmd file
  * that npm makes for it on Windows can't take arguments with line breaks.
  */
 export function runDevcontainer(
   args: readonly string[],
-  options?: ExecOptions,
+  options: ExecOptions = {},
 ): ExecResult {
-  return exec(process.execPath, [cliScript(), ...args], options);
+  return exec(process.execPath, [cliScript(), ...args], {
+    ...options,
+    env: { ...NO_TIPS, ...(options.env ?? process.env) },
+  });
 }

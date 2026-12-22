@@ -211,15 +211,6 @@ export function deleteBranch(
   return { ok: result.ok, stderr: result.stderr };
 }
 
-/** Removes administrative data for worktrees whose folders no longer exist. */
-export function pruneWorktreeMetadata(repo: string): {
-  ok: boolean;
-  stderr: string;
-} {
-  const result = git(repo, ["worktree", "prune"]);
-  return { ok: result.ok, stderr: result.stderr };
-}
-
 /**
  * The state of `branch`, checked out at `worktreePath`, relative to the default
  * branch `base` (default: defaultBranch(repo)) and its upstream.

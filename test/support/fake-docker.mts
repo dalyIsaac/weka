@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { z } from "zod";
 
@@ -94,7 +94,8 @@ export interface FakeDocker {
   /** Holds calls.jsonl and state.json. */
   dataDir: string;
   /**
-   * A copy of base with binDir first on PATH and WEKA_FAKE_DOCKER_DIR set.
+   * A copy of base with binDir first on PATH, and WEKA_FAKE_DOCKER_DIR and
+   * WEKA_DEVCONTAINER_CLI set.
    * Any WEKA_FAKE_* keys in base are removed first, then `overrides` is added.
    */
   env(
@@ -138,6 +139,12 @@ export function makeFakeDocker(): FakeDocker {
   writeLauncher(binDir, "devcontainer");
   // Always there, so that no test opens the developer's VS Code.
   writeLauncher(binDir, "code");
+  // weka runs its own copy of the dev container CLI, so it is pointed at this one.
+  const cli = join(binDir, "devcontainer.mjs");
+  writeText(
+    cli,
+    `process.argv.splice(2, 0, "devcontainer");\nawait import(${JSON.stringify(pathToFileURL(SCRIPT).href)});\n`,
+  );
 
   return {
     binDir,
@@ -158,6 +165,7 @@ export function makeFakeDocker(): FakeDocker {
       }
       env.PATH = [binDir, ...rest].join(delimiter);
       env.WEKA_FAKE_DOCKER_DIR = dataDir;
+      env.WEKA_DEVCONTAINER_CLI = cli;
       return env;
     },
     calls() {

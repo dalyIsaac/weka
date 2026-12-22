@@ -78,7 +78,7 @@ CONTAINER is the state of the worktree's dev container:
 
 - `running` or `stopped`.
 - `none` when it has no container. The primary clone never has one.
-- `unknown` when weka can't tell, because Docker can't be read or another worktree's folder has the same name.
+- `unknown` when weka can't tell, because Docker can't be read or another worktree uses the same name.
 
 If Docker can't be read, `weka ls` still lists the worktrees, warns with the reason, and exits with code 0.
 
@@ -99,7 +99,7 @@ weka refuses to remove:
 - a worktree that the current folder is inside, so run `weka rm` after you `cd` out of it;
 - a locked worktree, until you run `git worktree unlock`;
 - a worktree whose `.git` file is missing or broken, until you run `git worktree repair`;
-- a worktree with submodules;
+- a worktree with initialised submodules;
 - a worktree with uncommitted changes, unpushed commits or unmerged commits;
 - a worktree whose dev container can't be checked or removed, for example because Docker isn't running.
 
@@ -131,9 +131,10 @@ It also keeps every volume of a dev container that doesn't use Compose, and the 
 If Docker fails part of the way, the worktree is kept, and running `weka rm` again removes the rest.
 With `--force`, weka warns about what may be left behind and removes the worktree anyway.
 A worktree that never had a dev container can be removed without Docker.
-If another worktree's folder has the same name, weka can't tell whose container it is, so it keeps the container and warns.
-If the container was made for another folder, for example because you ran `git worktree move`, `weka rm` refuses, because the data may be another worktree's.
-Run `weka up` first if the container belongs to this worktree, or pass `--force` to remove the worktree and leave the container.
+weka records in git's own data for each worktree which containers it made, so it finds them after `git worktree move` too, and never removes another worktree's.
+If Docker has a container or volumes under the worktree's name that no worktree is recorded for, `weka rm` refuses.
+Run `weka up` first if they belong to this worktree, or pass `--force` to remove the worktree and leave them.
+If a container appears while `weka rm` waits for your answer, it stops, so run it again.
 
 ## prune
 
@@ -172,6 +173,8 @@ It needs a [`devcontainer` section](weka-json.md#devcontainer).
 weka knows a worktree's container and ports by its folder name.
 When two worktrees have folders with the same name, ignoring case, `weka up` and `weka down` refuse both.
 Rename one with `git worktree move`.
+Names that differ only in characters that Docker doesn't allow, such as `my feature` and `my-feature`, count as the same.
+They also refuse a worktree whose folder name another worktree had before it was moved, because that worktree's container still has the name.
 `weka rm` and `weka prune` keep the ports while another worktree has the name.
 
 ### initializeCommand
@@ -261,7 +264,6 @@ It sets `COMPOSE_PROJECT_NAME` for this, so a value from your shell or a `.env` 
 `weka up` exits with an error when:
 
 - Docker, or a Docker-compatible CLI that provides `docker`, is missing.
-- The dev container CLI is missing (`npm install --global @devcontainers/cli@0.93.0`).
 - The Docker engine isn't running.
 - A Compose config is used with Buildx 0.37.2 or later and Docker Compose older than 5.7.0.
   The build then fails with `additional privileges requested`, so upgrade Docker Compose.
@@ -299,6 +301,9 @@ weka exec -- sh -c 'echo "$HOME" | wc -c'
 ```
 
 The command starts in the container's workspace folder, whichever subfolder you run `weka exec` from.
+In PowerShell, quote the dashes, as in `weka exec '--' ls`.
+PowerShell removes unquoted ones before weka sees them.
+
 It uses weka's own input and output, so you can pipe to and from it.
 
 `weka exec` exits with the command's exit code.
@@ -343,7 +348,7 @@ On a repository that is already set up it prints `already set up` and changes no
 
 It exits with an error when:
 
-- Any prerequisite is missing: `git`, Docker or a Docker-compatible CLI (such as Podman, which provides a `docker` command), Node.js 22.18.0 or later, or the dev container CLI (`npm install --global @devcontainers/cli@0.93.0`).
+- Any prerequisite is missing: `git`, Docker or a Docker-compatible CLI (such as Podman, which provides a `docker` command), or Node.js 22.18.0 or later.
 - There is no URL and the current folder isn't in a git repository.
 - It is run from a linked worktree and its primary clone can't be found.
 - The clone target exists and isn't a git clone.

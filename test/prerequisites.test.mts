@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
 import {
-  DEVCONTAINER_CLI_VERSION,
   MINIMUM_NODE,
   PREREQUISITES,
   checkContainerEngine,
@@ -139,32 +137,4 @@ describe("checkPrerequisites with tools", () => {
         tools.includes("node") && referenceIsOlder(nodeVersion, MINIMUM_NODE);
       assert.equal(problems.length, commands.length + (nodeIsOld ? 1 : 0));
     }));
-});
-
-describe("the dev container CLI version", () => {
-  it("is the same in the install hint, CI and the docs", () => {
-    const hint = PREREQUISITES.find(
-      (tool) => tool.name === "devcontainer",
-    )?.hint;
-    assert.ok(hint);
-    const texts = [
-      hint,
-      ...[
-        ".github/workflows/ci.yml",
-        "CONTRIBUTING.md",
-        "docs/commands.md",
-      ].map((path) =>
-        readFileSync(new URL(`../${path}`, import.meta.url), "utf8"),
-      ),
-    ];
-    for (const text of texts) {
-      const versions = [
-        ...text.matchAll(/@devcontainers\/cli(?:@([\w.-]*\w))?/g),
-      ];
-      assert.notEqual(versions.length, 0);
-      for (const [mention, version] of versions) {
-        assert.equal(version, DEVCONTAINER_CLI_VERSION, mention);
-      }
-    }
-  });
 });

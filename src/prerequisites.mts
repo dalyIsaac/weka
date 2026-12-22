@@ -11,9 +11,6 @@ export interface Prerequisite {
 /** The oldest Node.js that runs weka. */
 export const MINIMUM_NODE = "22.18.0";
 
-/** The dev container CLI version weka is tested with. CI and the docs install the same one. */
-export const DEVCONTAINER_CLI_VERSION = "0.93.0";
-
 /**
  * Tools weka needs on PATH. Node is listed for its install hint, but it is
  * checked by version (see checkPrerequisites), not by running it.
@@ -36,12 +33,6 @@ export const PREREQUISITES: readonly Prerequisite[] = [
     command: "node",
     args: ["--version"],
     hint: "https://nodejs.org",
-  },
-  {
-    name: "devcontainer",
-    command: "devcontainer",
-    args: ["--version"],
-    hint: `npm install --global @devcontainers/cli@${DEVCONTAINER_CLI_VERSION}`,
   },
 ];
 

@@ -69,7 +69,6 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
-      - run: npm install --global @devcontainers/cli@0.93.0
       # The runner's Compose is older than 5.7.0, so its Buildx refuses the
       # Dockerfile that the dev container CLI generates (docker/compose#14285).
       - name: Install Docker Compose

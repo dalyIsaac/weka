@@ -277,12 +277,12 @@ describe("substituteVariables", () => {
 });
 
 describe("slugClashes", () => {
-  it("finds the other folders with the same name, ignoring case", () => {
+  it("finds the other folders with the same name, ignoring case and unsafe characters", () => {
     hegel.test(
       (tc) => {
         const entry = gs.tuples(
           gs.sampledFrom(["a", "b", "c"]),
-          gs.sampledFrom(["review", "Review", "other"]),
+          gs.sampledFrom(["my-review", "My review", "my  review", "other"]),
         );
         const entries = [
           ...new Map(

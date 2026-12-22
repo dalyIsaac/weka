@@ -15,9 +15,6 @@ const LABEL_COMPOSE_PROJECT = "com.docker.compose.project";
 /** The label Compose puts on the containers it makes, and not on the images it builds. */
 const LABEL_COMPOSE_CONFIG_HASH = "com.docker.compose.config-hash";
 
-/** The label the dev container CLI puts on a dev container: the folder on the host it was made for. */
-export const LABEL_LOCAL_FOLDER = "devcontainer.local_folder";
-
 export interface Container {
   id: string;
   labels: Record<string, string>;
@@ -278,22 +275,22 @@ export function projectResources(
     .map(({ Id, Name }) => ({ id: Id ?? Name, name: Name }));
 }
 
-/** Those of `names` that exist and that Docker made without being given a name. */
+/**
+ * Those of `names` that exist and that Docker made without being given a name.
+ * Such a name is 64 hex digits. The label for them is missing on older engines.
+ */
 export function anonymousVolumes(
   names: readonly string[],
   cwd: string,
 ): string[] {
-  if (names.length === 0) return [];
-  const all = new Set(
-    outputLines(
-      docker(
-        cwd,
-        ["volume", "ls", "-q", "--filter", "label=com.docker.volume.anonymous"],
-        "docker volume ls",
-      ),
-    ),
+  const candidates = [...new Set(names)].filter((name) =>
+    /^[0-9a-f]{64}$/.test(name),
   );
-  return [...new Set(names)].filter((name) => all.has(name));
+  if (candidates.length === 0) return [];
+  const all = new Set(
+    outputLines(docker(cwd, ["volume", "ls", "-q"], "docker volume ls")),
+  );
+  return candidates.filter((name) => all.has(name));
 }
 
 export function removeResources(

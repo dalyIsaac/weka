@@ -29,7 +29,7 @@ import {
 
 const created: string[] = [];
 
-/** Environment for the weka child process: stub docker and devcontainer first on PATH. */
+/** Environment for the weka child process: stub docker first on PATH. */
 let stubEnv: NodeJS.ProcessEnv = {};
 
 /** Runs `weka` with the stub tools on its PATH, so setup's prerequisite check passes. */
@@ -98,8 +98,8 @@ const outsideRepoSkip = tempDirInsideRepoReason();
 
 before(() => {
   ensureBuilt();
-  // weka setup only runs `docker --version` and `devcontainer --version`, so stubs stand in for the real tools.
-  stubEnv = envWithPathFirst(track(makeStubTools(["docker", "devcontainer"])));
+  // weka setup only runs `docker --version`, so a stub stands in for the real one.
+  stubEnv = envWithPathFirst(track(makeStubTools(["docker"])));
 });
 
 after(() => {
@@ -107,8 +107,8 @@ after(() => {
 });
 
 /**
- * A fresh folder holding only the node binary, so PATH can't reach git, docker
- * or devcontainer even when node's own folder would (e.g. /usr/bin).
+ * A fresh folder holding only the node binary, so PATH can't reach git or docker
+ * even when node's own folder would (e.g. /usr/bin).
  */
 function makeNodeOnlyDir(): string {
   const dir = track(makeTempDir("weka-node-only-"));

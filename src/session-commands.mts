@@ -11,6 +11,7 @@ import {
   type Target,
 } from "./container-commands.mts";
 import { findContainers, projectEnv, type Container } from "./container.mts";
+import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
 import { exec } from "./exec.mts";
 import { defaultRunner } from "./prerequisites.mts";
@@ -30,48 +31,13 @@ const LOGIN_SHELL = [
   'exec "$weka_shell" -l',
 ].join("; ");
 
-/** `text` as one single-quoted word for a POSIX shell. */
-function quote(text: string): string {
-  return `'${text.replaceAll("'", "'\\''")}'`;
-}
-
-/**
- * A POSIX shell script on one line that runs `args`, which may have line
- * breaks. printf makes those, as $1 (a newline, then a dot, because `$(...)`
- * drops trailing newlines) and $2 (a carriage return). They aren't variables,
- * which could change one in the command's environment.
- */
-export function singleLineScript(args: readonly string[]): string {
-  const words = args.map((arg) =>
-    quote(arg).replaceAll("\n", `'"\${1%.}"'`).replaceAll("\r", `'"$2"'`),
-  );
-  // `exec` would read a name that starts with a dash as an option.
-  const run = args[0]?.startsWith("-") ? "" : "exec ";
-  return `set -- "$(printf '\\n.')" "$(printf '\\r')"; ${run}${words.join(" ")}`;
-}
-
-/**
- * What to pass to `devcontainer exec` so that `args` run in the container.
- * They go as they are, except on Windows when one has a line break, which
- * devcontainer.cmd can't take.
- */
-export function containerCommand(
-  args: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-): string[] {
-  if (platform !== "win32" || !args.some((arg) => /[\r\n]/.test(arg))) {
-    return [...args];
-  }
-  return ["sh", "-c", singleLineScript(args)];
-}
-
 /** Finds the worktree and checks that its folder is there and that the tools work. */
 function openTarget(context: Context, input: string | undefined): Target {
   const target = findTarget(context, input);
   if (!existsSync(target.entry.path)) {
     throw new Error(`the folder ${target.entry.path} is missing`);
   }
-  requireTools(["docker", "devcontainer"]);
+  requireTools(["docker"]);
   return target;
 }
 
@@ -97,8 +63,7 @@ function runInside(
           : `the dev container for ${entry.name} isn't running. Start it with 'weka up ${entry.name}'.`,
       );
     }
-    const result = exec(
-      "devcontainer",
+    const result = runDevcontainer(
       [
         "exec",
         "--container-id",
@@ -107,7 +72,7 @@ function runInside(
         ".",
         // Without it, the CLI reads a command that starts with a dash as an option.
         "--",
-        ...containerCommand(args),
+        ...args,
       ],
       {
         cwd: entry.path,

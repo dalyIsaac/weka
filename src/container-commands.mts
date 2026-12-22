@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { addClaim, otherClaimant, readClaims } from "./claims.mts";
 import {
   composeArgs,
   composeConfig,
@@ -39,6 +40,7 @@ import {
   type Generated,
   type PortMapping,
 } from "./devcontainer-config.mts";
+import { runDevcontainer } from "./devcontainer-cli.mts";
 import { baseImages } from "./dockerfile.mts";
 import { exec, execShell, type ExecResult } from "./exec.mts";
 import { git } from "./git.mts";
@@ -156,6 +158,16 @@ export function findTarget(
   if (clash !== undefined) {
     throw new Error(
       `${entry.path} and ${clash.path} have the same folder name, so weka can't tell their containers and ports apart. Rename one with 'git worktree move'.`,
+    );
+  }
+  const holder = otherClaimant(
+    readClaims(repo.primary),
+    entry.path,
+    entry.slug,
+  );
+  if (holder !== undefined) {
+    throw new Error(
+      `the dev container called ${entry.slug} belongs to ${holder.path}, which had this folder name before. Rename ${entry.path} with 'git worktree move'.`,
     );
   }
   const key = { repo: canonicalPath(repo.primary), worktree: entry.slug };
@@ -444,8 +456,7 @@ function dockerfileImage(images: Images): string[] {
       pullBases(images, () => readFileSync(path, "utf8"), buildArgs);
     }
   }
-  const result = exec(
-    "devcontainer",
+  const result = runDevcontainer(
     ["build", "--workspace-folder", ".", "--image-name", images.imageName],
     { cwd: worktree, env: images.env, output: "progress" },
   );
@@ -531,8 +542,10 @@ export async function up(
     );
   }
 
-  requireTools(["docker", "devcontainer"]);
+  requireTools(["docker"]);
   refuseTrackedFiles(worktree);
+  // Before anything gets the name, so that weka rm always finds it.
+  addClaim(gitDir, worktree, key.worktree);
   const project = composeProjectName(key.repo, key.worktree);
   const env = projectEnv(project);
   const variables = { localWorkspaceFolder: worktree, env };
@@ -664,7 +677,7 @@ export async function up(
   const makes = decision.action === "create" || decision.action === "recreate";
   if (makes) writeFileSync(setupMarker, "");
   // Also for a running container: it is quick, and makes sure it is ready.
-  const result = exec("devcontainer", ["up", "--workspace-folder", "."], {
+  const result = runDevcontainer(["up", "--workspace-folder", "."], {
     cwd: worktree,
     env,
     output: "progress",

@@ -13,7 +13,6 @@ import { canonicalPath } from "../../src/paths.mts";
 import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
 import { drawCommandArgument } from "../support/generators.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
-import { PRINT_WORDS, findSh, printedWords } from "../support/posix-sh.mts";
 import {
   createRepoTemplate,
   type RepoTemplate,
@@ -196,23 +195,12 @@ describe("weka exec and shell", () => {
     assert.ok(!fx.calls("devcontainer").some((args) => args[0] === "exec"));
   });
 
-  it("exec passes everything after -- to the container unchanged", (t) => {
+  it("exec passes everything after -- to the container unchanged", () => {
     const fx = fixture();
     fx.ok(["up"]);
-    const sh = findSh();
-    if (WINDOWS && sh === undefined) {
-      t.diagnostic("no POSIX sh, so arguments with line breaks aren't checked");
-    }
     const check = (args: string[]): void => {
-      const command = [...PRINT_WORDS, ...args];
-      fx.ok(["exec", "--", ...command]);
-      const received = fx.lastCommand();
-      if (!WINDOWS || !args.some((arg) => /[\r\n]/.test(arg))) {
-        assert.deepEqual(received, command);
-      } else if (sh !== undefined) {
-        assert.deepEqual(received.slice(0, 2), ["sh", "-c"]);
-        assert.deepEqual(printedWords(sh, received[2] ?? ""), args);
-      }
+      fx.ok(["exec", "--", ...args]);
+      assert.deepEqual(fx.lastCommand(), args);
     };
     // Known hard ones, so they run every time.
     check(["", "a b", 'a"&b', "%PATH%", "^", "$HOME", "x\\", "é 😀"]);

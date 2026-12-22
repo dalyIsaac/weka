@@ -313,6 +313,14 @@ export function parseArguments(
   command: Command,
   args: readonly string[],
 ): Parsed | string {
+  if (command.passthrough && !args.includes("--")) {
+    // npm's PowerShell launcher for weka loses the dashes unless they are quoted.
+    const hint =
+      process.platform === "win32"
+        ? `. In PowerShell, quote the dashes: weka ${command.name} '--' <command>`
+        : "";
+    return `missing command; pass it after \`--\`${hint}`;
+  }
   const positionals: string[] = [];
   const flags: string[] = [];
   let rest: string[] = [];

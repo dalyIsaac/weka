@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 
+import { otherClaimant, readClaims } from "./claims.mts";
 import { repoContainers, type Container } from "./container.mts";
 import { up } from "./container-commands.mts";
 import { loadConfig } from "./config.mts";
@@ -18,6 +19,7 @@ import {
 } from "./repo.mts";
 import {
   describeResources,
+  hasMore,
   losesData,
   lookUp,
   tearDown,
@@ -184,6 +186,7 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
     const current = containing(repo.cwd, infos);
     const repoPath = canonicalPath(repo.primary);
     const entries = listEntries(repo.primary);
+    const claims = readClaims(repo.primary);
 
     let stderr = "";
     let containers: Container[] | undefined = [];
@@ -228,7 +231,9 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
       const primary = index === 0;
       // weka can't tell which of them a container or port belongs to.
       const shared =
-        !primary && slugClashes({ slug, path: info.path }, entries).length > 0;
+        !primary &&
+        (slugClashes({ slug, path: info.path }, entries).length > 0 ||
+          otherClaimant(claims, info.path, slug) !== undefined);
       return {
         current: info === current,
         name: primary ? "(primary)" : (info.branch ?? slug),
@@ -248,11 +253,17 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
 }
 
 /** Frees the ports of a removed worktree. Returns a warning line when that fails, else nothing. */
-async function release(repo: string, entry: Entry): Promise<string> {
-  // Ports are kept under the folder's name, so another worktree with it still needs them.
-  if (slugClashes(entry, listEntries(repo)).length > 0) return "";
+async function release(
+  repo: string,
+  entry: Entry,
+  names: readonly string[],
+): Promise<string> {
   try {
-    await releasePorts({ repo, worktree: entry.slug });
+    for (const worktree of names) {
+      // One at a time: each release takes the registry's lock.
+      // oxlint-disable-next-line no-await-in-loop
+      await releasePorts({ repo, worktree });
+    }
     return "";
   } catch (error) {
     return `warning: couldn't release the ports of ${entry.name}: ${errorMessage(error)}\n`;
@@ -262,6 +273,8 @@ async function release(repo: string, entry: Entry): Promise<string> {
 /** What removing a worktree does in Docker, decided before anything is removed. */
 interface Plan {
   resources: Resources | undefined;
+  /** The names whose ports are released. */
+  names: string[];
   /** What the user should know: something is left behind. */
   warnings: string[];
   /** Why the worktree can't be removed. */
@@ -269,68 +282,78 @@ interface Plan {
 }
 
 function planRemoval(primary: string, entry: Entry, force: boolean): Plan {
+  const nothing = { resources: undefined, names: [], warnings: [] };
   const blocker = removalBlocker(primary, entry, { force });
-  if (blocker !== undefined) {
-    return { resources: undefined, warnings: [], problem: blocker };
-  }
+  if (blocker !== undefined) return { ...nothing, problem: blocker };
   const found = lookUp(primary, entry);
-  if (found.status === "found") {
-    return { resources: found.resources, warnings: [] };
+  const { names } = found;
+  switch (found.status) {
+    case "found":
+      return { resources: found.resources, names, warnings: [] };
+    case "shared":
+      return {
+        ...nothing,
+        warnings: [
+          `keeping the dev container and volumes of ${entry.name}, because ${found.path} uses the same name for its own`,
+        ],
+      };
+    case "unclaimed":
+      return force
+        ? {
+            ...nothing,
+            names,
+            warnings: [
+              `keeping the dev container and volumes called ${entry.slug}, because weka can't tell whether they belong to ${entry.name}`,
+            ],
+          }
+        : {
+            ...nothing,
+            problem: `Docker has a dev container or volumes called ${entry.slug}, but weka can't tell whether they belong to this worktree.\nIf they do, run 'weka up ${entry.name}' and try again. Or pass --force to remove the worktree and leave them behind.`,
+          };
+    case "failed":
+      break;
   }
-  if (found.status === "shared") {
-    const warnings = found.exists
-      ? [
-          `keeping the dev container and volumes of ${entry.name}, because ${found.path} has the same folder name`,
-        ]
-      : [];
-    return { resources: undefined, warnings };
-  }
-  if (found.status === "elsewhere") {
-    const why = `was made for ${found.path}, so it and its volumes may belong to another worktree`;
-    return force
-      ? {
-          resources: undefined,
-          warnings: [
-            `keeping the dev container and volumes of ${entry.name}: it ${why}`,
-          ],
-        }
-      : {
-          resources: undefined,
-          warnings: [],
-          problem: `its dev container ${why}.\nIf they belong to this one, run 'weka up ${entry.name}' and try again. Or pass --force to remove the worktree and leave them behind.`,
-        };
-  }
-  if (force) {
-    return {
-      resources: undefined,
-      warnings: [
-        `couldn't check the dev container of ${entry.name}, so it, its networks and its volumes may be left behind: ${found.reason}`,
-      ],
-    };
-  }
-  return {
-    resources: undefined,
-    warnings: [],
-    problem: `its dev container couldn't be checked: ${found.reason}\nPass --force to remove the worktree and leave the container behind.`,
-  };
+  return force
+    ? {
+        ...nothing,
+        names,
+        warnings: [
+          `couldn't check the dev container of ${entry.name}, so it, its networks and its volumes may be left behind: ${found.reason}`,
+        ],
+      }
+    : {
+        ...nothing,
+        problem: `its dev container couldn't be checked: ${found.reason}\nPass --force to remove the worktree and leave the container behind.`,
+      };
 }
 
 /**
- * Why a worktree that could be removed no longer can, or undefined. Asking and
- * removing other worktrees take time, and git would refuse only after the
- * container and its data are gone.
+ * Makes the plan again just before it runs, with a `problem` when the worktree
+ * can no longer be removed, or when Docker has something for it that `before`
+ * hadn't. Asking and removing other worktrees take time, and git would refuse
+ * only after the container and its data are gone.
  */
-function changedSince(
+function planAgain(
   repo: Repo,
   entry: Entry,
   force: boolean,
-): string | undefined {
+  before: Plan,
+): Plan {
   const { allowed, reasons } = decideRemoval(
     entryState(repo.primary, entry, repo.base),
     { force },
   );
-  if (!allowed) return `it now has ${reasons.join(", ")}`;
-  return removalBlocker(repo.primary, entry, { force });
+  if (!allowed) {
+    return { ...before, problem: `it now has ${reasons.join(", ")}` };
+  }
+  const now = planRemoval(repo.primary, entry, force);
+  if (now.problem === undefined && hasMore(now.resources, before.resources)) {
+    return {
+      ...now,
+      problem: "its dev container changed in the meantime, so try again",
+    };
+  }
+  return now;
 }
 
 /** Each thing in `resources` on a line of its own, indented by `indent`. */
@@ -451,13 +474,13 @@ export async function removeWorktreeCommand(
       if (!ask(question)) return fail("Aborted");
     }
 
-    const changed = changedSince(repo, entry, force);
-    if (changed !== undefined) {
-      return fail(`weka rm: can't remove ${entry.name}: ${changed}`);
+    const latest = planAgain(repo, entry, force, plan);
+    if (latest.problem !== undefined) {
+      return fail(`weka rm: can't remove ${entry.name}: ${latest.problem}`);
     }
 
     const repoPath = canonicalPath(repo.primary);
-    const docker = runPlan(plan, entry, repo.primary, force);
+    const docker = runPlan(latest, entry, repo.primary, force);
     if (docker.error !== undefined) {
       return fail(`weka rm: ${entry.name}: ${docker.error}\n${KEPT}`);
     }
@@ -465,7 +488,9 @@ export async function removeWorktreeCommand(
     let warning = (yes ? warningLines(plan.warnings) : "") + docker.warning;
     const gone = resourceLines(docker.removed, "  ", true);
     const removed = removeEntry(repo.primary, entry, { force, deleteBranch });
-    if (removed.worktreeRemoved) warning += await release(repoPath, entry);
+    if (removed.worktreeRemoved) {
+      warning += await release(repoPath, entry, latest.names);
+    }
     if (!removed.ok && !removed.worktreeRemoved) {
       const already =
         gone === "" ? "" : `\nThese were already removed:\n${gone.trimEnd()}`;
@@ -600,13 +625,13 @@ export async function pruneWorktrees(
     let failures = blocked.length;
     const repoPath = canonicalPath(repo.primary);
     for (const { entry, reason, plan } of removable) {
-      const changed = changedSince(repo, entry, force);
-      if (changed !== undefined) {
+      const latest = planAgain(repo, entry, force, plan);
+      if (latest.problem !== undefined) {
         failures++;
-        stderr += `weka prune: can't remove ${entry.name}: ${changed}\n`;
+        stderr += `weka prune: can't remove ${entry.name}: ${latest.problem}\n`;
         continue;
       }
-      const docker = runPlan(plan, entry, repo.primary, force);
+      const docker = runPlan(latest, entry, repo.primary, force);
       stderr += docker.warning;
       if (docker.error !== undefined) {
         failures++;
@@ -622,7 +647,7 @@ export async function pruneWorktrees(
         pruned++;
         // One at a time: each release takes the registry's lock.
         // oxlint-disable-next-line no-await-in-loop
-        stderr += await release(repoPath, entry);
+        stderr += await release(repoPath, entry, latest.names);
       }
       if (removed.ok) {
         stdout += `Removed ${entry.name} (${reason}): ${entry.path}\n${gone}`;

@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 
 import { confirmFromStdin } from "./confirm.mts";
+import { COMPLETE_COMMAND, completeOutput } from "./completion.mts";
 import {
+  COMMANDS,
   findCommand,
   rootHelp,
   runCommand,
@@ -33,6 +35,15 @@ export interface RunOptions {
   color?: boolean;
 }
 
+function unknownCommand(name: string): RunResult {
+  const kind = name.startsWith("-") && name !== "-" ? "option" : "command";
+  return {
+    exitCode: 1,
+    stdout: "",
+    stderr: `weka: unknown ${kind} '${name}'\n\n${rootHelp()}`,
+  };
+}
+
 export async function run(
   args: readonly string[],
   options: RunOptions = {},
@@ -41,6 +52,14 @@ export async function run(
 
   if (first === undefined || first === "-h" || first === "--help") {
     return { exitCode: 0, stdout: rootHelp(), stderr: "" };
+  }
+
+  if (first === COMPLETE_COMMAND) {
+    return {
+      exitCode: 0,
+      stdout: completeOutput(rest, COMMANDS, options.cwd),
+      stderr: "",
+    };
   }
 
   if (first === "-v" || first === "--version") {
@@ -55,12 +74,7 @@ export async function run(
     ? undefined
     : findCommand(first);
   if (command === undefined) {
-    const kind = first.startsWith("-") && first !== "-" ? "option" : "command";
-    return {
-      exitCode: 1,
-      stdout: "",
-      stderr: `weka: unknown ${kind} '${first}'\n\n${rootHelp()}`,
-    };
+    return unknownCommand(first);
   }
 
   return runCommand(command, rest, {

@@ -17,6 +17,7 @@ import type { SchemaObject } from "ajv";
 import { objectOrEmpty } from "../support/json.mts";
 import {
   FIXTURE_REPO,
+  REPO_ROOT,
   ROOT_SCHEMA,
   UPGRADE_COMMAND,
   copyFixture,
@@ -312,11 +313,16 @@ describe("the fixture repository", () => {
 });
 
 describe("weka about", () => {
-  it("prints the logo and version, with no colour codes when piped", () => {
+  it("prints the logo, version and install location, with no colour codes when piped", () => {
     const dir = track(makeTempDir());
     const result = runCli(dir, ["about"]);
     assert.equal(result.status, 0);
-    assert.ok(result.stdout.endsWith(`weka ${packageVersion()}\n`));
+    assert.ok(
+      result.stdout.endsWith(
+        `weka ${packageVersion()}\nInstalled in ${REPO_ROOT}\n`,
+      ),
+      result.stdout,
+    );
     assert.ok(!result.stdout.includes("\u001b["));
   });
 

@@ -22,7 +22,7 @@ describe("about", () => {
   it("colours the logo only when asked to", async () => {
     const plain = await run(["about"], { version: "1.2.3", color: false });
     const colour = await run(["about"], { version: "1.2.3", color: true });
-    assert.ok(plain.stdout.endsWith("weka 1.2.3\n"));
+    assert.ok(plain.stdout.includes("\nweka 1.2.3\n"));
     assert.ok(!plain.stdout.includes("\u001b["));
     assert.ok(colour.stdout.includes("\u001b[38;2;"));
   });

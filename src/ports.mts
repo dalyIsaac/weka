@@ -493,13 +493,21 @@ export interface RegistryOptions {
   /** Reports whether a host port can be bound. Defaults to isPortFree. */
   isFree?: (port: number) => Promise<boolean>;
   range?: PortRange;
+  /**
+   * Also check the ports the worktree already holds, and replace any that
+   * isn't free. For when its container isn't running, so something else must
+   * be listening. Defaults to false.
+   */
+  recheckHeld?: boolean;
 }
 
 /**
  * Reserves host ports for a worktree, under a lock, and saves them. A port
  * the worktree already holds is kept even if something is listening on it,
- * because that something is usually the worktree's own container. New ports
- * are only handed out when nothing on the machine is using them.
+ * because that something is usually the worktree's own container, unless
+ * `recheckHeld` is set: then such a port is given up and a different, free one
+ * takes its place. New ports are only handed out when nothing on the machine is
+ * using them. Throws, leaving the registry unchanged, when no port is left.
  */
 export async function reservePorts(
   key: WorktreeKey,
@@ -521,11 +529,26 @@ export async function reservePorts(
         )
         .map((entry) => [entry.name, entry.hostPort]),
     );
+    /** Ports that can't be handed out. It starts with the held ones given up here. */
+    const unavailable = new Set<number>();
+    if (options.recheckHeld) {
+      await Promise.all(
+        [...kept].map(async ([name, port]) => {
+          if (await isFree(port)) return;
+          kept.delete(name);
+          unavailable.add(port);
+        }),
+      );
+    }
+    // A port that is given up must leave the worktree's entries, or allocatePorts would keep it.
+    const current = entries.filter(
+      (entry) => !sameWorktree(entry, key) || !unavailable.has(entry.hostPort),
+    );
     const settle = async (
       busy: Set<number>,
     ): Promise<Record<string, number>> => {
       const allocation = allocatePorts(
-        entries,
+        current,
         key,
         Object.keys(containerPorts),
         busy,
@@ -543,13 +566,13 @@ export async function reservePorts(
       for (const port of taken) busy.add(port);
       return settle(busy);
     };
-    return settle(new Set<number>());
+    return settle(unavailable);
   });
 }
 
 /**
- * Releases every host port a worktree holds. Nothing calls this yet; `weka rm`
- * and `weka prune` will (issue #28).
+ * Releases every host port a worktree holds, for when the worktree is removed
+ * (`weka rm` and `weka prune`). Does nothing when it holds none.
  */
 export async function releasePorts(
   key: WorktreeKey,

@@ -8,6 +8,7 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { TestCase } from "@hegeldev/hegel";
 
+import { makeFakeDocker } from "../support/fake-docker.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
 import {
   createRepoTemplate,
@@ -69,7 +70,10 @@ const EMPTY: Branch = {
   remoteUnmerged: false,
 };
 
-const env = (): NodeJS.ProcessEnv => isolatedGitEnv();
+/** So weka never reaches the developer's Docker. */
+const fake = makeFakeDocker();
+
+const env = (): NodeJS.ProcessEnv => fake.env(isolatedGitEnv());
 
 /** Runs git in `cwd` and throws when it fails. */
 function git(cwd: string, args: readonly string[]): string {
@@ -406,6 +410,7 @@ before(() => {
 
 after(() => {
   template.dispose();
+  fake.remove();
 });
 
 it("keeps unsaved work safe across random sequences of weka commands", () =>

@@ -12,13 +12,24 @@ const CallSchema: z.ZodType<FakeCall> = z.object({
   cwd: z.string(),
 });
 
-const StateSchema: z.ZodType<{ containers: FakeContainer[] }> = z.object({
+const StateSchema: z.ZodType<FakeState> = z.object({
   containers: z.array(
     z.object({
       id: z.string(),
       name: z.string(),
       labels: z.record(z.string(), z.string()),
       running: z.boolean(),
+      image: z.string(),
+      ports: z.array(z.number()),
+      config: z.record(z.string(), z.unknown()),
+    }),
+  ),
+  images: z.record(
+    z.string(),
+    z.object({
+      id: z.string(),
+      layers: z.array(z.string()),
+      config: z.record(z.string(), z.unknown()),
     }),
   ),
 });
@@ -39,6 +50,25 @@ export interface FakeContainer {
   name: string;
   labels: Record<string, string>;
   running: boolean;
+  /** The image reference, or "" when the config names none. */
+  image: string;
+  /** The published host ports, from appPort or the Compose files. */
+  ports: number[];
+  /** devcontainer.json as it was when the container was created. */
+  config: Record<string, unknown>;
+}
+
+export interface FakeImage {
+  /** New on every build. A pull keeps it while the layers stay the same. */
+  id: string;
+  layers: string[];
+  config: Record<string, unknown>;
+}
+
+export interface FakeState {
+  containers: FakeContainer[];
+  /** Keyed by the reference each image was pulled or built as. */
+  images: Record<string, FakeImage>;
 }
 
 export interface FakeDocker {
@@ -56,8 +86,8 @@ export interface FakeDocker {
   ): NodeJS.ProcessEnv;
   /** Every recorded invocation, oldest first. */
   calls(): FakeCall[];
-  /** The containers as the fake daemon currently sees them. */
-  state(): { containers: FakeContainer[] };
+  /** The containers and images as the fake daemon currently sees them. */
+  state(): FakeState;
   /** Deletes binDir and dataDir. */
   remove(): void;
 }
@@ -121,7 +151,7 @@ export function makeFakeDocker(): FakeDocker {
     },
     state() {
       const path = join(dataDir, "state.json");
-      if (!existsSync(path)) return { containers: [] };
+      if (!existsSync(path)) return { containers: [], images: {} };
       return StateSchema.parse(JSON.parse(readFileSync(path, "utf8")));
     },
     remove() {

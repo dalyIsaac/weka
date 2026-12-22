@@ -10,6 +10,7 @@ import {
   outdatedMessage,
   type Config,
 } from "./config.mts";
+import { downWorktree, upWorktree } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
 import { logo } from "./logo.mts";
 import { installSchema } from "./schema.mts";
@@ -77,9 +78,7 @@ function placeholder(
   name: string,
   summary: string,
   issues: number[],
-  options: Partial<
-    Pick<Command, "aliases" | "args" | "passthrough" | "refreshesSchema">
-  > = {},
+  options: Partial<Pick<Command, "aliases" | "args" | "passthrough">> = {},
 ): Command {
   return {
     name,
@@ -90,7 +89,7 @@ function placeholder(
     flags: {},
     passthrough: options.passthrough ?? false,
     issues,
-    refreshesSchema: options.refreshesSchema ?? false,
+    refreshesSchema: false,
   };
 }
 
@@ -119,15 +118,41 @@ export const COMMANDS: readonly Command[] = [
     refreshesSchema: true,
     handler: newWorktree,
   },
-  placeholder("up", "Start the dev container", [5], { refreshesSchema: true }),
-  placeholder("down", "Stop the dev container", [5]),
-  placeholder("shell", "Open a shell in the dev container", [5]),
-  placeholder("exec", "Run a command in the dev container", [5], {
+  {
+    name: "up",
+    aliases: [],
+    args: BRANCH,
+    summary: "Start the dev container",
+    maxPositionals: 1,
+    flags: {
+      "--rebuild":
+        "Recreate the container and update its base image, even if nothing changed",
+      "--yes": "Recreate a running container without asking first",
+    },
+    passthrough: false,
+    issues: [],
+    // The handler refreshes the target worktree's copy, not the current one's.
+    refreshesSchema: false,
+    handler: upWorktree,
+  },
+  {
+    name: "down",
+    aliases: [],
+    args: BRANCH,
+    summary: "Stop the dev container",
+    maxPositionals: 1,
+    flags: {},
+    passthrough: false,
+    issues: [],
+    refreshesSchema: false,
+    handler: downWorktree,
+  },
+  placeholder("shell", "Open a shell in the dev container", [29]),
+  placeholder("exec", "Run a command in the dev container", [29], {
     args: `${BRANCH} -- <command>`,
     passthrough: true,
   }),
-  placeholder("rebuild", "Rebuild the dev container", [5]),
-  placeholder("code", "Open the worktree in VS Code", [5]),
+  placeholder("code", "Open the worktree in VS Code", [29]),
   {
     name: "rm",
     aliases: ["remove"],
@@ -140,7 +165,7 @@ export const COMMANDS: readonly Command[] = [
       "--delete-branch": "Also delete its branch (kept by default)",
     },
     passthrough: false,
-    issues: [5],
+    issues: [29],
     refreshesSchema: false,
     handler: removeWorktreeCommand,
   },
@@ -168,11 +193,11 @@ export const COMMANDS: readonly Command[] = [
     name: "ls",
     aliases: ["list"],
     args: "",
-    summary: "List worktrees, with their dev containers once #5 lands",
+    summary: "List worktrees, with their dev containers once #29 lands",
     maxPositionals: 0,
     flags: {},
     passthrough: false,
-    issues: [5],
+    issues: [29],
     refreshesSchema: false,
     handler: lsWorktrees,
   },
@@ -473,6 +498,7 @@ function init(context: Context): RunResult {
 `;
   if (existing.length === 0) {
     stdout += `  .devcontainer/devcontainer.json   (weka generates it in each worktree; don't edit it by hand)\n`;
+    stdout += `  .devcontainer/weka.compose.override.yml   (weka generates it too, when the config uses Compose)\n`;
   }
   return { exitCode: 0, stdout, stderr };
 }

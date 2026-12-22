@@ -190,37 +190,36 @@ describe("weka init output and robustness", () => {
 });
 
 describe("schema copy", () => {
-  for (const command of ["up", "new"]) {
-    it(`restores a deleted .weka/schema.json on ${command}`, () => {
-      const dir = track(copyFixture());
-      const target = join(dir, ".weka", "schema.json");
-      assert.notEqual(runCli(dir, [command]).status, 0);
-      assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
-      rmSync(target);
+  // up refreshes the target worktree's copy: see containers.test.mts.
+  it("restores a deleted .weka/schema.json on new", () => {
+    const dir = track(copyFixture());
+    const target = join(dir, ".weka", "schema.json");
+    assert.notEqual(runCli(dir, ["new"]).status, 0);
+    assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
+    rmSync(target);
 
-      assert.notEqual(runCli(dir, [command]).status, 0);
-      assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
-    });
+    assert.notEqual(runCli(dir, ["new"]).status, 0);
+    assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
+  });
 
-    it(`replaces a corrupted .weka/schema.json on ${command}`, () => {
-      const dir = track(copyFixture());
-      const target = join(dir, ".weka", "schema.json");
-      writeText(target, "{ not the schema");
+  it("replaces a corrupted .weka/schema.json on new", () => {
+    const dir = track(copyFixture());
+    const target = join(dir, ".weka", "schema.json");
+    writeText(target, "{ not the schema");
 
-      assert.notEqual(runCli(dir, [command]).status, 0);
-      assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
-    });
-  }
+    assert.notEqual(runCli(dir, ["new"]).status, 0);
+    assert.deepEqual(readFileSync(target), readFileSync(ROOT_SCHEMA));
+  });
 
   it("leaves an up-to-date .weka/schema.json untouched", () => {
     const dir = track(copyFixture());
     const target = join(dir, ".weka", "schema.json");
     writeText(target, readText(ROOT_SCHEMA));
-    // An old mtime shows whether up rewrote the file.
+    // An old mtime shows whether new rewrote the file.
     const past = new Date("2000-01-01T00:00:00Z");
     utimesSync(target, past, past);
 
-    runCli(dir, ["up"]);
+    runCli(dir, ["new"]);
 
     assert.equal(statSync(target).mtimeMs, past.getTime());
     assert.equal(readText(target), readText(ROOT_SCHEMA));
@@ -288,7 +287,7 @@ describe("minimum version", () => {
 
   it("does not refresh the schema copy when the version check fails", () => {
     const dir = fixtureRequiring("99.0.0");
-    runCli(dir, ["up"]);
+    runCli(dir, ["new"]);
     assert.equal(existsSync(join(dir, ".weka", "schema.json")), false);
   });
 });

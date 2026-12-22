@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
 import {
+  DEVCONTAINER_CLI_VERSION,
   MINIMUM_NODE,
   PREREQUISITES,
   checkContainerEngine,
@@ -111,6 +113,58 @@ describe("prerequisiteError", () => {
     assert.ok(message.startsWith("weka: missing prerequisites:\n"));
     for (const problem of problems) {
       assert.ok(message.includes(`  - ${problem}\n`));
+    }
+  });
+});
+
+describe("checkPrerequisites with tools", () => {
+  it("checks only the named prerequisites", () =>
+    hegel.test((tc) => {
+      const tools = PREREQUISITES.filter(() => tc.draw(gs.booleans())).map(
+        (tool) => tool.name,
+      );
+      const nodeVersion = tc.draw(semverVersion());
+      const ran: string[] = [];
+      const problems = checkPrerequisites({
+        run: (command) => {
+          ran.push(command);
+          return { ok: false };
+        },
+        nodeVersion,
+        tools,
+      });
+      const commands = tools.filter((name) => name !== "node");
+      assert.deepEqual(ran, commands);
+      const nodeIsOld =
+        tools.includes("node") && referenceIsOlder(nodeVersion, MINIMUM_NODE);
+      assert.equal(problems.length, commands.length + (nodeIsOld ? 1 : 0));
+    }));
+});
+
+describe("the dev container CLI version", () => {
+  it("is the same in the install hint, CI and the docs", () => {
+    const hint = PREREQUISITES.find(
+      (tool) => tool.name === "devcontainer",
+    )?.hint;
+    assert.ok(hint);
+    const texts = [
+      hint,
+      ...[
+        ".github/workflows/ci.yml",
+        "CONTRIBUTING.md",
+        "docs/commands.md",
+      ].map((path) =>
+        readFileSync(new URL(`../${path}`, import.meta.url), "utf8"),
+      ),
+    ];
+    for (const text of texts) {
+      const versions = [
+        ...text.matchAll(/@devcontainers\/cli(?:@([\w.-]*\w))?/g),
+      ];
+      assert.notEqual(versions.length, 0);
+      for (const [mention, version] of versions) {
+        assert.equal(version, DEVCONTAINER_CLI_VERSION, mention);
+      }
     }
   });
 });

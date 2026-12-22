@@ -1,5 +1,4 @@
-import { spawnSync } from "node:child_process";
-
+import { exec } from "./exec.mts";
 import { isOlderThan } from "./version.mts";
 
 export interface Prerequisite {
@@ -11,6 +10,9 @@ export interface Prerequisite {
 
 /** The oldest Node.js that runs weka. */
 export const MINIMUM_NODE = "22.18.0";
+
+/** The dev container CLI version weka is tested with. CI and the docs install the same one. */
+export const DEVCONTAINER_CLI_VERSION = "0.93.0";
 
 /**
  * Tools weka needs on PATH. Node is listed for its install hint, but it is
@@ -39,31 +41,34 @@ export const PREREQUISITES: readonly Prerequisite[] = [
     name: "devcontainer",
     command: "devcontainer",
     args: ["--version"],
-    hint: "npm install --global @devcontainers/cli",
+    hint: `npm install --global @devcontainers/cli@${DEVCONTAINER_CLI_VERSION}`,
   },
 ];
 
 /** Runs a command and reports whether it succeeded. */
 export type Runner = (command: string, args: string[]) => { ok: boolean };
 
-/** Runs the command with spawnSync. On Windows the shell resolves .cmd shims. */
-export const defaultRunner: Runner = (command, args) => {
-  const result = spawnSync(command, args, {
-    shell: process.platform === "win32",
-    timeout: 10_000,
-    stdio: "ignore",
-  });
-  return { ok: result.status === 0 && result.error === undefined };
-};
+/** Runs the command with exec, giving up after 10 seconds. */
+export const defaultRunner: Runner = (command, args) => ({
+  ok: exec(command, args, { timeoutMs: 10_000 }).ok,
+});
 
-/** Returns one problem line per missing prerequisite. An empty list means all good. */
+/**
+ * Returns one problem line per missing prerequisite. An empty list means all
+ * good. `tools` limits the check to the prerequisites with those names.
+ */
 export function checkPrerequisites(
-  options: { run?: Runner; nodeVersion?: string } = {},
+  options: {
+    run?: Runner;
+    nodeVersion?: string;
+    tools?: readonly string[];
+  } = {},
 ): string[] {
   const run = options.run ?? defaultRunner;
   const nodeVersion = options.nodeVersion ?? process.versions.node;
   const problems: string[] = [];
   for (const tool of PREREQUISITES) {
+    if (options.tools?.includes(tool.name) === false) continue;
     if (tool.name === "node") {
       if (isOlderThan(nodeVersion, MINIMUM_NODE)) {
         problems.push(

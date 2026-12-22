@@ -99,6 +99,20 @@ export function pickSlug(
   return slug;
 }
 
+/**
+ * The other worktrees whose folder has the same name as `entry`'s, ignoring
+ * case. weka knows a worktree's container and ports by that name.
+ */
+export function slugClashes<T extends Pick<Entry, "slug" | "path">>(
+  entry: Pick<Entry, "slug" | "path">,
+  entries: readonly T[],
+): T[] {
+  const slug = entry.slug.toLowerCase();
+  return entries.filter(
+    (other) => other.path !== entry.path && other.slug.toLowerCase() === slug,
+  );
+}
+
 /** The managed worktree that `input` names, by branch name or by slug. */
 export function resolveEntry(repo: string, input: string): Entry | undefined {
   const entries = listEntries(repo);

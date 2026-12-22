@@ -95,6 +95,25 @@ export function shell(
   };
 }
 
+let testStateDir: string | undefined;
+
+/**
+ * `env` with WEKA_STATE_DIR pointing at a temporary folder, so tests never touch
+ * the developer's port registry. One folder per test process, removed when it
+ * exits. A WEKA_STATE_DIR that the caller set is kept, but one inherited from the
+ * developer's shell is not.
+ */
+function withStateDir(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const given = env["WEKA_STATE_DIR"];
+  if (given && given !== process.env["WEKA_STATE_DIR"]) return env;
+  if (testStateDir === undefined) {
+    const dir = makeTempDir("weka-state-");
+    process.on("exit", () => removeDir(dir));
+    testStateDir = dir;
+  }
+  return { ...env, WEKA_STATE_DIR: testStateDir };
+}
+
 /** Runs the built CLI with the given arguments in `cwd`, optionally with its own environment and stdin. */
 export function runCli(
   cwd: string,
@@ -105,7 +124,7 @@ export function runCli(
   const result = spawnSync(process.execPath, [DIST_CLI, ...args], {
     cwd,
     encoding: "utf8",
-    env,
+    env: withStateDir(env),
     input,
   });
   return {

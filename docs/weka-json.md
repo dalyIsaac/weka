@@ -86,8 +86,9 @@ Numbers compare as numbers, so `0.10.0` is newer than `0.9.0`.
 - Ports are declared only here.
   Don't declare them anywhere else.
 
-For each port, weka reserves a different host port in each worktree.
-It shows the names in `weka ls`.
+For each port, `weka up` reserves a host port for each worktree.
+The host port stays the same for that worktree.
+See [weka up](commands.md#ports) for how it is kept.
 Inside the container it sets two variables.
 The name is upper-cased and hyphens become underscores:
 
@@ -98,7 +99,7 @@ The name is upper-cased and hyphens become underscores:
 | `api-server` | `WEKA_PORT_API_SERVER`      | The container port (`8080`)   |
 | `api-server` | `WEKA_HOST_PORT_API_SERVER` | The host port reserved for it |
 
-Port reservation, `weka ls` output and the variables are part of `weka up` (not implemented yet).
+`weka ls` doesn't show forwarded ports yet ([#29](https://github.com/dalyIsaac/weka/issues/29)).
 
 ### Default branch
 
@@ -140,28 +141,33 @@ It never discards commits, and it is skipped silently when offline or when there
 `devcontainer` is an ordinary `devcontainer.json` object.
 Put the same properties here that you would put in a `devcontainer.json` file.
 
-Once `weka up` and `weka new` are implemented (see [#5](https://github.com/dalyIsaac/weka/issues/5)), weka will write `.devcontainer/devcontainer.json` in each worktree from this section.
+`weka up` writes `.devcontainer/devcontainer.json` in each worktree from this section.
 Don't edit the generated file by hand.
 It is regenerated, and your changes are lost.
 
+`initializeCommand` runs twice on each `weka up`, once by weka and once by the dev container CLI.
+See [initializeCommand](commands.md#initializecommand).
+
 The section rejects properties that weka owns or doesn't support:
 
-| Property                                                                                                                                                                                                                                               | Why it is rejected                                                                                                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `features`, `overrideFeatureInstallOrder`                                                                                                                                                                                                              | Dev container features aren't supported.                                                                                                                                             |
-| `forwardPorts`, `portsAttributes`, `otherPortsAttributes`, `appPort`                                                                                                                                                                                   | Use the top-level `ports` section instead.                                                                                                                                           |
-| `name`                                                                                                                                                                                                                                                 | weka names each worktree's container.                                                                                                                                                |
-| `workspaceMount`                                                                                                                                                                                                                                       | weka mounts each worktree, and the git directory it needs.                                                                                                                           |
-| `runArgs` entries that set the name, publish ports, set weka's labels or set weka's port variables: `--name`, `-p`, `-P`, `-dp8080:80`, `--publish`, `--publish-all`, `--label weka.repo` (or `weka.worktree`, or `-l`), `-e WEKA_PORT_*` (or `--env`) | weka names each container, publishes ports from `ports`, sets its own labels, and sets the port variables from `ports`. Boolean short flags such as `-it` or `-d` are still allowed. |
-| `containerEnv` keys `WEKA_PORT_*` and `WEKA_HOST_PORT_*`                                                                                                                                                                                               | weka sets them from the top-level `ports` section.                                                                                                                                   |
+| Property                                                                                                                                                                                                                                                              | Why it is rejected                                                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `features`, `overrideFeatureInstallOrder`                                                                                                                                                                                                                             | Dev container features aren't supported.                                                                                                                                             |
+| `forwardPorts`, `portsAttributes`, `otherPortsAttributes`, `appPort`                                                                                                                                                                                                  | Use the top-level `ports` section instead.                                                                                                                                           |
+| `name`                                                                                                                                                                                                                                                                | weka names each worktree's container.                                                                                                                                                |
+| `workspaceMount`                                                                                                                                                                                                                                                      | weka mounts each worktree, and the git directory it needs.                                                                                                                           |
+| `runArgs` entries that set the name, publish ports, set weka's labels or set weka's port variables: `--name`, `-p`, `-P`, `-dp8080:80`, `--publish`, `--publish-all`, `--label weka.repo` (or `weka.worktree`, `weka.config`, or `-l`), `-e WEKA_PORT_*` (or `--env`) | weka names each container, publishes ports from `ports`, sets its own labels, and sets the port variables from `ports`. Boolean short flags such as `-it` or `-d` are still allowed. |
+| `containerEnv` keys `WEKA_PORT_*` and `WEKA_HOST_PORT_*`                                                                                                                                                                                                              | weka sets them from the top-level `ports` section.                                                                                                                                   |
 
 These rules are checked when `weka.json` is read, and the JSON Schema rejects them too, so editors flag them.
-Compose file `ports` are not rejected yet.
-That check arrives with `weka up` ([#28](https://github.com/dalyIsaac/weka/issues/28)).
+`weka up` also rejects a Compose service that declares `ports`.
+Use the top-level `ports` section instead.
+
+`weka.config` is the label weka uses to detect config changes, so it can't be set in `runArgs`.
 
 The two checks differ in strictness.
-At runtime weka enforces only the rows above.
-The JSON Schema is stricter: it validates the full dev container shape, so an editor may flag something weka accepts. weka will pass the section to the dev container CLI, which does its own validation (not implemented yet, see [#5](https://github.com/dalyIsaac/weka/issues/5)).
+At runtime weka enforces only the rows above, and the Compose `ports` check.
+The JSON Schema is stricter: it validates the full dev container shape, so an editor may flag something weka accepts. `weka up` passes the section to the dev container CLI, which does its own validation.
 
 ## JSON Schema
 
@@ -196,9 +202,10 @@ The settings make the file JSON with comments everywhere it is viewed:
 
 ## Generated dev container config
 
-Each worktree will get a `.devcontainer/devcontainer.json`, generated from `devcontainer`.
-Generating it isn't implemented yet (see [#5](https://github.com/dalyIsaac/weka/issues/5)).
-Add the generated file to `.gitignore` in the repository.
+`weka up` writes each worktree's `.devcontainer/devcontainer.json`, generated from `devcontainer`.
+For a Compose config, it also writes `.devcontainer/weka.compose.override.yml`.
+`weka up` refuses to run when either file is committed to git.
+Add both generated files to `.gitignore` in the repository.
 `weka init` prints a reminder to do this, unless a `.devcontainer/devcontainer.json` already exists (then it warns about the collision instead).
 
 If `.devcontainer/devcontainer.json` or `.devcontainer.json` is already committed, `weka init` warns about the collision.

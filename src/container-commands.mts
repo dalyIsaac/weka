@@ -1,0 +1,709 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, join, resolve } from "node:path";
+
+import {
+  composeArgs,
+  composeConfig,
+  ensureImage,
+  imageContents,
+  projectEnv,
+  pullImage,
+  removeContainers,
+  stopContainers,
+  worktreeContainers,
+  type ComposeBuild,
+  type ComposeModel,
+} from "./container.mts";
+import {
+  CONFIG_FILE,
+  LOCAL_SCHEMA_PATH,
+  loadConfig,
+  outdatedMessage,
+  type LoadedConfig,
+} from "./config.mts";
+import { confirmFromStdin } from "./confirm.mts";
+import {
+  COMPOSE_OVERRIDE_FILE,
+  LABEL_CONFIG,
+  composeProjectName,
+  configHash,
+  generateDevcontainer,
+  renderDevcontainer,
+  type GenerateInput,
+  type Generated,
+  type PortMapping,
+} from "./devcontainer-config.mts";
+import { baseImages } from "./dockerfile.mts";
+import { exec, execShell, type ExecResult } from "./exec.mts";
+import { git } from "./git.mts";
+import { canonicalPath } from "./paths.mts";
+import { heldPorts, reservePorts, type WorktreeKey } from "./ports.mts";
+import {
+  checkContainerEngine,
+  checkPrerequisites,
+  prerequisiteError,
+} from "./prerequisites.mts";
+import { installSchema } from "./schema.mts";
+import { substituteVariables, type LocalVariables } from "./variables.mts";
+import {
+  containing,
+  locate,
+  primaryInfo,
+  type Repo,
+} from "./worktree-commands.mts";
+import {
+  isInside,
+  listEntries,
+  resolveEntry,
+  slugClashes,
+  type Entry,
+} from "./worktrees.mts";
+
+import type { Context, Parsed, RunResult } from "./commands.mts";
+
+const DEVCONTAINER_DIR = ".devcontainer";
+const DEVCONTAINER_FILE = "devcontainer.json";
+
+/** What `weka up` does with the worktree's container. */
+export type UpAction =
+  | { action: "create" }
+  | { action: "recreate"; reason: string }
+  | { action: "start" }
+  | { action: "none" };
+
+/** A weka.config label value: the hash of the configuration, then that of the built images. */
+const FINGERPRINT = /^([0-9a-f]{16})\.([0-9a-f]{16})$/;
+
+/**
+ * Decides what to do with a worktree's container, given its weka.config label
+ * and `label`, the fingerprint of what would be made now.
+ */
+export function decideUp(
+  container: { label: string | undefined; running: boolean } | undefined,
+  label: string,
+  rebuild: boolean,
+): UpAction {
+  if (container === undefined) return { action: "create" };
+  if (rebuild) return { action: "recreate", reason: "--rebuild was given" };
+  if (container.label !== label) {
+    const [, oldConfig, oldImage] =
+      FINGERPRINT.exec(container.label ?? "") ?? [];
+    const [, config, image] = FINGERPRINT.exec(label) ?? [];
+    const imageChanged = oldImage !== undefined && oldImage !== image;
+    const reason = !imageChanged
+      ? "the configuration changed"
+      : oldConfig === config
+        ? "the image changed"
+        : "the configuration and the image changed";
+    return { action: "recreate", reason };
+  }
+  return { action: container.running ? "none" : "start" };
+}
+
+interface Target {
+  repo: Repo;
+  entry: Entry;
+  key: WorktreeKey;
+}
+
+function primaryRefusal(path: string): Error {
+  return new Error(
+    `${path} is the primary clone, and weka runs dev containers only in worktrees. Create one with 'weka new <branch>'.`,
+  );
+}
+
+/** The worktree that `input` names, or else the one containing the current folder. */
+function findTarget(context: Context, input: string | undefined): Target {
+  const repo = locate(context);
+  if (typeof repo === "string") throw new Error(repo.replace(/^weka: /, ""));
+
+  let entry: Entry | undefined;
+  if (input === undefined) {
+    entry = containing(repo.cwd, listEntries(repo.primary));
+    if (entry === undefined) {
+      // canonicalPath, because the primary clone may be spelled with short names.
+      if (isInside(repo.cwd, canonicalPath(repo.primary)))
+        throw primaryRefusal(repo.primary);
+      throw new Error("you're not in a worktree; pass a branch or name");
+    }
+  } else {
+    entry = resolveEntry(repo.primary, input);
+    if (entry === undefined) {
+      const primary = primaryInfo(repo.primary);
+      if (
+        primary !== undefined &&
+        (primary.branch === input || basename(primary.path) === input)
+      ) {
+        throw primaryRefusal(primary.path);
+      }
+      throw new Error(`no worktree named ${input}`);
+    }
+  }
+  const [clash] = slugClashes(entry, listEntries(repo.primary));
+  if (clash !== undefined) {
+    throw new Error(
+      `${entry.path} and ${clash.path} have the same folder name, so weka can't tell their containers and ports apart. Rename one with 'git worktree move'.`,
+    );
+  }
+  const key = { repo: canonicalPath(repo.primary), worktree: entry.slug };
+  return { repo, entry, key };
+}
+
+/** Throws unless the tools are installed and the container engine answers. */
+function requireTools(tools: readonly string[]): void {
+  const problems = checkPrerequisites({ tools });
+  if (problems.length > 0) {
+    // failure() puts the command's name in front, in place of "weka: ".
+    throw new Error(
+      prerequisiteError(problems)
+        .replace(/^weka: /, "")
+        .trimEnd(),
+    );
+  }
+  const engine = checkContainerEngine();
+  if (engine !== undefined) throw new Error(engine);
+}
+
+function failure(command: string, error: unknown, warnings = ""): RunResult {
+  const message = error instanceof Error ? error.message : String(error);
+  return {
+    exitCode: 1,
+    stdout: "",
+    stderr: `${warnings}weka ${command}: ${message}\n`,
+  };
+}
+
+/** The target worktree's own weka.json, which can differ from branch to branch. */
+function loadTarget(entry: Entry, context: Context): LoadedConfig {
+  if (!existsSync(entry.path)) {
+    throw new Error(`the folder ${entry.path} is missing`);
+  }
+  const loaded = loadConfig(entry.path, context.version);
+  if (loaded.status === "ok") return loaded;
+  if (loaded.status === "none") {
+    throw new Error(`${entry.path} has no ${CONFIG_FILE}`);
+  }
+  if (loaded.status === "outdated") {
+    const { file, minimumVersion } = loaded;
+    throw new Error(
+      outdatedMessage(context.version, file, minimumVersion).trimEnd(),
+    );
+  }
+  throw new Error(
+    `${loaded.file} is invalid:\n${loaded.errors.map((e) => `  ${e}`).join("\n")}`,
+  );
+}
+
+/** The Compose files of a devcontainer section, or undefined when it doesn't use Compose. */
+function composeFilesOf(
+  devcontainer: Readonly<Record<string, unknown>>,
+): string[] | undefined {
+  const files = devcontainer["dockerComposeFile"];
+  const list: unknown[] = Array.isArray(files) ? files : [files];
+  return list.every((file) => typeof file === "string") ? list : undefined;
+}
+
+function gitPath(worktree: string, args: readonly string[]): string {
+  const result = git(worktree, ["rev-parse", ...args]);
+  if (!result.ok) throw new Error(`git rev-parse failed: ${result.stderr}`);
+  return resolve(result.stdout);
+}
+
+/** weka writes these files, so they can't also belong to the repository. */
+function refuseTrackedFiles(worktree: string): void {
+  const result = git(worktree, [
+    "ls-files",
+    "--",
+    `${DEVCONTAINER_DIR}/${DEVCONTAINER_FILE}`,
+    `${DEVCONTAINER_DIR}/${COMPOSE_OVERRIDE_FILE}`,
+  ]);
+  if (!result.ok) throw new Error(`git ls-files failed: ${result.stderr}`);
+  if (result.stdout === "") return;
+  throw new Error(
+    `git tracks ${result.stdout.split(/\r?\n/).join(" and ")}, which weka generates. ` +
+      `Move its contents into the "devcontainer" section of ${CONFIG_FILE} and remove it from git.`,
+  );
+}
+
+function writeGenerated(worktree: string, generated: Generated): void {
+  const dir = join(worktree, DEVCONTAINER_DIR);
+  mkdirSync(dir, { recursive: true });
+  for (const file of generated.gitFiles) {
+    writeFileSync(file.path, file.content);
+  }
+  writeFileSync(join(dir, DEVCONTAINER_FILE), renderDevcontainer(generated));
+  const override = join(dir, COMPOSE_OVERRIDE_FILE);
+  if (generated.composeOverride === undefined) {
+    rmSync(override, { force: true });
+  } else {
+    writeFileSync(override, generated.composeOverride);
+  }
+}
+
+/** The dev container CLI's own explanation, from the JSON it prints on stdout. */
+function cliError(command: string, result: ExecResult): Error {
+  let detail: string | undefined;
+  for (const line of result.stdout.split(/\r?\n/).toReversed()) {
+    try {
+      const value: unknown = JSON.parse(line);
+      if (typeof value !== "object" || value === null) continue;
+      const parts = ["message", "description"]
+        .map((name): unknown => Reflect.get(value, name))
+        .filter((part) => typeof part === "string");
+      if (parts.length > 0) {
+        detail = parts.join(": ");
+        break;
+      }
+    } catch {
+      // Not the JSON line.
+    }
+  }
+  // stderr was shown live; it holds something only when the CLI didn't start.
+  detail ??= result.stderr || `exit code ${result.status}`;
+  return new Error(`devcontainer ${command} failed: ${detail}`);
+}
+
+/**
+ * Runs the config's initializeCommand on the host. The dev container CLI only
+ * runs it in `up`, but Compose and the build may need what it creates.
+ */
+function initialize(
+  command: unknown,
+  variables: LocalVariables,
+  env: NodeJS.ProcessEnv,
+): void {
+  if (command === undefined) return;
+  const cwd = variables.localWorkspaceFolder;
+  const substitute = (text: string): string =>
+    substituteVariables(text, variables);
+  const commands: [string, unknown][] =
+    typeof command === "object" && command !== null && !Array.isArray(command)
+      ? Object.entries(command).map(([name, value]) => [
+          `initializeCommand '${name}'`,
+          value,
+        ])
+      : [["initializeCommand", command]];
+  for (const [what, value] of commands) {
+    // The dev container CLI skips empty commands too.
+    if (value === "" || (Array.isArray(value) && value.length === 0)) continue;
+    let result: ExecResult;
+    if (typeof value === "string") {
+      result = execShell(substitute(value), { cwd, env });
+    } else if (
+      Array.isArray(value) &&
+      value.every((part) => typeof part === "string")
+    ) {
+      const [program = "", ...args] = value.map(substitute);
+      // As the CLI does on Windows, so `scripts/init` names the same file.
+      const path =
+        process.platform === "win32" ? program.replaceAll("/", "\\") : program;
+      result = exec(path, args, { cwd, env, output: "stream" });
+    } else {
+      throw new Error(`${what} must be a string or a list of strings`);
+    }
+    if (!result.ok) {
+      const detail = result.stderr || `exit code ${result.status}`;
+      throw new Error(`${what} failed: ${detail}`);
+    }
+  }
+}
+
+interface Images {
+  worktree: string;
+  devcontainer: Readonly<Record<string, unknown>>;
+  /** The user's Compose files and weka's override, when the config uses Compose. */
+  composeFiles: string[] | undefined;
+  /** The name of the image built from a Dockerfile. */
+  imageName: string;
+  rebuild: boolean;
+  env: NodeJS.ProcessEnv;
+  variables: LocalVariables;
+  warn: (text: string) => void;
+}
+
+/** The entries of a config value that should be an object; none when it is missing. */
+function record(value: unknown): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value ?? {}));
+}
+
+/** `docker pull`s what a Dockerfile builds on. Failures only warn: a base image can be local. */
+function pullBases(
+  images: Images,
+  read: () => string,
+  buildArgs: Record<string, string>,
+): void {
+  const { worktree, warn } = images;
+  let dockerfile: string;
+  try {
+    dockerfile = read();
+  } catch {
+    // The build reads it next, and says what is wrong.
+    warn("couldn't read a Dockerfile, so didn't pull its base images");
+    return;
+  }
+  const bases = baseImages(dockerfile, buildArgs);
+  for (const reference of bases.unresolved) {
+    warn(`can't work out the base image ${reference}, so didn't pull it`);
+  }
+  for (const { image, platform } of bases.images) {
+    if (!pullImage(image, worktree, platform)) {
+      warn(`couldn't pull a newer base image ${image}`);
+    }
+  }
+}
+
+/** The text of a Compose build's Dockerfile. `compose config` prints `$` as `$$`. */
+function composeDockerfile(build: ComposeBuild, dir: string): string {
+  if (build.dockerfile_inline !== undefined) {
+    return build.dockerfile_inline.replaceAll("$$", "$");
+  }
+  const context = resolve(dir, build.context ?? ".");
+  return readFileSync(
+    resolve(context, build.dockerfile ?? "Dockerfile"),
+    "utf8",
+  );
+}
+
+/** Fetches `image` again when rebuilding, and in any case makes sure it is here. */
+function prepareImage(images: Images, image: string): void {
+  if (images.rebuild && !pullImage(image, images.worktree)) {
+    images.warn(`couldn't pull a newer ${image}`);
+  }
+  ensureImage(image, images.worktree);
+}
+
+function composeImages(images: Images, files: readonly string[]): string[] {
+  const dir = join(images.worktree, DEVCONTAINER_DIR);
+  const model = composeConfig(files, dir, images.env);
+  const refs: string[] = [];
+  let builds = false;
+  for (const [name, { image, build }] of Object.entries(model.services)) {
+    if (build === undefined) {
+      if (image === undefined) continue;
+      prepareImage(images, image);
+      refs.push(image);
+      continue;
+    }
+    builds = true;
+    refs.push(image ?? `${model.name}-${name}`);
+    if (images.rebuild) {
+      const buildArgs = Object.fromEntries(
+        Object.entries(build.args ?? {}).flatMap(([key, value]) =>
+          value === null ? [] : [[key, value.replaceAll("$$", "$")]],
+        ),
+      );
+      pullBases(images, () => composeDockerfile(build, dir), buildArgs);
+    }
+  }
+  if (builds) {
+    const result = exec("docker", [...composeArgs(files), "build"], {
+      cwd: dir,
+      env: images.env,
+      output: "stream",
+    });
+    if (!result.ok) throw new Error("docker compose build failed");
+  }
+  return imageContents(refs.toSorted(), dir);
+}
+
+/** Builds the Dockerfile that `build.dockerfile`, or the older `dockerFile`, names. */
+function dockerfileImage(images: Images): string[] {
+  const { worktree, devcontainer, variables } = images;
+  const build = record(devcontainer["build"]);
+  if (images.rebuild) {
+    const file: unknown = build["dockerfile"] ?? devcontainer["dockerFile"];
+    const buildArgs = Object.fromEntries(
+      Object.entries(record(build["args"])).map(([key, value]) => [
+        key,
+        substituteVariables(String(value), variables),
+      ]),
+    );
+    if (typeof file === "string") {
+      const path = resolve(
+        worktree,
+        DEVCONTAINER_DIR,
+        substituteVariables(file, variables),
+      );
+      pullBases(images, () => readFileSync(path, "utf8"), buildArgs);
+    }
+  }
+  const result = exec(
+    "devcontainer",
+    ["build", "--workspace-folder", ".", "--image-name", images.imageName],
+    { cwd: worktree, env: images.env, output: "progress" },
+  );
+  if (!result.ok) throw cliError("build", result);
+  return imageContents([images.imageName], worktree);
+}
+
+/**
+ * Builds or fetches the config's images, using the cache, and returns what
+ * identifies their content, in order of their names. With `rebuild`, base
+ * images are fetched again first.
+ */
+function buildImages(images: Images): string[] {
+  const { devcontainer, composeFiles, variables } = images;
+  if (composeFiles !== undefined) return composeImages(images, composeFiles);
+  if ("build" in devcontainer || "dockerFile" in devcontainer) {
+    return dockerfileImage(images);
+  }
+  const image = devcontainer["image"];
+  if (typeof image !== "string") return [];
+  const ref = substituteVariables(image, variables);
+  prepareImage(images, ref);
+  return imageContents([ref], images.worktree);
+}
+
+/** Throws when a Compose service publishes ports, which is weka's job. */
+function refuseComposePorts(
+  worktree: string,
+  files: readonly string[],
+  env: NodeJS.ProcessEnv,
+): void {
+  const dir = join(worktree, DEVCONTAINER_DIR);
+  mkdirSync(dir, { recursive: true });
+  const model: ComposeModel = composeConfig(files, dir, env, {
+    allProfiles: true,
+  });
+  const names = Object.entries(model.services)
+    .filter(([, service]) => (service.ports ?? []).length > 0)
+    .map(([name]) => name);
+  if (names.length === 0) return;
+  throw new Error(
+    `these Compose services declare ports: ${names.join(", ")}. weka publishes ports itself, ` +
+      `so remove them and list the ports in the "ports" section of ${CONFIG_FILE}.`,
+  );
+}
+
+async function up(
+  parsed: Parsed,
+  context: Context,
+  warn: (text: string) => void,
+): Promise<string> {
+  const rebuild = parsed.flags.includes("--rebuild");
+  const { entry, key } = findTarget(context, parsed.positionals[0]);
+  const worktree = entry.path;
+  const { config, root } = loadTarget(entry, context);
+  const devcontainer = config.devcontainer;
+  if (devcontainer === undefined) {
+    throw new Error(
+      `${join(root, CONFIG_FILE)} has no "devcontainer" section, so there is no dev container to start`,
+    );
+  }
+  const userComposeFiles = composeFilesOf(devcontainer);
+  const workspaceFolder = devcontainer["workspaceFolder"];
+  if (
+    userComposeFiles !== undefined &&
+    typeof workspaceFolder === "string" &&
+    workspaceFolder.includes("${")
+  ) {
+    throw new Error(
+      `the devcontainer section's workspaceFolder can't use variables (${workspaceFolder}): weka writes it into a git file, where they aren't expanded`,
+    );
+  }
+
+  const gitCommonDir = gitPath(worktree, [
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  const gitDir = gitPath(worktree, ["--absolute-git-dir"]);
+  const comma = [worktree, gitCommonDir, gitDir].find((p) => p.includes(","));
+  if (comma !== undefined) {
+    throw new Error(
+      `${comma} has a comma in it, which Docker's mount syntax can't express. Move the worktree or the clone.`,
+    );
+  }
+
+  requireTools(["docker", "devcontainer"]);
+  refuseTrackedFiles(worktree);
+  const project = composeProjectName(key.repo, key.worktree);
+  const env = projectEnv(project);
+  const variables = { localWorkspaceFolder: worktree, env };
+  initialize(devcontainer["initializeCommand"], variables, env);
+  try {
+    installSchema(root);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`can't write ${LOCAL_SCHEMA_PATH}: ${reason}`, {
+      cause: error,
+    });
+  }
+
+  const { own, all } = worktreeContainers(key, worktree);
+  const container = own[0];
+  if (userComposeFiles !== undefined) {
+    refuseComposePorts(worktree, userComposeFiles, env);
+  }
+
+  const containerPorts = config.ports ?? {};
+  const held = heldPorts(key);
+  const hostPorts = await reservePorts(key, containerPorts, {
+    recheckHeld: container?.running !== true,
+  });
+  const ports: Record<string, PortMapping> = {};
+  for (const [name, port] of Object.entries(containerPorts)) {
+    const host = hostPorts[name]!;
+    ports[name] = { container: port, host };
+    // A warning, so it is shown even when a later step fails: the move is already saved.
+    const before = held[name];
+    if (before !== undefined && before !== host) {
+      warn(`${name}: ${before} is in use, now ${host}`);
+    }
+  }
+
+  const input: GenerateInput = {
+    devcontainer,
+    repo: key.repo,
+    worktree: key.worktree,
+    worktreePath: worktree,
+    gitCommonDir,
+    gitDir,
+    ports,
+  };
+  const generated = generateDevcontainer(input);
+  writeGenerated(worktree, generated);
+
+  const composeFiles =
+    userComposeFiles === undefined
+      ? undefined
+      : [...userComposeFiles, COMPOSE_OVERRIDE_FILE];
+  const images = buildImages({
+    worktree,
+    devcontainer,
+    composeFiles,
+    imageName: project,
+    rebuild,
+    env,
+    variables,
+    warn,
+  });
+  const resolved =
+    composeFiles === undefined
+      ? ""
+      : composeConfig(composeFiles, join(worktree, DEVCONTAINER_DIR), env).text;
+  const label = `${configHash([
+    renderDevcontainer(generated),
+    generated.composeOverride ?? "",
+    resolved,
+  ])}.${configHash(images)}`;
+
+  const current =
+    container === undefined
+      ? undefined
+      : { label: container.labels[LABEL_CONFIG], running: container.running };
+  const decision = decideUp(current, label, rebuild);
+  writeGenerated(
+    worktree,
+    generateDevcontainer({ ...input, configHash: label }),
+  );
+
+  if (decision.action === "recreate" && all.some((c) => c.running)) {
+    const effect =
+      userComposeFiles === undefined
+        ? "Everything running in it will stop."
+        : "Everything running in it will stop, and Compose recreates the other services whose configuration or image changed.";
+    const question = `Recreate the dev container for ${entry.name} because ${decision.reason}? ${effect}`;
+    const ask = context.confirm ?? confirmFromStdin;
+    if (!parsed.flags.includes("--yes") && !ask(question)) {
+      const outOfDate = decideUp(current, label, false).action === "recreate";
+      warn(
+        outOfDate
+          ? `the dev container for ${entry.name} is out of date, and was left running`
+          : `the dev container for ${entry.name} wasn't rebuilt, and was left running`,
+      );
+      return "";
+    }
+  }
+
+  if (decision.action === "recreate") {
+    // Only weka's own container: `compose up` then recreates just the other
+    // services that changed, which keeps their anonymous volumes.
+    // Not --remove-existing-container: the CLI finds containers by folder path,
+    // so it misses one whose worktree has moved.
+    removeContainers(
+      own.map((c) => c.id),
+      worktree,
+    );
+    // A config that no longer uses Compose leaves the old services behind.
+    // Stopped, not removed, so their data is kept.
+    const removed = new Set(own.map((c) => c.id));
+    const left = all.filter((c) => c.running && !removed.has(c.id));
+    if (userComposeFiles === undefined && left.length > 0) {
+      stopContainers(
+        left.map((c) => c.id),
+        worktree,
+      );
+    }
+  }
+  // Also for a running container: it is quick, and makes sure it is ready.
+  const result = exec("devcontainer", ["up", "--workspace-folder", "."], {
+    cwd: worktree,
+    env,
+    output: "progress",
+  });
+  if (!result.ok) {
+    const error = cliError("up", result);
+    if (decision.action === "create" || decision.action === "recreate") {
+      error.message +=
+        "\nThe container may be only partly set up. 'weka up --rebuild' starts it afresh.";
+    }
+    throw error;
+  }
+
+  const summary = {
+    create: `Created the dev container for ${entry.name}.`,
+    start: `Started the dev container for ${entry.name}.`,
+    none: `The dev container for ${entry.name} is already running.`,
+    recreate:
+      decision.action === "recreate"
+        ? `Recreated the dev container for ${entry.name} because ${decision.reason}.`
+        : "",
+  }[decision.action];
+  const lines = [summary];
+  for (const [name, mapping] of Object.entries(ports)) {
+    lines.push(`  ${name}: localhost:${mapping.host} -> ${mapping.container}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export async function upWorktree(
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
+  let warnings = "";
+  try {
+    const stdout = await up(parsed, context, (text) => {
+      warnings += `warning: ${text}\n`;
+    });
+    return { exitCode: 0, stdout, stderr: warnings };
+  } catch (error) {
+    return failure("up", error, warnings);
+  }
+}
+
+export function downWorktree(parsed: Parsed, context: Context): RunResult {
+  try {
+    const { repo, entry, key } = findTarget(context, parsed.positionals[0]);
+    requireTools(["docker"]);
+    // The worktree's folder may be gone, and its container still running.
+    const cwd = existsSync(entry.path) ? entry.path : repo.primary;
+    const containers = worktreeContainers(key, cwd).all;
+    const running = containers.filter((c) => c.running).map((c) => c.id);
+    if (running.length > 0) stopContainers(running, cwd);
+    const stdout =
+      containers.length === 0
+        ? `${entry.name} has no dev container.\n`
+        : running.length === 0
+          ? `The dev container for ${entry.name} is already stopped.\n`
+          : `Stopped the dev container for ${entry.name}.\n`;
+    return { exitCode: 0, stdout, stderr: "" };
+  } catch (error) {
+    return failure("down", error);
+  }
+}

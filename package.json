@@ -15,6 +15,7 @@
   },
   "files": [
     "dist",
+    "powershell",
     "schema.json"
   ],
   "type": "module",

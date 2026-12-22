@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+
+import { profileLine, setUpPowerShell } from "../src/powershell.mts";
+import { withTempDir } from "./support/temp.mts";
+
+const SCRIPT = join(import.meta.dirname, "..", "powershell", "weka.ps1");
+
+/** Runs `fn` with weka's state folder in `dir`. */
+function withState<T>(dir: string, fn: () => T): T {
+  const before = process.env["WEKA_STATE_DIR"];
+  process.env["WEKA_STATE_DIR"] = dir;
+  try {
+    return fn();
+  } finally {
+    if (before === undefined) delete process.env["WEKA_STATE_DIR"];
+    else process.env["WEKA_STATE_DIR"] = before;
+  }
+}
+
+describe("setting up a PowerShell profile", () => {
+  it("only adds one line, after a yes, and keeps what was there", () => {
+    withTempDir((root) => {
+      let run = 0;
+      hegel.test(
+        (tc) => {
+          const dir = join(root, String(run++));
+          const state = join(dir, "state");
+          const profile = join(dir, "Documents", "profile.ps1");
+          const text = tc.draw(gs.optional(gs.text({ maxSize: 40 })));
+          const wide = tc.draw(gs.booleans());
+          const yes = tc.draw(gs.booleans());
+          const encoding = wide ? "utf16le" : "utf8";
+          const old = Buffer.from(`${wide ? "\ufeff" : ""}${text}`, encoding);
+          if (text !== null) {
+            mkdirSync(join(dir, "Documents"), { recursive: true });
+            writeFileSync(profile, old);
+          }
+
+          let asked = 0;
+          const setUp = (answer: boolean) =>
+            withState(state, () =>
+              setUpPowerShell({
+                cwd: dir,
+                version: "0.0.0",
+                color: false,
+                powerShellProfiles: () => [profile],
+                confirm: (question) => {
+                  asked++;
+                  assert.ok(question.includes(profile));
+                  return answer;
+                },
+              }),
+            );
+
+          assert.equal(setUp(yes).stderr, "");
+          assert.equal(asked, 1);
+          if (!yes) {
+            assert.equal(existsSync(state), false);
+            assert.equal(existsSync(profile), text !== null);
+            if (text !== null) assert.deepEqual(readFileSync(profile), old);
+            return;
+          }
+
+          const added = readFileSync(profile);
+          const kept = text === null ? Buffer.alloc(0) : old;
+          assert.deepEqual(added.subarray(0, kept.length), kept);
+          const line = profileLine(join(state, "weka.ps1"));
+          const rest = added
+            .subarray(kept.length)
+            .toString(text === null ? "utf8" : encoding);
+          assert.equal(rest.trimStart(), `${line}\r\n`);
+          assert.deepEqual(
+            readFileSync(join(state, "weka.ps1")),
+            readFileSync(SCRIPT),
+          );
+
+          // Again: no question and no second line, but a fresh script.
+          writeFileSync(join(state, "weka.ps1"), "old");
+          assert.deepEqual(setUp(true), { stdout: "", stderr: "" });
+          assert.equal(asked, 1);
+          assert.deepEqual(readFileSync(profile), added);
+          assert.deepEqual(
+            readFileSync(join(state, "weka.ps1")),
+            readFileSync(SCRIPT),
+          );
+        },
+        { testCases: 60 },
+      );
+    });
+  });
+});
+
+/** What npm generates to start a package's command, with a script that prints its arguments. */
+const LAUNCHER = `if ($MyInvocation.ExpectingInput) { $input | & node "$PSScriptRoot/print.js" $args } else { & node "$PSScriptRoot/print.js" $args }
+exit $LASTEXITCODE
+`;
+
+describe("weka in PowerShell", () => {
+  for (const program of ["powershell", "pwsh"]) {
+    it(`gets every -- that was typed in ${program}`, (t) => {
+      const options = ["-NoProfile", "-NonInteractive"];
+      const works = spawnSync(program, [...options, "-Command", "exit 0"]);
+      if (process.platform !== "win32" || works.status !== 0) {
+        t.skip(`needs ${program} on Windows`);
+        return;
+      }
+      withTempDir((dir) => {
+        writeFileSync(join(dir, "weka.ps1"), LAUNCHER);
+        writeFileSync(
+          join(dir, "print.js"),
+          "console.log(JSON.stringify(process.argv.slice(2)));",
+        );
+        // A quote in the path, to check the profile line too.
+        const state = join(dir, "it's");
+        mkdirSync(state);
+        writeFileSync(join(state, "weka.ps1"), readFileSync(SCRIPT));
+
+        const word = gs.oneOf(
+          gs.just("--"),
+          gs.just("--watch"),
+          gs.just("-v"),
+          gs.fromRegex("[a-z][a-z0-9./=_-]{0,6}", { fullmatch: true }),
+        );
+        hegel.test(
+          (tc) => {
+            const commands = tc.draw(
+              gs.arrays(gs.arrays(word, { maxSize: 7 }), {
+                minSize: 10,
+                maxSize: 20,
+              }),
+            );
+            const piped = tc.draw(gs.booleans());
+            const file = join(dir, "test.ps1");
+            const prefix = piped ? "'in' | " : "";
+            writeFileSync(
+              file,
+              [
+                `$env:PATH = "$PSScriptRoot;$env:PATH"`,
+                profileLine(join(state, "weka.ps1")),
+                ...commands.map((args) => `${prefix}weka ${args.join(" ")}`),
+              ].join("\n"),
+            );
+            const result = spawnSync(
+              program,
+              [...options, "-ExecutionPolicy", "Bypass", "-File", file],
+              { encoding: "utf8" },
+            );
+            assert.equal(result.stderr, "");
+            assert.deepEqual(
+              result.stdout
+                .trim()
+                .split(/\r?\n/)
+                .map((line): unknown => JSON.parse(line)),
+              commands,
+            );
+            rmSync(file);
+          },
+          { testCases: 6 },
+        );
+      });
+    });
+  }
+});

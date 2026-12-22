@@ -518,6 +518,21 @@ describe(
         `the image Id ${imageId() === original ? "stayed the same" : "changed"} with nothing changed`,
       );
 
+      // Runs the steps again, as after losing the build cache. Later builds
+      // then reuse the new layers, whose folders have other modified times.
+      docker(
+        "build",
+        "-q",
+        "--no-cache",
+        "-t",
+        `${fx.project}-uncached`,
+        "-f",
+        join(fx.worktree, ".devcontainer", "Dockerfile"),
+        fx.worktree,
+      );
+      assert.match((await fx.ok("up")).stdout, /already running/);
+      assert.equal(fx.container(), first);
+
       writeText(join(fx.worktree, "copied.txt"), "two\n");
       assert.match(
         (await fx.ok("up", "--yes")).stdout,
@@ -756,7 +771,7 @@ describe(
           initializeCommand: "echo WEKA_IT_INIT=yes> .devcontainer/init.env",
         },
         files: (token) => ({
-          ".devcontainer/Dockerfile": `FROM ${IMAGE}\nLABEL ${LABEL_TEST}=${token}\n`,
+          ".devcontainer/Dockerfile": `FROM ${IMAGE}\nLABEL ${LABEL_TEST}=${token}\nRUN echo ${token} > /opt/token\n`,
           // `init` passes the stop signal on to sleep, so `down` is quick.
           ".devcontainer/docker-compose.yml": [
             "services:",
@@ -821,6 +836,18 @@ describe(
       assert.equal(fx.container("app"), app);
       assert.deepEqual(all.map(isRunning), [true, true]);
       await fx.checkContainer(app);
+
+      // Runs the build's steps again, as after losing the build cache.
+      docker(
+        "build",
+        "-q",
+        "--no-cache",
+        "-t",
+        `${fx.project}-uncached`,
+        join(fx.worktree, ".devcontainer"),
+      );
+      assert.match((await fx.ok("up")).stdout, /already running/);
+      assert.equal(fx.container("app"), app);
 
       const side = fx.container("side");
       docker("exec", side, "sh", "-c", "echo kept > /data/file");

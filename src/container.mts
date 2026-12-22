@@ -315,8 +315,9 @@ export function removeResources(
   docker(cwd, [kind, "rm", ...ids], `docker ${kind} rm`);
 }
 
-/** An image that the dev container CLI named after a folder, with what it adds for later stages. */
-const CLI_IMAGE = /^(vsc-.+-[0-9a-f]{64})(-features)?(-uid)?(:latest)?$/;
+/** An image that the dev container CLI named after a folder, with what it adds for later stages. Podman puts localhost/ first. */
+const CLI_IMAGE =
+  /^(?:localhost\/)?(vsc-.+-[0-9a-f]{64})(-features)?(-uid)?(:latest)?$/;
 
 /**
  * The images that were built for one worktree: those named after its Compose

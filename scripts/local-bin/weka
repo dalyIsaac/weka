@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs weka from this checkout's source. The setup-local-weka scripts put this
+# folder on PATH.
+exec node "$(dirname -- "$0")/../../src/cli.mts" "$@"

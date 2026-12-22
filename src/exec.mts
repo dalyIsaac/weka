@@ -19,6 +19,8 @@ export interface ExecOptions {
   env?: NodeJS.ProcessEnv;
   /** Kills the program after this long. No limit by default. */
   timeoutMs?: number;
+  /** What the program reads from stdin, which is otherwise empty. Not with `inherit`. */
+  input?: string;
   /**
    * Where the program's output goes. `capture` (the default) returns both
    * streams. `progress` returns stdout and shows stderr live. `stream` shows
@@ -84,7 +86,7 @@ function findOnWindowsPath(
 }
 
 /**
- * Runs a program and waits for it, with no stdin unless `output` is `inherit`. cross-spawn quotes the
+ * Runs a program and waits for it, with no stdin unless `input` is given or `output` is `inherit`. cross-spawn quotes the
  * arguments for Windows `.cmd` shims such as code.cmd, which can't take
  * arguments with line breaks. On every platform only PATH is searched, never the
  * current folder. Never throws: a failure to start the program, or
@@ -104,11 +106,13 @@ export const exec: Exec = (command, args, options = {}) => {
         stderr: `${command} isn't on PATH`,
       };
     }
+    const [stdin, stdout, stderrTo] = STDIO[options.output ?? "capture"];
     const result = spawnSync(program, [...args], {
       cwd: options.cwd,
       env: options.env,
       timeout: options.timeoutMs,
-      stdio: [...STDIO[options.output ?? "capture"]],
+      input: options.input,
+      stdio: [options.input === undefined ? stdin : "pipe", stdout, stderrTo],
       encoding: "utf8",
       maxBuffer: MAX_BUFFER,
     });

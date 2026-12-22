@@ -70,5 +70,7 @@ export async function run(
       options.color ??
       (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
     confirm: confirmFromStdin,
+    // Questions are written to stderr, so that has to be visible too.
+    interactive: process.stdin.isTTY && process.stderr.isTTY,
   });
 }

@@ -1,0 +1,17 @@
+services:
+  dev:
+    build: .
+    command: start-docker
+    init: true
+    # Needed to run a Docker engine inside.
+    privileged: true
+    volumes:
+      # Kept apart from the host's, because some packages have native binaries.
+      - node_modules:/workspaces/weka/node_modules
+      - docker:/var/lib/docker
+      - containerd:/var/lib/containerd
+
+volumes:
+  node_modules:
+  docker:
+  containerd:

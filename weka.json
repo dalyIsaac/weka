@@ -1,0 +1,17 @@
+{
+  "$schema": "./.weka/schema.json",
+  "minimumVersion": "0.1.2",
+  "devcontainer": {
+    // Compose, so that `weka rm` deletes the volumes too.
+    "dockerComposeFile": "compose.yml",
+    "service": "dev",
+    "workspaceFolder": "/workspaces/weka",
+    "remoteUser": "node",
+    "postCreateCommand": "sh .devcontainer/post-create.sh",
+    "customizations": {
+      "vscode": {
+        "extensions": ["oxc.oxc-vscode"]
+      }
+    }
+  }
+}

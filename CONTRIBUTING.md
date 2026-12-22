@@ -15,6 +15,27 @@ cd weka
 npm install
 ```
 
+### In a dev container
+
+weka has a dev container of its own, set up by `weka.json` and `.devcontainer/`.
+It has Node.js 24 and its own Docker engine, so every test runs in it, including the [real-container tests](#dev-container-tests).
+
+You need Docker on your machine.
+After `npm install`, run weka from source:
+
+```sh
+npm start -- new my-branch
+npm start -- shell my-branch
+```
+
+`npm start -- code my-branch` opens it in VS Code.
+Inside the container, `weka` runs the worktree's own source.
+Commands that manage worktrees, such as `weka ls`, don't work there, so run those on your machine.
+
+`node_modules` is a volume, so the container's packages stay apart from your machine's.
+`weka rm` deletes it, together with the images and containers of the inner Docker engine.
+The container is privileged, which running a Docker engine inside it requires.
+
 ## Development
 
 Source files are TypeScript ES modules (`.mts`).
@@ -173,16 +194,19 @@ The fake also covers Compose, image builds, images, volumes and networks.
 For Compose, image, container, volume and network commands, the first argument is two words, as in `WEKA_FAKE_FAIL=docker:compose build`.
 `WEKA_FAKE_EXEC` is JSON that sets what `devcontainer exec` prints and its exit code.
 
-Tests must run `docker` and `devcontainer` through `src/exec.mts`.
+weka runs the dev container CLI that is installed with it, not one on `PATH`.
+`WEKA_DEVCONTAINER_CLI` replaces it with another script, which is how the tests use the fake.
+
+Tests must run `docker` through `src/exec.mts`.
 Every end-to-end test gets a temporary `WEKA_STATE_DIR`, so your own port registry is never touched.
 
 Real-container tests are in `test/containers/`.
 They run `weka up`, `down`, `rm`, `exec` and `shell` against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
-With the variable set, a missing tool or engine fails them.
+With the variable set, a missing engine fails them.
 CI runs them in a separate job on Linux only.
 
-To run them locally, you need a running container engine and the dev container CLI (`npm install --global @devcontainers/cli@0.93.0`).
+To run them locally, you need a running container engine.
 
 ```sh
 npm run build

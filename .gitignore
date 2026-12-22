@@ -4,3 +4,6 @@ coverage/
 .fallow/
 *.tgz
 .hegel/
+.weka/
+.devcontainer/devcontainer.json
+.devcontainer/weka.compose.override.yml

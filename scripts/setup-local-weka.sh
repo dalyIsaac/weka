@@ -4,7 +4,7 @@
 #   source scripts/setup-local-weka.sh
 
 _weka_setup_local() {
-  local file scripts
+  local file scripts install
   if [ -n "${ZSH_VERSION:-}" ]; then
     # In eval, because bash can't parse it.
     eval 'file=${(%):-%x}'
@@ -13,7 +13,10 @@ _weka_setup_local() {
   fi
   scripts=$(builtin cd -- "$(dirname -- "$file")" >/dev/null && builtin pwd -P) || return 1
 
-  node "$scripts/install-dependencies.mts" || return 1
+  install=$scripts/install-dependencies.mts
+  # Git Bash doesn't convert a path with an apostrophe in it for node.
+  if command -v cygpath >/dev/null 2>&1; then install=$(cygpath -m -- "$install"); fi
+  node "$install" || return 1
 
   case $PATH in
     "$scripts/local-bin":*) ;;

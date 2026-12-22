@@ -75,7 +75,7 @@ export function containing<T extends { path: string }>(
 }
 
 /** The primary clone's entry, as git lists it first. */
-export function primaryInfo(primary: string): WorktreeInfo | undefined {
+function primaryInfo(primary: string): WorktreeInfo | undefined {
   return listWorktrees(primary)[0];
 }
 

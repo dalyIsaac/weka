@@ -219,6 +219,16 @@ export function stopContainers(ids: readonly string[], cwd: string): void {
   docker(cwd, ["stop", ...ids], "docker stop");
 }
 
+/** Stops those of the containers that are running. Returns whether any were. */
+export function stopRunning(
+  containers: readonly Container[],
+  cwd: string,
+): boolean {
+  const running = containers.filter((c) => c.running).map((c) => c.id);
+  if (running.length > 0) stopContainers(running, cwd);
+  return running.length > 0;
+}
+
 /** Removes the containers, running or not. Their volumes are kept, unless `anonymousVolumes` asks for the anonymous ones to go too. */
 export function removeContainers(
   ids: readonly string[],

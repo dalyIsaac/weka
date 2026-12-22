@@ -17,6 +17,7 @@ import {
   pullImage,
   removeContainers,
   stopContainers,
+  stopRunning,
   worktreeContainers,
   type ComposeBuild,
   type ComposeModel,
@@ -730,12 +731,11 @@ export function downWorktree(parsed: Parsed, context: Context): RunResult {
     // The worktree's folder may be gone, and its container still running.
     const cwd = existsSync(entry.path) ? entry.path : repo.primary;
     const containers = worktreeContainers(key, cwd).all;
-    const running = containers.filter((c) => c.running).map((c) => c.id);
-    if (running.length > 0) stopContainers(running, cwd);
+    const stopped = stopRunning(containers, cwd);
     const stdout =
       containers.length === 0
         ? `${entry.name} has no dev container.\n`
-        : running.length === 0
+        : !stopped
           ? `The dev container for ${entry.name} is already stopped.\n`
           : `Stopped the dev container for ${entry.name}.\n`;
     return { exitCode: 0, stdout, stderr: "" };

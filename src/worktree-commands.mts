@@ -10,13 +10,7 @@ import { fetchPrune, listWorktrees } from "./git.mts";
 import { confirmFromStdin } from "./confirm.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, releasePorts } from "./ports.mts";
-import {
-  containing,
-  locate,
-  primaryInfo,
-  primaryNamed,
-  type Repo,
-} from "./repo.mts";
+import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
   describeResources,
   hasMore,

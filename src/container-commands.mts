@@ -70,6 +70,14 @@ import type { Context, Parsed, RunResult } from "./commands.mts";
 const DEVCONTAINER_DIR = ".devcontainer";
 const DEVCONTAINER_FILE = "devcontainer.json";
 
+/**
+ * Exists in a worktree's git admin directory while its new container is being
+ * set up, so it is left behind when that fails or is interrupted. The dev
+ * container CLI doesn't run a failed postCreateCommand again, and then reports
+ * success.
+ */
+const SETUP_MARKER = "weka-setup-unfinished";
+
 /** What `weka up` does with the worktree's container. */
 export type UpAction =
   | { action: "create" }
@@ -82,10 +90,13 @@ const FINGERPRINT = /^([0-9a-f]{16})\.([0-9a-f]{16})$/;
 
 /**
  * Decides what to do with a worktree's container, given its weka.config label
- * and `label`, the fingerprint of what would be made now.
+ * and `label`, the fingerprint of what would be made now. `unfinished` says that
+ * the container's setup never completed.
  */
 export function decideUp(
-  container: { label: string | undefined; running: boolean } | undefined,
+  container:
+    | { label: string | undefined; running: boolean; unfinished: boolean }
+    | undefined,
   label: string,
   rebuild: boolean,
 ): UpAction {
@@ -102,6 +113,9 @@ export function decideUp(
         ? "the image changed"
         : "the configuration and the image changed";
     return { action: "recreate", reason };
+  }
+  if (container.unfinished) {
+    return { action: "recreate", reason: "its setup didn't finish" };
   }
   return { action: container.running ? "none" : "start" };
 }
@@ -593,10 +607,15 @@ async function up(
     resolved,
   ])}.${configHash(images)}`;
 
+  const setupMarker = join(gitDir, SETUP_MARKER);
   const current =
     container === undefined
       ? undefined
-      : { label: container.labels[LABEL_CONFIG], running: container.running };
+      : {
+          label: container.labels[LABEL_CONFIG],
+          running: container.running,
+          unfinished: existsSync(setupMarker),
+        };
   const decision = decideUp(current, label, rebuild);
   writeGenerated(
     worktree,
@@ -611,11 +630,15 @@ async function up(
     const question = `Recreate the dev container for ${entry.name} because ${decision.reason}? ${effect}`;
     const ask = context.confirm ?? confirmFromStdin;
     if (!parsed.flags.includes("--yes") && !ask(question)) {
-      const outOfDate = decideUp(current, label, false).action === "recreate";
+      const outOfDate =
+        decideUp({ ...current!, unfinished: false }, label, false).action ===
+        "recreate";
       warn(
-        outOfDate
-          ? `the dev container for ${entry.name} is out of date, and was left running`
-          : `the dev container for ${entry.name} wasn't rebuilt, and was left running`,
+        !outOfDate && current?.unfinished
+          ? `the dev container for ${entry.name} may be only partly set up, and was left running`
+          : outOfDate
+            ? `the dev container for ${entry.name} is out of date, and was left running`
+            : `the dev container for ${entry.name} wasn't rebuilt, and was left running`,
       );
       return "";
     }
@@ -641,6 +664,8 @@ async function up(
       );
     }
   }
+  const makes = decision.action === "create" || decision.action === "recreate";
+  if (makes) writeFileSync(setupMarker, "");
   // Also for a running container: it is quick, and makes sure it is ready.
   const result = exec("devcontainer", ["up", "--workspace-folder", "."], {
     cwd: worktree,
@@ -649,12 +674,13 @@ async function up(
   });
   if (!result.ok) {
     const error = cliError("up", result);
-    if (decision.action === "create" || decision.action === "recreate") {
+    if (makes) {
       error.message +=
-        "\nThe container may be only partly set up. 'weka up --rebuild' starts it afresh.";
+        "\nThe container may be only partly set up. Fix the problem and run 'weka up' again, which starts it afresh.";
     }
     throw error;
   }
+  if (makes) rmSync(setupMarker, { force: true });
 
   const summary = {
     create: `Created the dev container for ${entry.name}.`,

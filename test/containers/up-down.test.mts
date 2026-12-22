@@ -466,16 +466,12 @@ describe(
       assert.match(failed.stderr, /may be only partly set up/);
       const id = fx.container();
 
-      // The dev container CLI marks the command as run before running it, so a
-      // plain `up` neither runs it again nor fails.
-      const again = await fx.weka(["up"]);
-      t.diagnostic(
-        `the next up exited ${again.status}: ${again.stdout}${again.stderr}`,
-      );
-      assert.equal(again.status, 0, again.stderr);
-      assert.match(again.stdout, /already running/);
-      assert.equal(fx.container(), id);
-      assert.equal(fx.inside(id, "cat /tmp/weka-post-create"), "ran");
+      // The dev container CLI wouldn't run the command again in this container.
+      const again = await fx.weka(["up", "--yes"]);
+      assert.equal(again.status, 1, again.stdout);
+      const second = fx.container();
+      assert.notEqual(second, id);
+      assert.equal(fx.inside(second, "cat /tmp/weka-post-create"), "ran");
     });
 
     it("recreates a Dockerfile container only when the image changes", async (t) => {

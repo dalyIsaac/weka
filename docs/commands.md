@@ -169,7 +169,8 @@ It recreates the container only when the image or the generated config changed, 
 Otherwise it starts the existing container, or says that it is already running.
 It runs `devcontainer up` either way, to make sure the container is ready.
 If that fails after creating or recreating the container, the container may be only partly set up.
-`weka up --rebuild` starts it afresh.
+The next `weka up` then recreates it, so `postCreateCommand` runs again.
+The same happens when setup was interrupted.
 
 Recreating the container loses anything you installed by hand in it.
 It also runs `postCreateCommand` again.
@@ -228,6 +229,8 @@ It sets `COMPOSE_PROJECT_NAME` for this, so a value from your shell or a `.env` 
 - Docker, or a Docker-compatible CLI that provides `docker`, is missing.
 - The dev container CLI is missing (`npm install --global @devcontainers/cli@0.93.0`).
 - The Docker engine isn't running.
+- A Compose config is used with Buildx 0.37.2 or later and Docker Compose older than 5.7.0.
+  The build then fails with `additional privileges requested`, so upgrade Docker Compose.
 - The worktree's path or the repository's git directory contains a comma, which Docker's mount syntax can't express.
 - No free host port is left for a port that needs one.
 

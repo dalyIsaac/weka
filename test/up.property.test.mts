@@ -41,12 +41,18 @@ describe("decideUp", () => {
         const container = {
           label: drawLabel(tc),
           running: tc.draw(gs.booleans()),
+          unfinished: tc.draw(gs.booleans()),
         };
         const decision = decideUp(container, label, rebuild);
         if (rebuild) {
           assert.deepEqual(decision, {
             action: "recreate",
             reason: "--rebuild was given",
+          });
+        } else if (container.label === label && container.unfinished) {
+          assert.deepEqual(decision, {
+            action: "recreate",
+            reason: "its setup didn't finish",
           });
         } else if (container.label === label) {
           assert.deepEqual(decision, {

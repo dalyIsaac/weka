@@ -370,8 +370,37 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.equal(upFailed.status, 1);
     assert.match(upFailed.stderr, /fake failure/);
     assert.match(upFailed.stderr, /weka up: devcontainer up failed/);
-    assert.match(upFailed.stderr, /partly set up.*'weka up --rebuild'/);
+    assert.match(upFailed.stderr, /partly set up.*run 'weka up' again/);
     assert.equal(fx.registry().length, 1);
+  });
+
+  it("recreates a container whose setup didn't finish", async () => {
+    const fx = fixture();
+    fx.config({
+      ...CONFIG,
+      devcontainer: { ...CONFIG.devcontainer, postCreateCommand: "exit 1" },
+    });
+    const failed = await fx.weka(["up"]);
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /postCreateCommand failed/);
+    const { id } = fx.container();
+
+    const declined = await fx.ok(["up"], { input: "n\n" });
+    assert.match(declined.stderr, /may be only partly set up/);
+    assert.equal(fx.container().id, id);
+
+    // It fails again, rather than reporting that the container is running.
+    const again = await fx.weka(["up", "--yes"]);
+    assert.equal(again.status, 1);
+    const second = fx.container().id;
+    assert.notEqual(second, id);
+
+    fx.config(CONFIG);
+    await fx.ok(["up", "--yes"]);
+    const fixed = fx.container().id;
+    assert.notEqual(fixed, second);
+    assert.match((await fx.ok(["up"])).stdout, /already running/);
+    assert.equal(fx.container().id, fixed);
   });
 
   it("moves only a taken port, and only for a container that isn't running", async () => {

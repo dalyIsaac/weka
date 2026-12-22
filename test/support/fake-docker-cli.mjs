@@ -43,6 +43,8 @@
 // A container is {"id","name","labels","running","image","ports","config"}:
 // `ports` are host ports, and `config` is devcontainer.json as it was when the
 // container was created. `up` only starts a container that already exists.
+// A postCreateCommand of "exit 1" fails `up` when it creates the container, and
+// isn't run again. Others are ignored.
 //
 // A build's layers are the layers of the Dockerfile's FROM images, then a hash
 // of the Dockerfile and the build context. Its id is new on every build. A FROM
@@ -861,10 +863,21 @@ function up(rest) {
   const workspace = readWorkspace(rest);
   const remove = rest.includes("--remove-existing-container");
   const state = loadState();
+  const before = new Set(state.containers.map((c) => c.id));
   const container = workspace.config.dockerComposeFile
     ? composeUp(state, workspace, remove)
     : singleUp(state, workspace, remove);
   saveState(state);
+  // The real CLI runs it once per container, even when it fails.
+  if (
+    !before.has(container.id) &&
+    workspace.config.postCreateCommand === "exit 1"
+  ) {
+    console.log(
+      JSON.stringify({ outcome: "error", message: "postCreateCommand failed" }),
+    );
+    return 1;
+  }
   console.log(
     JSON.stringify({ outcome: "success", containerId: container.id }),
   );

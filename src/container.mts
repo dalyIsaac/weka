@@ -347,8 +347,9 @@ export function worktreeImages(
     .filter((ref) => ref.endsWith(":latest"))
     .map((ref) => ref.slice(0, -":latest".length))
     .filter((ref) => {
-      // Podman puts this before the name of an image that was built locally.
-      const name = ref.replace(/^localhost\//, "");
+      // Podman puts one of these before the name of an image that was built
+      // locally: the second when Compose built it, with Podman's defaults.
+      const name = ref.replace(/^(?:localhost|docker\.io\/library)\//, "");
       return (
         name === project ||
         name.startsWith(`${project}-`) ||

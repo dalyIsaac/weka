@@ -55,6 +55,9 @@ function docker(...args: string[]): string {
   return result.stdout;
 }
 
+/** Whether `docker` runs Podman. */
+const isPodman = (): boolean => /podman/i.test(docker("--version"));
+
 const lines = (text: string): string[] =>
   text.split(/\r?\n/).filter((line) => line !== "");
 
@@ -473,7 +476,7 @@ describe(
       const again = await fx.weka(["up", "--yes"]);
       assert.equal(again.status, 1, again.stdout);
       const second = fx.container();
-      assert.notEqual(second, id);
+      assert.notEqual(second, id, again.stderr);
       assert.equal(fx.inside(second, "cat /tmp/weka-post-create"), "ran");
     });
 
@@ -520,18 +523,21 @@ describe(
 
       // Runs the steps again, as after losing the build cache. Later builds
       // then reuse the new layers, whose folders have other modified times.
-      docker(
-        "build",
-        "-q",
-        "--no-cache",
-        "-t",
-        `${fx.project}-uncached`,
-        "-f",
-        join(fx.worktree, ".devcontainer", "Dockerfile"),
-        fx.worktree,
-      );
-      assert.match((await fx.ok("up")).stdout, /already running/);
-      assert.equal(fx.container(), first);
+      // weka can't see past those with Podman (see docs/commands.md).
+      if (!isPodman()) {
+        docker(
+          "build",
+          "-q",
+          "--no-cache",
+          "-t",
+          `${fx.project}-uncached`,
+          "-f",
+          join(fx.worktree, ".devcontainer", "Dockerfile"),
+          fx.worktree,
+        );
+        assert.match((await fx.ok("up")).stdout, /already running/);
+        assert.equal(fx.container(), first);
+      }
 
       writeText(join(fx.worktree, "copied.txt"), "two\n");
       assert.match(
@@ -837,17 +843,20 @@ describe(
       assert.deepEqual(all.map(isRunning), [true, true]);
       await fx.checkContainer(app);
 
-      // Runs the build's steps again, as after losing the build cache.
-      docker(
-        "build",
-        "-q",
-        "--no-cache",
-        "-t",
-        `${fx.project}-uncached`,
-        join(fx.worktree, ".devcontainer"),
-      );
-      assert.match((await fx.ok("up")).stdout, /already running/);
-      assert.equal(fx.container("app"), app);
+      // Runs the build's steps again, as after losing the build cache. weka
+      // can't see past that with Podman (see docs/commands.md).
+      if (!isPodman()) {
+        docker(
+          "build",
+          "-q",
+          "--no-cache",
+          "-t",
+          `${fx.project}-uncached`,
+          join(fx.worktree, ".devcontainer"),
+        );
+        assert.match((await fx.ok("up")).stdout, /already running/);
+        assert.equal(fx.container("app"), app);
+      }
 
       const side = fx.container("side");
       docker("exec", side, "sh", "-c", "echo kept > /data/file");

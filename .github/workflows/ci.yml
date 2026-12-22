@@ -120,6 +120,9 @@ jobs:
           # The --rebuild test runs a registry without TLS on a loopback address.
           mkdir -p ~/.config/containers/registries.conf.d
           printf '[[registry]]\nlocation = "127.0.0.1"\ninsecure = true\n' > ~/.config/containers/registries.conf.d/weka.conf
+          # The dev container CLI expects this name for images that Compose builds.
+          mkdir -p ~/.config/containers/containers.conf.d
+          printf '[engine]\ncompat_api_enforce_docker_hub = false\n' > ~/.config/containers/containers.conf.d/weka.conf
           # Docker Compose talks to Podman's API service.
           systemctl --user start podman.socket
       - name: Check that docker is the expected Podman

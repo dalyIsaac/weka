@@ -212,13 +212,37 @@ Without a URL, it uses the clone you are in, or the primary clone of the worktre
 
 The worktrees folder is `worktreesFolder` from `weka.json`, or `<repo-name>.worktrees/` beside the clone.
 
-It needs `git`, Node.js 22.18.0 or later, and Docker or a compatible `docker` command, such as Podman's.
+It needs `git`, Node.js 22.18.0 or later, and Docker or [Podman](#podman).
 
 ### PowerShell
 
 On Windows, in a terminal, `weka setup` offers to add a block to your PowerShell profiles, so that `weka exec -- <command>` works without quotes.
 Don't edit what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`, because running `weka setup` again overwrites it.
 To undo it, remove the block.
+
+## Podman
+
+Weka works with Podman 4.9 and 5 on Linux.
+CI runs the dev container tests with rootless Podman 4.9.3 and 5.7.0.
+Podman on Windows and macOS isn't tested.
+
+Weka runs `docker`, so `docker` must run Podman, for example through the `podman-docker` package.
+
+A config that uses Compose also needs:
+
+- Docker Compose, which `podman compose` runs. CI uses 5.8.1. `podman-compose` isn't supported, so `PODMAN_COMPOSE_PROVIDER` must be the path of `docker-compose` if Podman picks another one.
+- Podman's API service: `systemctl --user enable --now podman.socket`.
+- For a service with a `build`, this in `~/.config/containers/containers.conf`, then `systemctl --user restart podman.service`. Without it, the dev container CLI can't find the image that Compose built.
+
+  ```toml
+  [engine]
+  compat_api_enforce_docker_hub = false
+  ```
+
+Known limits:
+
+- Losing the build cache counts as a changed image, so `weka up` asks to recreate the container.
+- Images need their full name, such as `docker.io/library/debian`, unless Podman has a short name or a search registry for them.
 
 ## `weka completion <shell>`
 

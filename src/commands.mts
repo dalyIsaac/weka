@@ -14,6 +14,11 @@ import { downWorktree, upWorktree } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
 import { logo } from "./logo.mts";
 import { installSchema } from "./schema.mts";
+import {
+  codeWorktree,
+  execWorktree,
+  shellWorktree,
+} from "./session-commands.mts";
 import { primaryCloneRoot, setup } from "./setup.mts";
 import { DEFAULT_INTERVAL_MINUTES, checkPrimaryClone } from "./update.mts";
 import {
@@ -58,40 +63,15 @@ export interface Command {
   flags: Record<string, string>;
   /** Whether `-- <command>` is required. */
   passthrough: boolean;
-  /** Issues that track the unimplemented behaviour. */
-  issues: number[];
   /** Whether the command refreshes the schema copy before doing anything. */
   refreshesSchema: boolean;
-  handler?: (
-    parsed: Parsed,
-    context: Context,
-  ) => RunResult | Promise<RunResult>;
+  handler: (parsed: Parsed, context: Context) => RunResult | Promise<RunResult>;
 }
 
 /** An optional argument: the command defaults to the current worktree. */
 const BRANCH = "[<branch or name>]";
 /** A required argument, for commands with no default. */
 const REQUIRED_BRANCH = "<branch or name>";
-const REPO = "https://github.com/dalyIsaac/weka";
-
-function placeholder(
-  name: string,
-  summary: string,
-  issues: number[],
-  options: Partial<Pick<Command, "aliases" | "args" | "passthrough">> = {},
-): Command {
-  return {
-    name,
-    aliases: options.aliases ?? [],
-    args: options.args ?? BRANCH,
-    summary,
-    maxPositionals: options.args === "" ? 0 : 1,
-    flags: {},
-    passthrough: options.passthrough ?? false,
-    issues,
-    refreshesSchema: false,
-  };
-}
 
 export const COMMANDS: readonly Command[] = [
   {
@@ -102,7 +82,6 @@ export const COMMANDS: readonly Command[] = [
     maxPositionals: 0,
     flags: {},
     passthrough: false,
-    issues: [],
     refreshesSchema: false,
     handler: (_parsed, context) => init(context),
   },
@@ -110,11 +89,11 @@ export const COMMANDS: readonly Command[] = [
     name: "new",
     aliases: [],
     args: REQUIRED_BRANCH,
-    summary: "Create a worktree from a branch, or from the default branch",
+    summary:
+      "Create a worktree from a branch, or from the default branch, and start its dev container",
     maxPositionals: 1,
     flags: {},
     passthrough: false,
-    issues: [],
     refreshesSchema: true,
     handler: newWorktree,
   },
@@ -130,7 +109,6 @@ export const COMMANDS: readonly Command[] = [
       "--yes": "Recreate a running container without asking first",
     },
     passthrough: false,
-    issues: [],
     // The handler refreshes the target worktree's copy, not the current one's.
     refreshesSchema: false,
     handler: upWorktree,
@@ -143,29 +121,57 @@ export const COMMANDS: readonly Command[] = [
     maxPositionals: 1,
     flags: {},
     passthrough: false,
-    issues: [],
     refreshesSchema: false,
     handler: downWorktree,
   },
-  placeholder("shell", "Open a shell in the dev container", [29]),
-  placeholder("exec", "Run a command in the dev container", [29], {
+  {
+    name: "shell",
+    aliases: [],
+    args: BRANCH,
+    summary: "Open a shell in the dev container",
+    maxPositionals: 1,
+    flags: {},
+    passthrough: false,
+    refreshesSchema: false,
+    handler: shellWorktree,
+  },
+  {
+    name: "exec",
+    aliases: [],
     args: `${BRANCH} -- <command>`,
+    summary: "Run a command in the dev container",
+    maxPositionals: 1,
+    flags: {},
     passthrough: true,
-  }),
-  placeholder("code", "Open the worktree in VS Code", [29]),
+    refreshesSchema: false,
+    handler: execWorktree,
+  },
+  {
+    name: "code",
+    aliases: [],
+    args: BRANCH,
+    summary:
+      "Open the worktree's dev container in VS Code, starting it if needed",
+    maxPositionals: 1,
+    flags: {},
+    passthrough: false,
+    refreshesSchema: false,
+    handler: codeWorktree,
+  },
   {
     name: "rm",
     aliases: ["remove"],
     args: REQUIRED_BRANCH,
-    summary: "Remove a worktree",
+    summary:
+      "Remove a worktree and its dev container, with the volumes of its Compose project",
     maxPositionals: 1,
     flags: {
-      "--force": "Remove it even with uncommitted, unpushed or unmerged work",
+      "--force":
+        "Remove it even with uncommitted, unpushed or unmerged work, or when its container can't be removed",
       "--yes": "Remove without asking first",
       "--delete-branch": "Also delete its branch (kept by default)",
     },
     passthrough: false,
-    issues: [29],
     refreshesSchema: false,
     handler: removeWorktreeCommand,
   },
@@ -173,7 +179,8 @@ export const COMMANDS: readonly Command[] = [
     name: "prune",
     aliases: [],
     args: "",
-    summary: "Remove worktrees whose branches are merged or gone upstream",
+    summary:
+      "Remove worktrees whose branches are merged or gone upstream, with their dev containers and the volumes of their Compose projects",
     maxPositionals: 0,
     flags: {
       "--all":
@@ -182,10 +189,10 @@ export const COMMANDS: readonly Command[] = [
         "Also prune worktrees whose branch is at the default branch's tip",
       "--dry-run": "List what would be removed and skipped, and change nothing",
       "--yes": "Remove without asking first",
-      "--force": "Remove even with uncommitted, unpushed or unmerged work",
+      "--force":
+        "Remove even with uncommitted, unpushed or unmerged work, or when a container can't be removed",
     },
     passthrough: false,
-    issues: [],
     refreshesSchema: false,
     handler: pruneWorktrees,
   },
@@ -193,11 +200,10 @@ export const COMMANDS: readonly Command[] = [
     name: "ls",
     aliases: ["list"],
     args: "",
-    summary: "List worktrees, with their dev containers once #29 lands",
+    summary: "List worktrees, with their dev containers and ports",
     maxPositionals: 0,
     flags: {},
     passthrough: false,
-    issues: [29],
     refreshesSchema: false,
     handler: lsWorktrees,
   },
@@ -209,7 +215,6 @@ export const COMMANDS: readonly Command[] = [
     maxPositionals: 0,
     flags: { "--laser": "Give the weka laser eyes" },
     passthrough: false,
-    issues: [],
     refreshesSchema: false,
     handler: (parsed, context) => ({
       exitCode: 0,
@@ -226,7 +231,6 @@ export const COMMANDS: readonly Command[] = [
     maxPositionals: 2,
     flags: {},
     passthrough: false,
-    issues: [],
     refreshesSchema: false,
     handler: setup,
   },
@@ -298,11 +302,6 @@ function commandHelp(command: Command): string {
       .map(([flag, text]) => `  ${flag.padEnd(width)}  ${text}`)
       .join("\n")}`,
   );
-  if (command.issues.length > 0) {
-    sections.push(
-      `Not implemented yet. Track it in ${command.issues.map((n) => `${REPO}/issues/${n}`).join(" and ")}.`,
-    );
-  }
   return `${sections.join("\n\n")}\n`;
 }
 
@@ -393,27 +392,12 @@ export async function runCommand(
     }
   }
 
-  const result = await dispatch(command, parsed, context);
+  const result = await command.handler(parsed, context);
   if (updateWarnings.length === 0) return result;
   return {
     ...result,
     stderr: `${updateWarnings.join("\n")}\n${result.stderr}`,
   };
-}
-
-async function dispatch(
-  command: Command,
-  parsed: Parsed,
-  context: Context,
-): Promise<RunResult> {
-  if (command.handler !== undefined) return command.handler(parsed, context);
-
-  const links = command.issues
-    .map((issue) => `${REPO}/issues/${issue}`)
-    .join(" and ");
-  return failure(
-    `weka ${command.name} isn't implemented yet. Track it in ${links}.\n`,
-  );
 }
 
 const GENERATED_DEVCONTAINER = [

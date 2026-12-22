@@ -51,6 +51,11 @@ export function createRepoTemplate(
   } else {
     cpSync(options.fixture, templateClone, { recursive: true });
   }
+  // As `weka init` asks, or every worktree with a container would look dirty.
+  writeFileSync(
+    join(templateClone, ".gitignore"),
+    ".weka/\n.devcontainer/devcontainer.json\n.devcontainer/weka.compose.override.yml\n",
+  );
   git(templateClone, ["init", "-q"]);
   git(templateClone, ["symbolic-ref", "HEAD", "refs/heads/main"]);
   git(templateClone, ["add", "-A"]);

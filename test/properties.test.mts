@@ -174,7 +174,7 @@ describe("minimum version", () => {
 
   it("refuses every command except init exactly when the running version is older", async () => {
     // setup also checks prerequisites, and has end-to-end tests of its own. about reads no weka.json.
-    // Implemented commands run once the version check passes, so only the placeholders fail here.
+    // The others then fail, because the folder isn't in a git repository.
     const names = namesOf(
       COMMANDS.filter(
         (c) => c.name !== "init" && c.name !== "setup" && c.name !== "about",
@@ -199,12 +199,8 @@ describe("minimum version", () => {
           if (older) {
             assert.match(result.stderr, /is older than/, label);
             assert.ok(result.stderr.includes(UPGRADE_COMMAND), label);
-            assert.doesNotMatch(result.stderr, /isn't implemented/, label);
           } else {
             assert.doesNotMatch(result.stderr, /is older than/, label);
-            if (findCommand(name)?.handler === undefined) {
-              assert.match(result.stderr, /isn't implemented yet/, label);
-            }
           }
         });
       },

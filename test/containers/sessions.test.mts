@@ -1,0 +1,149 @@
+/**
+ * `weka exec` and `weka shell` against the real `docker` and `devcontainer`.
+ * They run only with WEKA_REAL_CONTAINERS=1 (see CONTRIBUTING.md). The
+ * container they create carries a label of its own, and only that is removed.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import { LABEL_REPO } from "../../src/devcontainer-config.mts";
+import { exec } from "../../src/exec.mts";
+import { shortHash } from "../../src/names.mts";
+import { canonicalPath } from "../../src/paths.mts";
+import {
+  DIST_CLI,
+  FIXTURE_REPO,
+  ensureBuilt,
+  makeTempDir,
+  removeDir,
+  writeText,
+} from "../e2e/helpers.mts";
+import { isolatedGitEnv } from "../support/git-env.mts";
+import { PRINT_WORDS } from "../support/posix-sh.mts";
+import { createRepoTemplate } from "../support/repo-template.mts";
+
+const ENABLED = process.env["WEKA_REAL_CONTAINERS"] === "1";
+const SKIP_REASON =
+  "needs a real container engine and dev container CLI; set WEKA_REAL_CONTAINERS=1 to run";
+
+const IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
+
+/** Runs docker, fails when it does, and returns its output. */
+function docker(...args: string[]): string {
+  const result = exec("docker", args, { timeoutMs: 300_000 });
+  assert.ok(result.ok, `docker ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout;
+}
+
+describe(
+  "weka exec and shell with real containers",
+  { skip: ENABLED ? false : SKIP_REASON, timeout: 900_000 },
+  () => {
+    const slug = `it-${randomBytes(6).toString("hex")}`;
+    let dir: string;
+    let worktree: string;
+    let repoLabel: string;
+
+    const weka = (args: readonly string[], input = "") => {
+      const result = spawnSync(process.execPath, [DIST_CLI, ...args], {
+        cwd: worktree,
+        env: { ...isolatedGitEnv(), WEKA_STATE_DIR: join(dir, "state") },
+        encoding: "utf8",
+        input,
+        timeout: 480_000,
+      });
+      return {
+        status: result.status,
+        stdout: result.stdout,
+        stderr: result.stderr,
+      };
+    };
+
+    before(() => {
+      // A missing tool or engine fails the tests here; it never skips them.
+      docker("info", "--format", "{{.ServerVersion}}");
+      const cli = exec("devcontainer", ["--version"]);
+      assert.ok(cli.ok, `devcontainer --version: ${cli.stderr}`);
+      ensureBuilt();
+      dir = makeTempDir("weka-real-");
+      const template = createRepoTemplate({ fixture: FIXTURE_REPO });
+      const { clone } = template.cloneTemplate(dir);
+      template.dispose();
+      repoLabel = `${LABEL_REPO}=${shortHash(canonicalPath(clone))}`;
+      worktree = join(`${clone}.worktrees`, slug);
+      const added = exec(
+        "git",
+        ["worktree", "add", "-q", "-b", slug, worktree],
+        { cwd: clone, env: isolatedGitEnv() },
+      );
+      assert.ok(added.ok, added.stderr);
+      const config = {
+        minimumVersion: "0.1.0",
+        devcontainer: { image: IMAGE, remoteUser: "vscode" },
+      };
+      writeText(join(worktree, "weka.json"), JSON.stringify(config));
+      const up = weka(["up"]);
+      assert.equal(up.status, 0, up.stderr);
+    });
+
+    after(() => {
+      if (repoLabel !== undefined) {
+        const ids = docker("ps", "-aq", "--filter", `label=${repoLabel}`);
+        if (ids !== "") docker("rm", "-f", ...ids.split(/\r?\n/));
+      }
+      if (dir !== undefined) removeDir(dir);
+    });
+
+    it("exec runs as the remote user in the workspace, with stdin and streams", () => {
+      assert.deepEqual(
+        weka(
+          ["exec", "--", "sh", "-c", "id -un; pwd; cat; echo err >&2; exit 42"],
+          "input",
+        ),
+        {
+          status: 42,
+          stdout: `vscode\n/workspaces/${slug}\ninput`,
+          stderr: "err\n",
+        },
+      );
+    });
+
+    it("exec passes hard arguments unchanged", () => {
+      for (const args of [
+        ["", "a b", 'a"&b', "%PATH%", "^x", "$HOME", "x\\", "é 😀", "'"],
+        ["--", "-h", "--help", "--container-id", "007", "1e3", "help"],
+        ["one\ntwo\n", "\r\n", "$1", "it's\n"],
+      ]) {
+        const result = weka(["exec", "--", ...PRINT_WORDS, ...args]);
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(result.stdout.split("\0").slice(0, -1), args);
+      }
+      // The CLI has commands with these names too.
+      assert.notEqual(weka(["exec", "--", "up", "help"]).status, 0);
+    });
+
+    it("shell runs the user's login shell", () => {
+      const id = docker("ps", "-q", "--filter", `label=${repoLabel}`);
+      const setShell = (path: string): string =>
+        docker("exec", "-u", "root", id, "usermod", "-s", path, "vscode");
+      const script = 'echo "$0"; shopt -q login_shell && echo login; exit 3\n';
+      const bash = weka(["shell"], script);
+      assert.equal(bash.status, 3, bash.stderr);
+      assert.match(bash.stdout, /bash\nlogin\n$/);
+
+      setShell("/bin/zsh");
+      const zsh = weka(["shell"], 'echo "zsh $ZSH_VERSION"\n');
+      assert.equal(zsh.status, 0, zsh.stderr);
+      assert.match(zsh.stdout, /zsh \d/);
+
+      // An account without a shell gets bash.
+      setShell("/usr/sbin/nologin");
+      const none = weka(["shell"], 'echo "$BASH_VERSION"\n');
+      assert.equal(none.status, 0, none.stderr);
+      assert.match(none.stdout, /^\d/m);
+    });
+  },
+);

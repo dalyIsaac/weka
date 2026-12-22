@@ -165,18 +165,19 @@ In CI, a test that would skip fails instead, with the reason in its message.
 ### Dev container tests
 
 weka needs Docker or a Docker-compatible CLI that provides `docker`.
-Tests use a fake `docker` and `devcontainer` on `PATH` (`makeFakeDocker()` in `test/support/fake-docker.mts`), so they run everywhere without Docker.
-The fake also covers Compose, image builds and images.
+Tests use a fake `docker`, `devcontainer` and `code` on `PATH` (`makeFakeDocker()` in `test/support/fake-docker.mts`), so they run everywhere without Docker and never open VS Code.
+The fake also covers Compose, image builds, images, volumes and networks.
 `WEKA_FAKE_DOCKER_DOWN=1` makes the engine look stopped.
 `WEKA_FAKE_IMAGE_VERSION` simulates a newer base image, so a test can check what `--rebuild` pulls.
 `WEKA_FAKE_FAIL=<tool>:<first arg>` makes one command fail.
-For Compose, image and container commands, the first argument is two words, as in `WEKA_FAKE_FAIL=docker:compose build`.
+For Compose, image, container, volume and network commands, the first argument is two words, as in `WEKA_FAKE_FAIL=docker:compose build`.
+`WEKA_FAKE_EXEC` is JSON that sets what `devcontainer exec` prints and its exit code.
 
 Tests must run `docker` and `devcontainer` through `src/exec.mts`.
 Every end-to-end test gets a temporary `WEKA_STATE_DIR`, so your own port registry is never touched.
 
 Real-container tests are in `test/containers/`.
-They run `weka up` and `weka down` against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
+They run `weka up`, `down`, `rm`, `exec` and `shell` against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing tool or engine fails them.
 CI runs them in a separate job on Linux only.

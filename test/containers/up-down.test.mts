@@ -1,12 +1,12 @@
 /**
- * `weka up` and `weka down` against the real `docker` and `devcontainer`.
+ * `weka up`, `weka down` and `weka rm` against the real `docker` and `devcontainer`.
  * They run only with WEKA_REAL_CONTAINERS=1 (see CONTRIBUTING.md). Everything
  * they create carries a name or label of their own, and only that is removed.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
@@ -208,11 +208,14 @@ function fixture(t: TestContext, options: FixtureOptions) {
   /** More environment variables for weka. */
   const env: NodeJS.ProcessEnv = {};
 
-  /** Runs the built CLI in the worktree, without blocking the other tests. */
-  const weka = (args: readonly string[]): Promise<CliResult> =>
+  /** Runs the built CLI in the worktree, or `cwd`, without blocking the other tests. */
+  const weka = (
+    args: readonly string[],
+    cwd: string = worktree,
+  ): Promise<CliResult> =>
     new Promise((resolve, reject) => {
       const child = spawn(process.execPath, [DIST_CLI, ...args], {
-        cwd: worktree,
+        cwd,
         env: { ...isolatedGitEnv(), ...env, WEKA_STATE_DIR: stateDir },
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 480_000,
@@ -347,6 +350,8 @@ function fixture(t: TestContext, options: FixtureOptions) {
   return {
     token,
     env,
+    slug,
+    primary,
     worktree,
     project,
     weka,
@@ -639,6 +644,77 @@ describe(
       for (const result of results) {
         if (result.status === "rejected") throw result.reason;
       }
+    });
+
+    it("removes a Compose project with its own volumes, and keeps a shared one", async (t) => {
+      let shared = "";
+      const fx = fixture(t, {
+        devcontainer: {
+          dockerComposeFile: "docker-compose.yml",
+          service: "app",
+          remoteUser: "vscode",
+        },
+        files: (token) => {
+          shared = `weka-it-shared-${token}`;
+          return {
+            ".devcontainer/docker-compose.yml": [
+              "services:",
+              "  app:",
+              `    image: ${IMAGE}`,
+              "    command: sleep infinity",
+              "    init: true",
+              "  side:",
+              `    image: ${IMAGE}`,
+              "    command: sleep infinity",
+              "    init: true",
+              '    volumes: ["data:/data", "shared:/shared", "/anonymous"]',
+              "volumes:",
+              "  data:",
+              "  shared:",
+              `    name: ${shared}`,
+              "",
+            ].join("\n"),
+          };
+        },
+      });
+      const label = `label=com.docker.compose.project=${fx.project}`;
+      const listed = (kind: "volume" | "network"): string[] =>
+        lines(
+          docker(kind, "ls", "--format", "{{.Name}}", "--filter", label),
+        ).toSorted();
+      t.after(() => {
+        for (const name of listed("volume")) docker("volume", "rm", name);
+      });
+
+      await fx.ok("up");
+      const side = fx.container("side");
+      const mounted = lines(
+        docker(
+          "inspect",
+          "--format",
+          '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}',
+          side,
+        ),
+      );
+      const own = `${fx.project}_data`;
+      const anonymous = mounted.filter((n) => n !== own && n !== shared);
+      assert.equal(anonymous.length, 1, mounted.join(" "));
+
+      // --force, because the config's commit isn't on origin.
+      const removed = await fx.weka(
+        ["rm", fx.slug, "--yes", "--force"],
+        fx.primary,
+      );
+      assert.equal(removed.status, 0, removed.stderr);
+      assert.doesNotMatch(removed.stderr, /left behind/);
+      assert.ok(removed.stdout.includes(`volume ${own}\n`), removed.stdout);
+      assert.match(removed.stdout, /1 anonymous volume\n/);
+      assert.ok(!existsSync(fx.worktree));
+      assert.deepEqual(fx.containers(), []);
+      assert.deepEqual(listed("network"), []);
+      assert.deepEqual(listed("volume"), [shared]);
+      const all = lines(docker("volume", "ls", "-q"));
+      assert.ok(!all.includes(anonymous[0]!), "the anonymous volume is gone");
     });
 
     it("handles a Compose project with a side service", async (t) => {

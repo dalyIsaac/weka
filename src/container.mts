@@ -5,17 +5,32 @@ import {
   LABEL_WORKTREE,
   composeProjectName,
 } from "./devcontainer-config.mts";
-import { exec, type ExecResult } from "./exec.mts";
+import { exec, type ExecOptions, type ExecResult } from "./exec.mts";
 import { shortHash } from "./names.mts";
 import type { WorktreeKey } from "./ports.mts";
 
 /** The label Compose puts on every container of a project. */
 const LABEL_COMPOSE_PROJECT = "com.docker.compose.project";
 
+/** The label Compose puts on the containers it makes, and not on the images it builds. */
+const LABEL_COMPOSE_CONFIG_HASH = "com.docker.compose.config-hash";
+
+/** The label the dev container CLI puts on a dev container: the folder on the host it was made for. */
+export const LABEL_LOCAL_FOLDER = "devcontainer.local_folder";
+
 export interface Container {
   id: string;
   labels: Record<string, string>;
   running: boolean;
+  /** The names of the volumes mounted in it, anonymous ones too. */
+  volumes: string[];
+}
+
+/** A volume or network that Compose made. */
+export interface ComposeResource {
+  /** What `docker volume rm` or `docker network rm` takes. */
+  id: string;
+  name: string;
 }
 
 const psLineSchema = z.object({ ID: z.string() });
@@ -27,6 +42,18 @@ const containersSchema = z.array(
     Config: z.object({
       Labels: z.record(z.string(), z.string()).nullish(),
     }),
+    Mounts: z
+      .array(z.object({ Type: z.string(), Name: z.string().optional() }))
+      .nullish(),
+  }),
+);
+
+/** `docker volume inspect` and `docker network inspect`. Volumes have no Id. */
+const resourcesSchema = z.array(
+  z.object({
+    Id: z.string().optional(),
+    Name: z.string(),
+    Labels: z.record(z.string(), z.string()).nullish(),
   }),
 );
 
@@ -76,9 +103,9 @@ function docker(
   cwd: string,
   args: readonly string[],
   what: string,
-  env?: NodeJS.ProcessEnv,
+  options: Pick<ExecOptions, "env" | "timeoutMs"> = {},
 ): string {
-  return succeeded(exec("docker", args, { cwd, env }), what).stdout;
+  return succeeded(exec("docker", args, { cwd, ...options }), what).stdout;
 }
 
 /**
@@ -100,12 +127,14 @@ export function projectEnv(project: string): NodeJS.ProcessEnv {
 function containersWithLabels(
   labels: readonly string[],
   cwd: string,
+  options: Pick<ExecOptions, "timeoutMs"> = {},
 ): Container[] {
   const filters = labels.flatMap((label) => ["--filter", `label=${label}`]);
   const ids = docker(
     cwd,
     ["ps", "-a", ...filters, "--format", "{{json .}}"],
     "docker ps",
+    options,
   )
     .split(/\r?\n/)
     .filter((line) => line.trim() !== "")
@@ -113,13 +142,28 @@ function containersWithLabels(
   if (ids.length === 0) return [];
   // ps joins labels with commas, so only inspect gives their exact values.
   const inspected = containersSchema.parse(
-    JSON.parse(docker(cwd, ["inspect", ...ids], "docker inspect")),
+    JSON.parse(docker(cwd, ["inspect", ...ids], "docker inspect", options)),
   );
   return inspected.map((c) => ({
     id: c.Id,
     labels: c.Config.Labels ?? {},
     running: c.State.Running,
+    volumes: (c.Mounts ?? []).flatMap((mount) =>
+      mount.Type === "volume" && mount.Name !== undefined ? [mount.Name] : [],
+    ),
   }));
+}
+
+/** Every container weka made for any worktree of `repo` (a WorktreeKey's repo). Gives up after `timeoutMs`. */
+export function repoContainers(
+  repo: string,
+  cwd: string,
+  timeoutMs: number,
+): Container[] {
+  const label = shortHash(repo);
+  return containersWithLabels([`${LABEL_REPO}=${label}`], cwd, {
+    timeoutMs,
+  }).filter((c) => c.labels[LABEL_REPO] === label);
 }
 
 /** The containers weka made for a worktree: normally none or one. A running one comes first. */
@@ -138,6 +182,17 @@ export function findContainers(key: WorktreeKey, cwd: string): Container[] {
 }
 
 /**
+ * The Compose project a container belongs to, or undefined. Compose labels the
+ * images it builds with their project too, and every container inherits the
+ * labels of its image, so the project label alone doesn't make it a member.
+ */
+export function composeProjectOf(container: Container): string | undefined {
+  return LABEL_COMPOSE_CONFIG_HASH in container.labels
+    ? container.labels[LABEL_COMPOSE_PROJECT]
+    : undefined;
+}
+
+/**
  * weka's own containers for a worktree, and `all` of those that belong to it:
  * also the rest of their Compose projects, and of the project weka names after
  * the worktree, whose services can outlive weka's container.
@@ -150,14 +205,14 @@ export function worktreeContainers(
   const all = new Map(own.map((c) => [c.id, c]));
   const projects = new Set([
     composeProjectName(key.repo, key.worktree),
-    ...own.flatMap((c) => c.labels[LABEL_COMPOSE_PROJECT] ?? []),
+    ...own.flatMap((c) => composeProjectOf(c) ?? []),
   ]);
   for (const project of projects) {
     for (const c of containersWithLabels(
       [`${LABEL_COMPOSE_PROJECT}=${project}`],
       cwd,
     )) {
-      all.set(c.id, c);
+      if (composeProjectOf(c) === project) all.set(c.id, c);
     }
   }
   return { own, all: [...all.values()] };
@@ -167,9 +222,86 @@ export function stopContainers(ids: readonly string[], cwd: string): void {
   docker(cwd, ["stop", ...ids], "docker stop");
 }
 
-/** Removes the containers, running or not. Their volumes are kept. */
-export function removeContainers(ids: readonly string[], cwd: string): void {
-  docker(cwd, ["rm", "-f", ...ids], "docker rm");
+/** Removes the containers, running or not. Their volumes are kept, unless `anonymousVolumes` asks for the anonymous ones to go too. */
+export function removeContainers(
+  ids: readonly string[],
+  cwd: string,
+  options: { anonymousVolumes?: boolean } = {},
+): void {
+  const flags = options.anonymousVolumes ? ["-f", "-v"] : ["-f"];
+  docker(cwd, ["rm", ...flags, ...ids], "docker rm");
+}
+
+function outputLines(text: string): string[] {
+  return text.split(/\r?\n/).filter((line) => line.trim() !== "");
+}
+
+/**
+ * The volumes or networks that belong to the Compose project alone. One with a
+ * `name` of its own in the Compose file can be shared with other projects, and
+ * carries the label of whichever made it first, so only those that Compose
+ * named after the project count. External ones have no label.
+ */
+export function projectResources(
+  kind: "volume" | "network",
+  project: string,
+  cwd: string,
+): ComposeResource[] {
+  const refs = outputLines(
+    docker(
+      cwd,
+      [
+        kind,
+        "ls",
+        "-q",
+        "--filter",
+        `label=${LABEL_COMPOSE_PROJECT}=${project}`,
+      ],
+      `docker ${kind} ls`,
+    ),
+  );
+  if (refs.length === 0) return [];
+  const found = resourcesSchema.parse(
+    JSON.parse(
+      docker(cwd, [kind, "inspect", ...refs], `docker ${kind} inspect`),
+    ),
+  );
+  return found
+    .filter(({ Name, Labels }) => {
+      const key = Labels?.[`com.docker.compose.${kind}`];
+      return (
+        Labels?.[LABEL_COMPOSE_PROJECT] === project &&
+        key !== undefined &&
+        Name === `${project}_${key}`
+      );
+    })
+    .map(({ Id, Name }) => ({ id: Id ?? Name, name: Name }));
+}
+
+/** Those of `names` that exist and that Docker made without being given a name. */
+export function anonymousVolumes(
+  names: readonly string[],
+  cwd: string,
+): string[] {
+  if (names.length === 0) return [];
+  const all = new Set(
+    outputLines(
+      docker(
+        cwd,
+        ["volume", "ls", "-q", "--filter", "label=com.docker.volume.anonymous"],
+        "docker volume ls",
+      ),
+    ),
+  );
+  return [...new Set(names)].filter((name) => all.has(name));
+}
+
+export function removeResources(
+  kind: "volume" | "network",
+  ids: readonly string[],
+  cwd: string,
+): void {
+  docker(cwd, [kind, "rm", ...ids], `docker ${kind} rm`);
 }
 
 /**
@@ -205,7 +337,7 @@ export function composeConfig(
     cwd,
     [...composeArgs(files), ...profiles, "config", "--format", "json"],
     "docker compose config",
-    env,
+    { env },
   );
   return { ...composeModelSchema.parse(JSON.parse(text)), text };
 }

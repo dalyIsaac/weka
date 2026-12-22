@@ -15,19 +15,19 @@ weka
 │
 │
 ├── Manage worktrees
-│   ├── new <branch or name>                Create a worktree from a branch, or from the default branch (container: #29)
-│   ├── ls                                  List worktrees (alias list; containers and forwarded ports: #29)
-│   ├── rm <branch or name>                 Remove a worktree (alias remove; container: #29)
-│   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes
+│   ├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
+│   ├── ls                                  List worktrees, with their dev containers and ports (alias list)
+│   ├── rm <branch or name>                 Remove a worktree and its dev container (alias remove)
+│   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes, or when its container can't be removed
 │   │   ├── --yes                           Don't ask for confirmation
 │   │   └── --delete-branch                 Also delete the branch
 │   │
-│   └── prune                               Remove worktrees whose branches are merged or gone upstream
+│   └── prune                               Remove worktrees whose branches are merged or gone upstream, and their dev containers
 │       ├── --all                           Also consider worktrees that aren't merged or gone upstream (never the default branch's worktree)
 │       ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
 │       ├── --dry-run                       List what would be removed and change nothing
 │       ├── --yes                           Don't ask for confirmation
-│       └── --force                         Remove worktrees that would be skipped as unsafe
+│       └── --force                         Remove worktrees that would be skipped as unsafe, or whose container can't be removed
 │
 │
 ├── Use the dev container
@@ -36,19 +36,17 @@ weka
 │   │   └── --yes                           Don't ask before recreating a running container
 │   │
 │   ├── down [<branch or name>]             Stop the dev container
-│   ├── shell [<branch or name>]            Open a shell in the dev container (not implemented yet: #29)
-│   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container (not implemented yet: #29)
-│   └── code [<branch or name>]             Open the worktree in VS Code (not implemented yet: #29)
+│   ├── shell [<branch or name>]            Open a shell in the dev container
+│   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
+│   └── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
 │
 │
 └── about [--laser]                         Print the weka logo and version
 ```
 
-Commands that aren't implemented yet print a message with a link to the issue that tracks them, and exit with a non-zero code.
-
 ## new
 
-`weka new <branch or name>` creates a worktree for the branch.
+`weka new <branch or name>` creates a worktree for the branch and starts its dev container.
 The argument is required.
 
 - An existing local branch is checked out.
@@ -63,17 +61,30 @@ The worktree goes in the worktrees folder (`worktreesFolder` in `weka.json`, or 
 Its folder is the name with `/` and other unsafe characters replaced by `-`, so `feature/x` becomes `feature-x`.
 If another worktree already has that folder name, a six-character hash of the name is added, as in `feature-x-3f9a1c`.
 
-`weka new` prints the path, how the branch was found, and how to start the dev container.
-It doesn't start the dev container itself yet ([#29](https://github.com/dalyIsaac/weka/issues/29)), so run `weka up`.
+`weka new` prints the path and how the branch was found.
+It then does what [`weka up`](#up) does for the new worktree.
+If that fails, `weka new` prints the error and exits with a non-zero code, but keeps the worktree.
+Fix the problem, then run `weka up`.
+That includes a `weka.json` with no `devcontainer` section.
 
 ## ls
 
 `weka ls` lists one row per worktree, including the primary clone, so the rows match `git worktree list`.
-The columns are NAME, BRANCH, PATH and CONTAINER.
+The columns are NAME, BRANCH, PATH, CONTAINER and PORTS.
 The primary clone is shown as `(primary)`, and a detached worktree's branch as `(detached)`.
 A `*` marks the worktree that contains the current folder.
-CONTAINER is `none` until [#29](https://github.com/dalyIsaac/weka/issues/29) adds container status.
-Forwarded ports aren't listed yet either ([#29](https://github.com/dalyIsaac/weka/issues/29)).
+
+CONTAINER is the state of the worktree's dev container:
+
+- `running` or `stopped`.
+- `none` when it has no container. The primary clone never has one.
+- `unknown` when weka can't tell, because Docker can't be read or another worktree's folder has the same name.
+
+If Docker can't be read, `weka ls` still lists the worktrees, warns with the reason, and exits with code 0.
+
+PORTS lists the host ports reserved for the worktree, as `web: 20001 -> 3000`: the name, the host port and the container port.
+They are listed even when the container isn't running, because they stay reserved.
+The container port comes from the worktree's own `weka.json`, and is `?` when that file doesn't give it.
 
 ## rm
 
@@ -86,20 +97,43 @@ weka refuses to remove:
 
 - the primary clone;
 - a worktree that the current folder is inside, so run `weka rm` after you `cd` out of it;
-- a worktree with uncommitted changes, unpushed commits or unmerged commits.
+- a locked worktree, until you run `git worktree unlock`;
+- a worktree whose `.git` file is missing or broken, until you run `git worktree repair`;
+- a worktree with submodules;
+- a worktree with uncommitted changes, unpushed commits or unmerged commits;
+- a worktree whose dev container can't be checked or removed, for example because Docker isn't running.
 
-Pass `--force` to remove a worktree in the last case.
+Pass `--force` to remove a worktree in the last three cases.
 `--force` doesn't skip the confirmation.
 
-Before it removes anything, `weka rm` asks for confirmation.
+Before it removes anything, `weka rm` lists what it will remove and asks for confirmation.
 Pass `--yes` to skip the question.
 Answering anything but `y` or `yes` aborts.
 
 The branch is kept unless you pass `--delete-branch`.
 If the worktree is removed but its branch can't be deleted, `weka rm` says so and exits with a non-zero code.
 
-`weka rm` releases the worktree's host ports.
-It doesn't stop or remove the worktree's dev container yet ([#29](https://github.com/dalyIsaac/weka/issues/29)).
+### Containers and volumes
+
+`weka rm` stops and removes the worktree's dev container before it removes the worktree, and then releases its host ports.
+For a Compose config, it removes everything that belongs to the worktree's Compose project:
+
+- all its containers;
+- its networks;
+- its volumes, including anonymous ones, **with the data in them**.
+
+The confirmation names the volumes, because their data can't be recovered.
+`--yes` skips the confirmation, so it deletes them without asking.
+
+weka keeps volumes and networks that other worktrees may share: external ones, and those with their own `name` in the Compose file.
+It also keeps every volume of a dev container that doesn't use Compose, and the images it built.
+
+If Docker fails part of the way, the worktree is kept, and running `weka rm` again removes the rest.
+With `--force`, weka warns about what may be left behind and removes the worktree anyway.
+A worktree that never had a dev container can be removed without Docker.
+If another worktree's folder has the same name, weka can't tell whose container it is, so it keeps the container and warns.
+If the container was made for another folder, for example because you ran `git worktree move`, `weka rm` refuses, because the data may be another worktree's.
+Run `weka up` first if the container belongs to this worktree, or pass `--force` to remove the worktree and leave the container.
 
 ## prune
 
@@ -115,16 +149,16 @@ Each worktree it removes also has its branch deleted.
 
 - `--at-default` also removes worktrees whose branch tip is the same commit as the default branch's tip.
 - `--all` also considers worktrees that aren't merged or gone upstream (never the default branch's worktree), such as an unmerged branch with nothing unpushed.
-- `--dry-run` lists what would be removed and what would be skipped, and changes nothing.
+- `--dry-run` lists what would be removed, including containers, networks and volumes, and what would be skipped. It changes nothing.
 - `--yes` skips the one confirmation for the whole batch.
-- `--force` removes worktrees that have uncommitted, unpushed or unmerged work.
+- `--force` removes worktrees that have uncommitted, unpushed or unmerged work, that have submodules, or whose containers can't be checked or removed.
 
 Without `--force`, a worktree with any of that work is listed as skipped, with its reasons.
 The worktree the current folder is in is always skipped.
 When nothing is left to remove, prune prints `Nothing to prune`.
 
-Like `weka rm`, prune releases the host ports of the worktrees it removes.
-It doesn't stop or remove their containers yet ([#29](https://github.com/dalyIsaac/weka/issues/29)).
+Like [`weka rm`](#containers-and-volumes), prune removes the dev container of each worktree it removes, deletes its Compose project's volumes, and releases its host ports.
+If a container can't be checked or removed, prune keeps that worktree, continues with the others, and exits with a non-zero code.
 
 ## up
 
@@ -242,6 +276,43 @@ For a Compose config, it stops all the project's containers, even if the dev con
 
 `weka down` doesn't remove the container, and it doesn't release its host ports.
 So `weka up` starts the same container again.
+
+## shell
+
+`weka shell [<branch or name>]` opens a shell in a worktree's dev container.
+It defaults to the current worktree.
+The shell is the login shell of the container's user, or else `bash`, or else `sh`.
+It starts in the container's workspace folder.
+
+`weka shell` exits with the shell's exit code.
+If the container isn't running, it says so and exits with an error, so run `weka up` first.
+
+## exec
+
+`weka exec [<branch or name>] -- <command>` runs a command in a worktree's dev container.
+It defaults to the current worktree.
+Everything after `--` reaches the container unchanged.
+No shell reads it there, so for pipes or variables run one yourself:
+
+```sh
+weka exec -- sh -c 'echo "$HOME" | wc -c'
+```
+
+The command starts in the container's workspace folder, whichever subfolder you run `weka exec` from.
+It uses weka's own input and output, so you can pipe to and from it.
+
+`weka exec` exits with the command's exit code.
+If the container isn't running, it says so and exits with an error, so run `weka up` first.
+
+## code
+
+`weka code [<branch or name>]` opens a worktree in VS Code, inside its dev container.
+It defaults to the current worktree.
+If the container isn't running, weka says so and does what [`weka up`](#up) does first.
+If that fails, VS Code isn't opened.
+A running container is used as it is, so run `weka up` to apply changes to `weka.json`.
+
+It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
 ## about
 

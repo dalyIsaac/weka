@@ -51,12 +51,7 @@ import {
 } from "./prerequisites.mts";
 import { installSchema } from "./schema.mts";
 import { substituteVariables, type LocalVariables } from "./variables.mts";
-import {
-  containing,
-  locate,
-  primaryNamed,
-  type Repo,
-} from "./worktree-commands.mts";
+import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
   isInside,
   listEntries,
@@ -67,8 +62,8 @@ import {
 
 import type { Context, Parsed, RunResult } from "./commands.mts";
 
-const DEVCONTAINER_DIR = ".devcontainer";
-const DEVCONTAINER_FILE = "devcontainer.json";
+export const DEVCONTAINER_DIR = ".devcontainer";
+export const DEVCONTAINER_FILE = "devcontainer.json";
 
 /**
  * Exists in a worktree's git admin directory while its new container is being
@@ -120,7 +115,7 @@ export function decideUp(
   return { action: container.running ? "none" : "start" };
 }
 
-interface Target {
+export interface Target {
   repo: Repo;
   entry: Entry;
   key: WorktreeKey;
@@ -133,7 +128,10 @@ function primaryRefusal(path: string): Error {
 }
 
 /** The worktree that `input` names, or else the one containing the current folder. */
-function findTarget(context: Context, input: string | undefined): Target {
+export function findTarget(
+  context: Context,
+  input: string | undefined,
+): Target {
   const repo = locate(context);
   if (typeof repo === "string") throw new Error(repo.replace(/^weka: /, ""));
 
@@ -165,7 +163,7 @@ function findTarget(context: Context, input: string | undefined): Target {
 }
 
 /** Throws unless the tools are installed and the container engine answers. */
-function requireTools(tools: readonly string[]): void {
+export function requireTools(tools: readonly string[]): void {
   const problems = checkPrerequisites({ tools });
   if (problems.length > 0) {
     // failure() puts the command's name in front, in place of "weka: ".
@@ -179,7 +177,11 @@ function requireTools(tools: readonly string[]): void {
   if (engine !== undefined) throw new Error(engine);
 }
 
-function failure(command: string, error: unknown, warnings = ""): RunResult {
+export function failure(
+  command: string,
+  error: unknown,
+  warnings = "",
+): RunResult {
   const message = error instanceof Error ? error.message : String(error);
   return {
     exitCode: 1,
@@ -490,7 +492,7 @@ function refuseComposePorts(
   );
 }
 
-async function up(
+export async function up(
   parsed: Parsed,
   context: Context,
   warn: (text: string) => void,

@@ -1,23 +1,26 @@
 #!/usr/bin/env node
-// Fake `docker` and `devcontainer` CLIs for the end-to-end tests, so they run
+// Fake `docker`, `devcontainer` and `code` CLIs for the end-to-end tests, so they run
 // without a Docker daemon on Linux, macOS and Windows.
 //
-// Usage: node fake-docker-cli.mjs <docker|devcontainer> <args...>
+// Usage: node fake-docker-cli.mjs <docker|devcontainer|code> <args...>
 //
 // Environment:
 //   WEKA_FAKE_DOCKER_DIR   Directory for calls.jsonl and state.json. Created if
 //                          missing. Required: exits 2 when unset.
 //   WEKA_FAKE_DOCKER_DOWN  "1" makes every `docker` subcommand except
-//                          `--version`, and `devcontainer up` and `build`,
-//                          fail as if the daemon is not running.
+//                          `--version`, and `devcontainer up`, `build` and
+//                          `exec`, fail as if the daemon is not running.
 //   WEKA_FAKE_FAIL         "<tool>:<command>", e.g. "devcontainer:up",
 //                          "docker:compose build" or "docker:image inspect".
 //                          The command is one word, or two for `compose`,
-//                          `image` and `container`. Options before the compose
+//                          `image`, `container`, `volume` and `network`. Options before the compose
 //                          subcommand are skipped. A matching call prints
 //                          "fake failure" and exits 1.
 //   WEKA_FAKE_IMAGE_VERSION  The version a pull fetches. Default "1". It is part
 //                          of the pulled image's layers.
+//   WEKA_FAKE_EXEC         What the command given to `devcontainer exec` does, as
+//                          JSON: {"status","stdout","stderr","stdin"}. All are
+//                          optional. `"stdin": true` copies stdin to stdout first.
 //
 // Commands:
 //   docker --version | info
@@ -26,7 +29,9 @@
 //   docker inspect | container inspect <name or id>...
 //   docker image inspect <ref or id>...
 //   docker pull <ref>
-//   docker stop | start | rm <name or id>...
+//   docker stop | start | rm [-v] <name or id>...
+//   docker volume | network ls [-q] [--filter label=k[=v]]...
+//   docker volume | network inspect | rm <name or id>...
 // COMPOSE_PROJECT_NAME beats a Compose file's `name`, as with the real tools.
 //   docker compose [-f <file>]... [-p <name>] [--profile <p>]...
 //       config [--format json] | build [--pull] [service...] |
@@ -34,13 +39,20 @@
 //   devcontainer --version
 //   devcontainer build --workspace-folder <dir> [--image-name <name>]
 //   devcontainer up --workspace-folder <dir> [--remove-existing-container]
+//   devcontainer exec --container-id <id> [--workspace-folder <dir>] [--] <cmd>...
+//                          Fails unless the container exists and is running. The
+//                          command is only recorded, not run.
+//   code <args...>         Only recorded.
 // Unknown subcommands exit 0 silently.
 //
 // inspect, stop, start and rm exit 1 for a name or id that does not exist.
 //
-// Each invocation is appended to calls.jsonl as {"tool","args","cwd"}.
-// state.json is {"containers":[...],"images":{<ref>:{"id","layers","config"}}}.
-// A container is {"id","name","labels","running","image","ports","config"}:
+// Each invocation is appended to calls.jsonl as {"tool","args","cwd"}, and for
+// `code` also {"project"}: its COMPOSE_PROJECT_NAME.
+// state.json is {"containers":[...],"images":{<ref>:{"id","layers","config"}},
+// "volumes":{<name>:{"labels"}},"networks":{<name>:{"id","labels"}}}.
+// A container is {"id","name","labels","running","image","ports","config",
+// "mounts"}: `mounts` are the names of its volumes,
 // `ports` are host ports, and `config` is devcontainer.json as it was when the
 // container was created. `up` only starts a container that already exists.
 // A postCreateCommand of "exit 1" fails `up` when it creates the container, and
@@ -51,6 +63,11 @@
 // image that is already present is reused. `compose build --pull` builds on the
 // registry's version without moving the local tag; only `docker pull` moves it. `--profile "*"`
 // enables every profile.
+//
+// `up` makes a Compose project's networks and volumes as Compose does: named
+// <project>_<key>, or as their own `name` says, and not at all when `external`.
+// A recreated side service keeps its anonymous volumes, and `rm -v` then leaves
+// them behind. A volume that a container mounts can't be removed.
 //
 // Compose files must be JSON, except weka.compose.override.yml, which must have
 // the layout weka generates.
@@ -79,7 +96,7 @@ const stateFile = join(dir, "state.json");
 
 appendFileSync(
   callsFile,
-  `${JSON.stringify({ tool, args, cwd: process.cwd() })}\n`,
+  `${JSON.stringify({ tool, args, cwd: process.cwd(), ...(tool === "code" && { project: process.env.COMPOSE_PROJECT_NAME }) })}\n`,
 );
 
 const OVERRIDE_FILE = "weka.compose.override.yml";
@@ -123,7 +140,7 @@ function failureKeys() {
   if (tool === "docker") {
     if (args[0] === "compose") {
       keys.push(`docker:compose ${parseCompose(args.slice(1)).sub}`);
-    } else if (args[0] === "image" || args[0] === "container") {
+    } else if (["image", "container", "volume", "network"].includes(args[0])) {
       keys.push(`docker:${args[0]} ${args[1]}`);
     }
   }
@@ -134,7 +151,7 @@ function failureKeys() {
 function daemonIsDown(name, sub) {
   if (process.env.WEKA_FAKE_DOCKER_DOWN !== "1") return false;
   if (name === "docker") return sub !== "--version";
-  return name === "devcontainer" && (sub === "up" || sub === "build");
+  return name === "devcontainer" && ["up", "build", "exec"].includes(sub);
 }
 
 if (daemonIsDown(tool, args[0])) {
@@ -148,8 +165,9 @@ if (failureKeys().includes(process.env.WEKA_FAKE_FAIL)) {
 }
 
 function loadState() {
-  if (!existsSync(stateFile)) return { containers: [], images: {} };
-  return { images: {}, ...JSON.parse(readFileSync(stateFile, "utf8")) };
+  const empty = { containers: [], images: {}, volumes: {}, networks: {} };
+  if (!existsSync(stateFile)) return empty;
+  return { ...empty, ...JSON.parse(readFileSync(stateFile, "utf8")) };
 }
 
 /** Writes to a per-process temporary file, then renames it over state.json. */
@@ -441,9 +459,13 @@ function loadCompose(options, cwd = process.cwd()) {
   const directory = resolve(cwd, options.directory ?? dirname(paths[0]));
   let name;
   const services = {};
+  const volumes = {};
+  const networks = {};
   for (const path of paths) {
     const model = readComposeFile(path);
     name = model.name ?? name;
+    Object.assign(volumes, model.volumes);
+    Object.assign(networks, model.networks);
     for (const [key, service] of Object.entries(model.services ?? {})) {
       services[key] = mergeService(services[key] ?? {}, service, directory);
     }
@@ -461,7 +483,7 @@ function loadCompose(options, cwd = process.cwd()) {
     basename(directory)
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, "");
-  return { name, services };
+  return { name, services, volumes, networks };
 }
 
 /** The image a service runs: its `image`, or the name Compose gives its build. */
@@ -551,6 +573,7 @@ function inspectContainers(rest) {
             Status: c.running ? "running" : "exited",
           },
           Config: { Labels: c.labels, Image: c.image },
+          Mounts: (c.mounts ?? []).map((Name) => ({ Type: "volume", Name })),
         }
       );
     },
@@ -606,6 +629,57 @@ function ps(rest) {
   return 0;
 }
 
+/** `docker volume` and `docker network`: ls, inspect and rm. */
+function resource(kind, [sub, ...rest]) {
+  const state = loadState();
+  const items = state[`${kind}s`];
+  const find = (ref) =>
+    Object.keys(items).find((name) => name === ref || items[name].id === ref);
+  if (sub === "ls") {
+    const filters = flagValues(rest, "--filter").map((filter) =>
+      filter.slice("label=".length),
+    );
+    for (const [name, item] of Object.entries(items)) {
+      if (filters.every((expr) => matchesLabel(item.labels, expr))) {
+        console.log(item.id ?? name);
+      }
+    }
+    return 0;
+  }
+  if (sub === "inspect") {
+    return inspect(
+      rest,
+      (ref) => {
+        const name = find(ref);
+        return (
+          name && {
+            Name: name,
+            Labels: items[name].labels,
+            ...(items[name].id && { Id: items[name].id }),
+          }
+        );
+      },
+      `No such ${kind}`,
+    );
+  }
+  if (sub !== "rm") return 0;
+  let status = 0;
+  for (const ref of targets(rest)) {
+    const name = find(ref);
+    const used =
+      kind === "volume" &&
+      state.containers.some((c) => c.mounts?.includes(name));
+    if (name === undefined || used) {
+      console.error(
+        `Error response from daemon: ${used ? `${kind} is in use` : `no such ${kind}`}: ${ref}`,
+      );
+      status = 1;
+    } else delete items[name];
+  }
+  saveState(state);
+  return status;
+}
+
 function docker(sub, rest) {
   switch (sub) {
     case "--version":
@@ -633,6 +707,9 @@ function docker(sub, rest) {
     }
     case "compose":
       return compose(rest);
+    case "volume":
+    case "network":
+      return resource(sub, rest);
     case "stop":
     case "start": {
       const state = loadState();
@@ -649,9 +726,17 @@ function docker(sub, rest) {
       const state = loadState();
       let status = 0;
       for (const ref of targets(rest)) {
-        if (!findContainer(state, ref)) {
+        const container = findContainer(state, ref);
+        if (!container) {
           status = noSuchContainer(ref);
           continue;
+        }
+        if (rest.includes("-v")) {
+          for (const name of container.mounts ?? []) {
+            const anonymous =
+              ANONYMOUS_LABEL in (state.volumes[name]?.labels ?? {});
+            if (anonymous && !container.carried) delete state.volumes[name];
+          }
         }
         state.containers = state.containers.filter(
           (c) => c.name !== ref && c.id !== ref,
@@ -674,6 +759,8 @@ function devcontainer(sub, rest) {
       return up(rest);
     case "build":
       return build(rest);
+    case "exec":
+      return execInside(rest);
     default:
       return 0;
   }
@@ -761,6 +848,46 @@ function hostPorts(ports) {
     .map((port) => Number(port.published ?? port.target));
 }
 
+/** Docker's label for a volume that nobody named. */
+const ANONYMOUS_LABEL = "com.docker.volume.anonymous";
+
+/** Makes the project's networks and volumes, as `compose up` does before any container. */
+function createResources(state, model) {
+  const create = (kind, key, spec) => {
+    if (spec?.external) return;
+    const items = state[`${kind}s`];
+    items[spec?.name ?? `${model.name}_${key}`] ??= {
+      ...(kind === "network" && { id: randomBytes(32).toString("hex") }),
+      labels: {
+        "com.docker.compose.project": model.name,
+        [`com.docker.compose.${kind}`]: key,
+      },
+    };
+  };
+  const networks = { default: null, ...model.networks };
+  for (const [key, spec] of Object.entries(networks)) {
+    create("network", key, spec);
+  }
+  for (const [key, spec] of Object.entries(model.volumes)) {
+    create("volume", key, spec);
+  }
+}
+
+/** The volumes a service mounts. A path alone makes an anonymous one. */
+function serviceVolumes(state, model, service) {
+  return (service.volumes ?? []).flatMap((entry) => {
+    const [source, target] = entry.split(":");
+    if (target === undefined) {
+      const name = randomBytes(32).toString("hex");
+      state.volumes[name] = { labels: { [ANONYMOUS_LABEL]: "" } };
+      return [name];
+    }
+    if (!Object.hasOwn(model.volumes, source)) return [];
+    const spec = model.volumes[source];
+    return [spec?.name ?? `${model.name}_${source}`];
+  });
+}
+
 /** Adds a new running container to the state. */
 function createContainer(state, fields) {
   const container = {
@@ -793,6 +920,7 @@ function reuseContainer(state, name, remove) {
 function composeUp(state, workspace, remove) {
   const { config } = workspace;
   const model = workspaceCompose(workspace);
+  createResources(state, model);
   let main;
   const mainName = `${model.name}-${config.service}-1`;
   const noRecreate =
@@ -810,6 +938,7 @@ function composeUp(state, workspace, remove) {
     const existing = state.containers.find((c) => c.name === name);
     const stale =
       !noRecreate && !isMain && existing && existing.hash !== hashNow();
+    const carried = stale ? existing.mounts : undefined;
     let container = reuseContainer(state, name, (remove && isMain) || stale);
     if (!container) {
       if (image && imageKey(state, image) === undefined) {
@@ -822,10 +951,13 @@ function composeUp(state, workspace, remove) {
           ...service.labels,
           "com.docker.compose.project": model.name,
           "com.docker.compose.service": key,
+          "com.docker.compose.config-hash": hashNow(),
         },
         image,
         ports: hostPorts(service.ports),
         config,
+        mounts: carried ?? serviceVolumes(state, model, service),
+        carried: carried !== undefined,
         hash: hashNow(),
       });
     }
@@ -867,6 +999,10 @@ function up(rest) {
   const container = workspace.config.dockerComposeFile
     ? composeUp(state, workspace, remove)
     : singleUp(state, workspace, remove);
+  // As the real CLI labels a container it creates, and never one it only starts.
+  if (!before.has(container.id)) {
+    container.labels["devcontainer.local_folder"] = workspace.folder;
+  }
   saveState(state);
   // The real CLI runs it once per container, even when it fails.
   if (
@@ -884,7 +1020,28 @@ function up(rest) {
   return 0;
 }
 
-const handlers = { docker, devcontainer };
+/** Stands in for running a command in a container (see WEKA_FAKE_EXEC). */
+function execInside(rest) {
+  const id = flagValue(rest, "--container-id");
+  const container = findContainer(loadState(), id);
+  if (!container) return noSuchContainer(id);
+  if (!container.running) {
+    console.error(`Error response from daemon: container ${id} is not running`);
+    return 1;
+  }
+  const fake = JSON.parse(process.env.WEKA_FAKE_EXEC ?? "{}");
+  if (fake.stdin) process.stdout.write(readFileSync(0));
+  process.stdout.write(fake.stdout ?? "");
+  process.stderr.write(fake.stderr ?? "");
+  return fake.status ?? 0;
+}
+
+function code(sub) {
+  if (sub === "--version") console.log("0.0.0-fake");
+  return 0;
+}
+
+const handlers = { docker, devcontainer, code };
 if (!(tool in handlers)) {
   console.error(`unknown tool: ${tool}`);
   process.exit(2);

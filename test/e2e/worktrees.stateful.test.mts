@@ -8,6 +8,9 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { TestCase } from "@hegeldev/hegel";
 
+import { LABEL_REPO, LABEL_WORKTREE } from "../../src/devcontainer-config.mts";
+import { shortHash } from "../../src/names.mts";
+import { canonicalPath } from "../../src/paths.mts";
 import { makeFakeDocker } from "../support/fake-docker.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
 import {
@@ -49,6 +52,8 @@ interface Branch {
 interface Wt {
   slug: string;
   dirty: boolean;
+  /** Its dev container, which `weka new` creates and starts. */
+  container: "running" | "stopped";
 }
 
 interface Model {
@@ -174,7 +179,29 @@ function checkLs(s: Model): void {
     if (info.branch !== undefined) {
       assert.ok(matches[0]?.includes(info.branch), info.branch);
     }
+    const wt = s.wts.get(info.branch ?? "");
+    if (wt !== undefined) {
+      assert.match(
+        matches[0] ?? "",
+        new RegExp(` ${wt.container} +web: \\d+ -> 3000$`),
+      );
+    }
   }
+}
+
+/** Each worktree has its container, in the right state, and none outlives its worktree. */
+function checkContainers(s: Model): void {
+  const repo = shortHash(canonicalPath(s.dir));
+  const actual = fake
+    .state()
+    .containers.filter((c) => c.labels[LABEL_REPO] === repo)
+    .map(
+      (c) => `${c.labels[LABEL_WORKTREE]} ${c.running ? "running" : "stopped"}`,
+    );
+  const expected = [...s.wts.values()].map(
+    (wt) => `${wt.slug} ${wt.container}`,
+  );
+  assert.deepEqual(actual.toSorted(), expected.toSorted());
 }
 
 /** The model agrees with git about worktrees and local branches. */
@@ -224,7 +251,31 @@ const machine: hegel.stateful.StateMachine<Model> = {
         next = { ...previous, local: true };
       }
       s.branches.set(name, next);
-      s.wts.set(name, { slug: basename(pathOf(s, name)), dirty: false });
+      s.wts.set(name, {
+        slug: basename(pathOf(s, name)),
+        dirty: false,
+        container: "running",
+      });
+    },
+
+    up: (tc, s) => {
+      const name = pick(
+        tc,
+        named(s, (n) => s.wts.has(n)),
+      );
+      const result = weka(s.dir, ["up", name]);
+      assert.equal(result.status, 0, result.stderr);
+      s.wts.get(name)!.container = "running";
+    },
+
+    down: (tc, s) => {
+      const name = pick(
+        tc,
+        named(s, (n) => s.wts.has(n)),
+      );
+      const result = weka(s.dir, ["down", name]);
+      assert.equal(result.status, 0, result.stderr);
+      s.wts.get(name)!.container = "stopped";
     },
 
     commit: (tc, s) => {
@@ -396,6 +447,7 @@ const machine: hegel.stateful.StateMachine<Model> = {
   invariants: {
     layout: { check: (_tc, s) => checkLayout(s), alwaysCheck: true },
     ls: { check: (_tc, s) => checkLs(s), alwaysCheck: true },
+    containers: { check: (_tc, s) => checkContainers(s), alwaysCheck: true },
     model: { check: (_tc, s) => checkModel(s), alwaysCheck: true },
   },
 };

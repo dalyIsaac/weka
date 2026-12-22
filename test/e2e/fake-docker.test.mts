@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
 import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
@@ -149,7 +149,10 @@ describe("fake docker and devcontainer", () => {
         {
           id: containerId,
           name: "weka-test-up",
-          labels: { "weka.test": "yes" },
+          labels: {
+            "weka.test": "yes",
+            "devcontainer.local_folder": resolve(ws),
+          },
           running: true,
           image: "",
           ports: [],
@@ -283,7 +286,7 @@ describe("fake docker and devcontainer", () => {
       assert.equal(kept?.running, true);
       assert.equal(kept?.image, "base");
       assert.deepEqual(kept?.ports, [3000]);
-      assert.deepEqual(kept?.labels, { port: "3000" });
+      assert.equal(kept?.labels["port"], "3000");
       assert.deepEqual(kept?.config["appPort"], ["3000:80"]);
 
       const recreate = [...up, "--remove-existing-container"];
@@ -323,7 +326,7 @@ describe("fake docker and devcontainer", () => {
       assert.deepEqual(JSON.parse(ps.stdout), {
         ID: id,
         Image: "base",
-        Labels: "a=1,b=2",
+        Labels: `a=1,b=2,devcontainer.local_folder=${resolve(ws)}`,
         Names: "weka-test-json",
         State: "exited",
       });
@@ -333,7 +336,15 @@ describe("fake docker and devcontainer", () => {
           Id: id,
           Name: "/weka-test-json",
           State: { Running: false, Status: "exited" },
-          Config: { Labels: { a: "1", b: "2" }, Image: "base" },
+          Config: {
+            Labels: {
+              a: "1",
+              b: "2",
+              "devcontainer.local_folder": resolve(ws),
+            },
+            Image: "base",
+          },
+          Mounts: [],
         },
       ];
       for (const command of [["inspect"], ["container", "inspect"]]) {
@@ -484,9 +495,16 @@ describe("fake docker and devcontainer", () => {
       const up = run(fake, "devcontainer", ["up", "--workspace-folder", ws]);
       assert.equal(up.status, 0, up.stderr);
       assert.deepEqual(
-        fake
-          .state()
-          .containers.map((c) => [c.name, c.image, c.ports, c.labels]),
+        fake.state().containers.map(({ name, image, ports, labels }) => {
+          const {
+            "com.docker.compose.config-hash": hash,
+            "devcontainer.local_folder": folder,
+            ...rest
+          } = labels;
+          assert.equal(folder !== undefined, name === "proj-app-1");
+          assert.ok(hash);
+          return [name, image, ports, rest];
+        }),
         [
           [
             "proj-app-1",

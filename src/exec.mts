@@ -23,9 +23,10 @@ export interface ExecOptions {
    * Where the program's output goes. `capture` (the default) returns both
    * streams. `progress` returns stdout and shows stderr live. `stream` shows
    * both live. Live output goes to weka's stderr, because weka's stdout is
-   * reserved for its own result.
+   * reserved for its own result. `inherit` hands over weka's own stdin, stdout
+   * and stderr, so the program gets the terminal or the pipes weka was given.
    */
-  output?: "capture" | "progress" | "stream";
+  output?: "capture" | "progress" | "stream" | "inherit";
 }
 
 export type Exec = (
@@ -43,6 +44,7 @@ const STDIO = {
   capture: ["ignore", "pipe", "pipe"],
   progress: ["ignore", "pipe", STDERR_FD],
   stream: ["ignore", STDERR_FD, STDERR_FD],
+  inherit: ["inherit", "inherit", "inherit"],
 } as const;
 
 function isFile(path: string): boolean {
@@ -82,7 +84,7 @@ function findOnWindowsPath(
 }
 
 /**
- * Runs a program and waits for it, with no stdin. cross-spawn quotes the
+ * Runs a program and waits for it, with no stdin unless `output` is `inherit`. cross-spawn quotes the
  * arguments for Windows `.cmd` shims such as devcontainer.cmd, which can't take
  * arguments with line breaks. On every platform only PATH is searched, never the
  * current folder. Never throws: a failure to start the program, or

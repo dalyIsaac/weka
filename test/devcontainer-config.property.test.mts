@@ -6,9 +6,13 @@ import * as gs from "@hegeldev/hegel/generators";
 
 import { WEKA_PORT_ENV_PATTERN, parseConfigValue } from "../src/config.mts";
 import {
+  GITDIR_COPY,
+  GITFILE_COPY,
+  LABEL_CONFIG,
   LABEL_REPO,
   LABEL_WORKTREE,
   composeProjectName,
+  configHash,
   containerName,
   containerPath,
   envSuffix,
@@ -61,6 +65,39 @@ function stringRecord(value: unknown): Record<string, string> {
   if (!isStringRecord(value))
     throw new TypeError("expected an object of strings");
   return value;
+}
+
+/** containerEnv without GIT_CONFIG_* entries. */
+function withoutGitConfig(env: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => !key.startsWith("GIT_CONFIG_")),
+  );
+}
+
+/** The settings containerEnv passes to git, in order. Fails on a gap in the numbering. */
+function gitSettings(env: Record<string, string>): [string, string][] {
+  const count = Number(env["GIT_CONFIG_COUNT"] ?? 0);
+  return Array.from({ length: count }, (_, i) => [
+    defined(env[`GIT_CONFIG_KEY_${i}`]),
+    defined(env[`GIT_CONFIG_VALUE_${i}`]),
+  ]);
+}
+
+/** Adds the user's own GIT_CONFIG_* settings, with the count as a string or a number. */
+function drawGitConfig(
+  tc: hegel.TestCase,
+  devcontainer: Record<string, unknown>,
+): void {
+  const count = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
+  const env: Record<string, unknown> = {
+    ...record(devcontainer["containerEnv"] ?? {}),
+    GIT_CONFIG_COUNT: tc.draw(gs.booleans()) ? count : String(count),
+  };
+  for (let i = 0; i < count; i++) {
+    env[`GIT_CONFIG_KEY_${i}`] = `user.key${i}`;
+    env[`GIT_CONFIG_VALUE_${i}`] = `value${i}`;
+  }
+  devcontainer["containerEnv"] = env;
 }
 
 /** Whether a devcontainer section names a Compose file the way Compose accepts it. */
@@ -120,17 +157,32 @@ function drawInput(tc: hegel.TestCase): GenerateInput {
     );
     devcontainer["service"] = tc.draw(gs.sampledFrom(SERVICES));
   }
+  if (tc.draw(gs.booleans())) {
+    devcontainer["workspaceFolder"] = tc.draw(
+      gs.sampledFrom(["/src", "/src/app/"]),
+    );
+  }
+  if (tc.draw(gs.booleans())) drawGitConfig(tc, devcontainer);
   const slug = defined([...assignSlugs([tc.draw(unsafeName())]).values()][0]);
-  return {
+  const gitCommonDir = tc.draw(
+    gs.sampledFrom([
+      "/home/a/repo/.git",
+      "C:\\work\\repo\\.git",
+      "C:/work/repo/.git",
+    ]),
+  );
+  const separator = gitCommonDir.includes("/") ? "/" : "\\";
+  const input: GenerateInput = {
     devcontainer,
     repo: tc.draw(gs.sampledFrom(REPOS)),
     worktree: slug,
     worktreePath: `/wt/${slug}`,
-    gitCommonDir: tc.draw(
-      gs.sampledFrom(["/home/a/repo/.git", "C:\\work\\repo\\.git"]),
-    ),
+    gitCommonDir,
+    gitDir: [gitCommonDir, "worktrees", slug].join(separator),
     ports: drawPorts(tc),
   };
+  if (tc.draw(gs.booleans())) input.configHash = configHash([slug]);
+  return input;
 }
 
 describe("generateDevcontainer properties", () => {
@@ -195,6 +247,145 @@ describe("generateDevcontainer properties", () => {
     );
   });
 
+  it("mounts the two corrected git files once each, over the files that hold host paths", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        const { devcontainer: out, gitFiles } = generateDevcontainer(input);
+        const folder = String(out["workspaceFolder"]).replace(/\/$/, "");
+        const gitTarget = containerPath(input.gitCommonDir);
+        const adminTarget = containerPath(input.gitDir);
+        const separator = input.gitDir.includes("/") ? "/" : "\\";
+        const [gitfile, gitdir] = [GITFILE_COPY, GITDIR_COPY].map(
+          (file) => `${input.gitDir}${separator}${file}`,
+        );
+        assert.deepEqual(gitFiles, [
+          { path: gitfile, content: `gitdir: ${adminTarget}\n` },
+          { path: gitdir, content: `${folder}/.git\n` },
+        ]);
+        // The gitfile points inside the mounted git common directory.
+        assert.ok(adminTarget.startsWith(`${gitTarget}/`), adminTarget);
+        const mounts = strings(out["mounts"]);
+        const expected = [
+          `source=${input.gitCommonDir},target=${gitTarget},type=bind`,
+          `source=${gitfile},target=${folder}/.git,type=bind`,
+          `source=${gitdir},target=${adminTarget}/gitdir,type=bind`,
+        ];
+        assert.deepEqual(mounts.slice(-3), expected);
+        for (const mount of expected) {
+          assert.equal(mounts.filter((m) => m === mount).length, 1, mount);
+        }
+      },
+      { testCases: 300 },
+    );
+  });
+
+  it("adds git's settings after the user's own GIT_CONFIG entries", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        const { devcontainer: out } = generateDevcontainer(input);
+        const userEnv = record(input.devcontainer?.["containerEnv"] ?? {});
+        const env = record(out["containerEnv"]);
+        const userCount = Number(userEnv["GIT_CONFIG_COUNT"] ?? 0);
+        for (let i = 0; i < userCount; i++) {
+          for (const key of [`GIT_CONFIG_KEY_${i}`, `GIT_CONFIG_VALUE_${i}`]) {
+            assert.equal(env[key], userEnv[key], key);
+          }
+        }
+        const strung = stringRecord(env);
+        const settings = gitSettings(strung);
+        const folder = String(out["workspaceFolder"]).replace(/\/$/, "");
+        assert.equal(settings.length, userCount + 2);
+        assert.deepEqual(settings.slice(userCount), [
+          ["safe.directory", folder],
+          ["gc.worktreePruneExpire", "never"],
+        ]);
+        const numbered = Object.keys(env).filter((key) =>
+          key.startsWith("GIT_CONFIG_KEY_"),
+        );
+        assert.equal(numbered.length, settings.length);
+      },
+      { testCases: 300 },
+    );
+  });
+
+  it("starts git's settings at 0 when the user's count isn't a non-negative integer", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        const count = tc.draw(
+          gs.sampledFrom<unknown>(["", "-1", "1.5", "two", -1, 1.5, null]),
+        );
+        const { devcontainer: out } = generateDevcontainer({
+          ...input,
+          devcontainer: {
+            ...input.devcontainer,
+            containerEnv: { GIT_CONFIG_COUNT: count },
+          },
+        });
+        const env = record(out["containerEnv"]);
+        assert.equal(env["GIT_CONFIG_COUNT"], "2");
+        assert.equal(env["GIT_CONFIG_KEY_0"], "safe.directory");
+      },
+      { testCases: 100 },
+    );
+  });
+
+  it("changes nothing but the weka.config label when given a configHash", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        delete input.configHash;
+        const hash = configHash(tc.draw(gs.arrays(gs.text(), { maxSize: 3 })));
+        const without = generateDevcontainer(input);
+        const given = generateDevcontainer({ ...input, configHash: hash });
+        const rendered = JSON.stringify(without);
+        assert.equal(rendered.includes(`${LABEL_CONFIG}=`), false);
+        assert.equal(rendered.includes(`\\"${LABEL_CONFIG}\\"`), false);
+        const label = `${LABEL_CONFIG}=${hash}`;
+        const devcontainer = { ...given.devcontainer };
+        let composeOverride = given.composeOverride;
+        if (composeOverride === undefined) {
+          const args = strings(devcontainer["runArgs"]);
+          assert.deepEqual(args.slice(-2), ["--label", label]);
+          devcontainer["runArgs"] = args.slice(0, -2);
+        } else {
+          const line = `      "${LABEL_CONFIG}": "${hash}"\n`;
+          assert.ok(composeOverride.includes(line), composeOverride);
+          composeOverride = composeOverride.replace(line, "");
+        }
+        assert.deepEqual({ ...given, devcontainer, composeOverride }, without);
+      },
+      { testCases: 300 },
+    );
+  });
+
+  it("gives a different configHash when the same text is split differently", () => {
+    hegel.test(
+      (tc) => {
+        const parts = tc.draw(
+          gs.arrays(gs.text({ maxSize: 10 }), { minSize: 1, maxSize: 4 }),
+        );
+        const index = tc.draw(
+          gs.integers({ minValue: 0, maxValue: parts.length - 1 }),
+        );
+        const part = defined(parts[index]);
+        const at = tc.draw(gs.integers({ minValue: 0, maxValue: part.length }));
+        const split = parts.toSpliced(
+          index,
+          1,
+          part.slice(0, at),
+          part.slice(at),
+        );
+        assert.match(configHash(parts), /^[0-9a-f]{16}$/);
+        assert.equal(configHash(parts), configHash([...parts]));
+        assert.notEqual(configHash(split), configHash(parts));
+      },
+      { testCases: 300 },
+    );
+  });
+
   it("keeps the section's other fields and every one of its mounts, without duplicates", () => {
     hegel.test(
       (tc) => {
@@ -209,9 +400,14 @@ describe("generateDevcontainer properties", () => {
         for (const mount of strings(section["mounts"] ?? [])) {
           assert.ok(mounts.includes(mount), `lost ${mount}`);
         }
-        const userEnv = stringRecord(section["containerEnv"] ?? {});
+        const userEnv = Object.fromEntries(
+          Object.entries(record(section["containerEnv"] ?? {})).map(
+            ([key, value]) => [key, String(value)],
+          ),
+        );
         const env = stringRecord(out["containerEnv"] ?? {});
-        for (const [key, value] of Object.entries(userEnv)) {
+        // GIT_CONFIG_COUNT grows; the test below covers git's entries.
+        for (const [key, value] of Object.entries(withoutGitConfig(userEnv))) {
           assert.equal(env[key], value);
         }
       },
@@ -237,6 +433,9 @@ describe("generateDevcontainer properties", () => {
           `${LABEL_REPO}=${shortHash(input.repo)}`,
           "--label",
           `${LABEL_WORKTREE}=${input.worktree}`,
+          ...(input.configHash === undefined
+            ? []
+            : ["--label", `${LABEL_CONFIG}=${input.configHash}`]),
         ]);
       },
       { testCases: 300 },
@@ -257,7 +456,7 @@ describe("generateDevcontainer properties", () => {
             section["runArgs"] = drawConflictingRunArgs(tc);
           } else {
             section["containerEnv"] = {
-              ...stringRecord(section["containerEnv"] ?? {}),
+              ...record(section["containerEnv"] ?? {}),
               [tc.draw(
                 gs.sampledFrom(["WEKA_PORT_WEB", "WEKA_HOST_PORT_WEB"]),
               )]: "1",
@@ -317,14 +516,29 @@ describe("generateDevcontainer properties", () => {
           renderDevcontainer(first),
           renderDevcontainer(generateDevcontainer(input)),
         );
-        // weka's own --name, labels and port variables are output, not user input, so they're dropped before feeding back.
+        // weka's own --name, labels, port variables and git settings are output, not user input, so they're dropped before feeding back.
         const fedRunArgs =
           first.composeOverride === undefined
-            ? { runArgs: strings(first.devcontainer["runArgs"]).slice(0, -6) }
+            ? {
+                runArgs: strings(first.devcontainer["runArgs"]).slice(
+                  0,
+                  input.configHash === undefined ? -6 : -8,
+                ),
+              }
             : {};
-        const fedEnv = Object.entries(
-          stringRecord(first.devcontainer["containerEnv"] ?? {}),
-        ).filter(([key]) => !WEKA_PORT_ENV_PATTERN.test(key));
+        const env = { ...stringRecord(first.devcontainer["containerEnv"]) };
+        // weka's two git settings are the last two; the user's stay.
+        const count = Number(env["GIT_CONFIG_COUNT"]) - 2;
+        env["GIT_CONFIG_COUNT"] = String(count);
+        const userEnv = record(input.devcontainer?.["containerEnv"] ?? {});
+        if (!("GIT_CONFIG_COUNT" in userEnv)) delete env["GIT_CONFIG_COUNT"];
+        for (const i of [count, count + 1]) {
+          delete env[`GIT_CONFIG_KEY_${i}`];
+          delete env[`GIT_CONFIG_VALUE_${i}`];
+        }
+        const fedEnv = Object.entries(env).filter(
+          ([key]) => !WEKA_PORT_ENV_PATTERN.test(key),
+        );
         const again = generateDevcontainer({
           ...input,
           devcontainer: {
@@ -382,6 +596,7 @@ describe("generateDevcontainer", () => {
     worktree: "feat",
     worktreePath: "/wt/feat",
     gitCommonDir: "/r/.git",
+    gitDir: "/r/.git/worktrees/feat",
     ports: { web: { container: 3000, host: 20001 } },
   };
 
@@ -420,7 +635,13 @@ describe("generateDevcontainer", () => {
     });
     assert.equal(composeOverride, undefined);
     assert.equal("appPort" in devcontainer, false);
-    assert.equal("containerEnv" in devcontainer, false);
+    assert.deepEqual(Object.keys(record(devcontainer["containerEnv"])), [
+      "GIT_CONFIG_COUNT",
+      "GIT_CONFIG_KEY_0",
+      "GIT_CONFIG_VALUE_0",
+      "GIT_CONFIG_KEY_1",
+      "GIT_CONFIG_VALUE_1",
+    ]);
   });
 
   it("maps Windows paths into the container", () => {

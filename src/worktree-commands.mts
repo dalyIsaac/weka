@@ -10,15 +10,19 @@ import {
   type WorktreeInfo,
 } from "./git.mts";
 import { confirmFromStdin } from "./confirm.mts";
+import { canonicalPath } from "./paths.mts";
+import { releasePorts } from "./ports.mts";
 import { primaryCloneRoot, worktreesPath } from "./setup.mts";
 import {
   createWorktree,
   decideRemoval,
   entryState,
   isInside,
+  listEntries,
   pruneCandidates,
   removeEntry,
   resolveEntry,
+  slugClashes,
   type Entry,
   type PruneCandidate,
 } from "./worktrees.mts";
@@ -26,7 +30,7 @@ import {
 import type { Context, Parsed, RunResult } from "./commands.mts";
 
 /** Where a weka-managed repository keeps its worktrees. */
-interface Repo {
+export interface Repo {
   /** The primary clone's root. */
   primary: string;
   worktreesDir: string;
@@ -46,14 +50,15 @@ function ok(stdout: string, stderr = ""): RunResult {
 
 function resolvedCwd(cwd: string): string {
   try {
-    return realpathSync(cwd);
+    // Only the native call expands Windows short names (PROGRA~1), which git's paths don't use.
+    return realpathSync.native(cwd);
   } catch {
     return cwd;
   }
 }
 
 /** Finds the repository for `context.cwd`, or a message explaining why it can't. */
-function locate(context: Context): Repo | string {
+export function locate(context: Context): Repo | string {
   const loaded = loadConfig(context.cwd, context.version);
   if (loaded.status === "none") {
     return `weka: no ${CONFIG_FILE} found for this folder. Run 'weka setup' or 'weka init' in the repository first.`;
@@ -81,7 +86,7 @@ function locate(context: Context): Repo | string {
 }
 
 /** The item whose folder holds `cwd`, preferring the innermost one. */
-function containing<T extends { path: string }>(
+export function containing<T extends { path: string }>(
   cwd: string,
   items: readonly T[],
 ): T | undefined {
@@ -112,7 +117,7 @@ function table(rows: readonly (readonly string[])[]): string {
 }
 
 /** The primary clone's entry, as git lists it first. */
-function primaryInfo(primary: string): WorktreeInfo | undefined {
+export function primaryInfo(primary: string): WorktreeInfo | undefined {
   return listWorktrees(primary)[0];
 }
 
@@ -142,7 +147,7 @@ export function newWorktree(parsed: Parsed, context: Context): RunResult {
     return ok(
       `Created worktree ${entry.path}\n` +
         `  Branch ${branch}: ${origin}.\n` +
-        "Dev container: not created yet (tracked in #5)\n",
+        `Dev container: not created yet. Start it with 'weka up ${branch}'.\n`,
     );
   } catch (error) {
     return fail(`weka new: ${errorMessage(error)}`);
@@ -177,10 +182,22 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
   }
 }
 
-export function removeWorktreeCommand(
+/** Frees the ports of a removed worktree. Returns a warning line when that fails, else nothing. */
+async function release(repo: string, entry: Entry): Promise<string> {
+  // Ports are kept under the folder's name, so another worktree with it still needs them.
+  if (slugClashes(entry, listEntries(repo)).length > 0) return "";
+  try {
+    await releasePorts({ repo, worktree: entry.slug });
+    return "";
+  } catch (error) {
+    return `warning: couldn't release the ports of ${entry.name}: ${errorMessage(error)}\n`;
+  }
+}
+
+export async function removeWorktreeCommand(
   parsed: Parsed,
   context: Context,
-): RunResult {
+): Promise<RunResult> {
   const force = parsed.flags.includes("--force");
   const yes = parsed.flags.includes("--yes");
   const deleteBranch = parsed.flags.includes("--delete-branch");
@@ -236,7 +253,11 @@ export function removeWorktreeCommand(
       }
     }
 
+    const repoPath = canonicalPath(repo.primary);
     const removed = removeEntry(repo.primary, entry, { force, deleteBranch });
+    const warning = removed.worktreeRemoved
+      ? await release(repoPath, entry)
+      : "";
     if (!removed.ok && !removed.worktreeRemoved) {
       return fail(
         `weka rm: ${removed.error ?? "couldn't remove the worktree"}`,
@@ -244,7 +265,7 @@ export function removeWorktreeCommand(
     }
     if (!removed.ok) {
       return fail(
-        `Removed worktree ${entry.path}, but ${removed.error ?? "something was left undone"}`,
+        `${warning}Removed worktree ${entry.path}, but ${removed.error ?? "something was left undone"}`,
       );
     }
     let stdout = `Removed worktree ${entry.path}\n`;
@@ -253,13 +274,16 @@ export function removeWorktreeCommand(
         ? `Deleted branch ${entry.branch}\n`
         : `Kept branch ${entry.branch}\n`;
     }
-    return ok(stdout);
+    return ok(stdout, warning);
   } catch (error) {
     return fail(`weka rm: ${errorMessage(error)}`);
   }
 }
 
-export function pruneWorktrees(parsed: Parsed, context: Context): RunResult {
+export async function pruneWorktrees(
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
   const all = parsed.flags.includes("--all");
   const atDefault = parsed.flags.includes("--at-default");
   const dryRun = parsed.flags.includes("--dry-run");
@@ -330,12 +354,18 @@ export function pruneWorktrees(parsed: Parsed, context: Context): RunResult {
     let stdout = "";
     let pruned = 0;
     let failures = 0;
+    const repoPath = canonicalPath(repo.primary);
     for (const { entry, reason } of removable) {
       const removed = removeEntry(repo.primary, entry, {
         force,
         deleteBranch: true,
       });
-      if (removed.worktreeRemoved) pruned++;
+      if (removed.worktreeRemoved) {
+        pruned++;
+        // One at a time: each release takes the registry's lock.
+        // oxlint-disable-next-line no-await-in-loop
+        stderr += await release(repoPath, entry);
+      }
       if (removed.ok) {
         stdout += `Removed ${entry.name} (${reason}): ${entry.path}\n`;
       } else {

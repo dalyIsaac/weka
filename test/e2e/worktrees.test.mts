@@ -4,6 +4,7 @@ import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
+import { makeFakeDocker } from "../support/fake-docker.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
 import {
   createRepoTemplate,
@@ -18,9 +19,12 @@ import {
   type CliResult,
 } from "./helpers.mts";
 
+/** So weka never reaches the developer's Docker. */
+const fake = makeFakeDocker();
+
 /** Every git and weka child process runs with this, so developer git config never applies. */
 function env(): NodeJS.ProcessEnv {
-  return isolatedGitEnv();
+  return fake.env(isolatedGitEnv());
 }
 
 /** `git` in `cwd`, with its output trimmed. Throws when git fails. */
@@ -153,6 +157,7 @@ before(() => {
 
 after(() => {
   template.dispose();
+  fake.remove();
   for (const path of created) removeDir(path);
 });
 
@@ -165,7 +170,7 @@ describe("weka new", () => {
     assert.match(result.stdout, /created from main/);
     assert.match(
       result.stdout,
-      /Dev container: not created yet \(tracked in #5\)/,
+      /Dev container: not created yet\. Start it with 'weka up /,
     );
     const path = join(fx.worktrees, "feat-one");
     assert.ok(exists(path), "the folder is feat-one");

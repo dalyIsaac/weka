@@ -1,9 +1,21 @@
+import { createHash } from "node:crypto";
+
 import { ownedFieldProblems } from "./config.mts";
 import { shortHash, slugify } from "./names.mts";
 
 /** The label that marks a container as weka's, with the repository and worktree it belongs to. */
 export const LABEL_REPO = "weka.repo";
 export const LABEL_WORKTREE = "weka.worktree";
+/** The label that records the hash of the configuration a container was made from (see configHash). */
+export const LABEL_CONFIG = "weka.config";
+
+/**
+ * The files weka writes in a worktree's git admin directory and mounts over the
+ * ones that hold host paths: the worktree's `.git` file and the admin
+ * directory's `gitdir` file.
+ */
+export const GITFILE_COPY = "weka-gitfile";
+export const GITDIR_COPY = "weka-gitdir";
 
 export interface PortMapping {
   /** The port the dev container listens on. */
@@ -23,6 +35,10 @@ export interface GenerateInput {
   worktreePath: string;
   /** The repository's common git directory (`git rev-parse --git-common-dir`, absolute). */
   gitCommonDir: string;
+  /** The worktree's own git admin directory, absolute (for example `<gitCommonDir>/worktrees/w`). */
+  gitDir: string;
+  /** The value of the weka.config label (see configHash). Without it there is no such label. */
+  configHash?: string;
   /** Named ports from `weka.json`, with their reserved host ports. */
   ports: Readonly<Record<string, PortMapping>>;
 }
@@ -32,10 +48,23 @@ export interface Generated {
   devcontainer: Record<string, unknown>;
   /** The content of a Compose override file, for Compose-based configs. Written next to devcontainer.json. */
   composeOverride: string | undefined;
+  /** Files the caller writes on the host, at absolute paths, before the container starts. The mounts use them. */
+  gitFiles: { path: string; content: string }[];
 }
 
 /** The file name weka gives the Compose override, written beside the generated devcontainer.json. */
 export const COMPOSE_OVERRIDE_FILE = "weka.compose.override.yml";
+
+/**
+ * A short hash of `parts`, for the weka.config label. It hashes their JSON, so
+ * the same text split differently gives a different hash.
+ */
+export function configHash(parts: readonly string[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify(parts), "utf8")
+    .digest("hex")
+    .slice(0, 16);
+}
 
 /** The name of the container for a worktree. It can't collide with another repository's, because the repository's path is hashed in. */
 export function containerName(repo: string, worktree: string): string {
@@ -98,6 +127,39 @@ function asRecord(value: unknown): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value));
 }
 
+/** `file` in the host directory `dir`, joined with the separator `dir` uses. */
+function hostJoin(dir: string, file: string): string {
+  const separator = dir.includes("/") ? "/" : "\\";
+  return `${dir}${separator}${file}`;
+}
+
+/**
+ * containerEnv entries that add `settings` to git's configuration through
+ * GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n. They are numbered
+ * after the ones `env` already has, so those keep working. Without a valid
+ * count in `env`, numbering starts at 0.
+ */
+function gitConfigEnv(
+  env: Record<string, unknown>,
+  settings: ReadonlyArray<readonly [key: string, value: string]>,
+): Record<string, string> {
+  const count = env["GIT_CONFIG_COUNT"];
+  const isCount =
+    (typeof count === "number" ||
+      (typeof count === "string" && /^\d+$/.test(count))) &&
+    Number.isSafeInteger(Number(count)) &&
+    Number(count) >= 0;
+  const start = isCount ? Number(count) : 0;
+  const out: Record<string, string> = {
+    GIT_CONFIG_COUNT: String(start + settings.length),
+  };
+  settings.forEach(([key, value], index) => {
+    out[`GIT_CONFIG_KEY_${start + index}`] = key;
+    out[`GIT_CONFIG_VALUE_${start + index}`] = value;
+  });
+  return out;
+}
+
 function yamlString(value: string): string {
   return JSON.stringify(value);
 }
@@ -108,8 +170,16 @@ function yamlString(value: string): string {
  * (see ownedFieldProblems) is an error and throws. weka's `name`, `appPort`
  * and `workspaceMount` replace the section's, and `mounts`, `runArgs`,
  * `containerEnv` and (for Compose) `dockerComposeFile` are merged rather than
- * replaced. The result depends only on the input, so generating twice gives the
- * same file.
+ * replaced.
+ *
+ * Git works in the container because the git common directory is mounted, and
+ * copies of the two files that hold host paths are mounted over the originals
+ * (the caller writes them, see `gitFiles`). containerEnv marks the workspace as
+ * a safe directory and stops automatic gc from pruning other worktrees, whose
+ * folders the container can't see.
+ *
+ * The function writes nothing, and the result depends only on the input, so
+ * generating twice gives the same file.
  */
 export function generateDevcontainer(input: GenerateInput): Generated {
   const problems = [
@@ -126,17 +196,38 @@ export function generateDevcontainer(input: GenerateInput): Generated {
   }
   const user = { ...input.devcontainer };
   const name = containerName(input.repo, input.worktree);
-  const labels = {
+  const labels: Record<string, string> = {
     [LABEL_REPO]: shortHash(input.repo),
     [LABEL_WORKTREE]: input.worktree,
   };
+  if (input.configHash !== undefined) labels[LABEL_CONFIG] = input.configHash;
   const composeFiles = user["dockerComposeFile"];
   const isCompose =
     typeof composeFiles === "string" || isStringList(composeFiles);
 
   const workspace = `/workspaces/${slugify(input.worktree)}`;
+  // Compose services mount the workspace themselves, so the user may choose where.
+  const userFolder = user["workspaceFolder"];
+  const workspaceFolder =
+    isCompose && typeof userFolder === "string" ? userFolder : workspace;
+  // Without any trailing slash: git compares safe.directory with the plain path.
+  const folder = workspaceFolder.replace(/\/+$/, "");
+
   const gitTarget = containerPath(input.gitCommonDir);
-  const mounts = [mountString(input.gitCommonDir, gitTarget)];
+  const gitAdminTarget = containerPath(input.gitDir);
+  const gitfile = {
+    path: hostJoin(input.gitDir, GITFILE_COPY),
+    content: `gitdir: ${gitAdminTarget}\n`,
+  };
+  const gitdir = {
+    path: hostJoin(input.gitDir, GITDIR_COPY),
+    content: `${folder}/.git\n`,
+  };
+  const mounts = [
+    mountString(input.gitCommonDir, gitTarget),
+    mountString(gitfile.path, `${folder}/.git`),
+    mountString(gitdir.path, `${gitAdminTarget}/gitdir`),
+  ];
 
   const containerEnv: Record<string, string> = {};
   for (const [portName, mapping] of Object.entries(input.ports)) {
@@ -149,9 +240,14 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     (mapping) => `${mapping.host}:${mapping.container}`,
   );
 
+  const userEnv = asRecord(user["containerEnv"]);
   const containerEnvOut: Record<string, unknown> = {
-    ...asRecord(user["containerEnv"]),
+    ...userEnv,
     ...containerEnv,
+    ...gitConfigEnv(userEnv, [
+      ["safe.directory", folder || "/"],
+      ["gc.worktreePruneExpire", "never"],
+    ]),
   };
   const result: Record<string, unknown> = {
     ...user,
@@ -159,9 +255,6 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     containerEnv: containerEnvOut,
     mounts: mergeArrays(asArray(user["mounts"]), mounts),
   };
-  if (Object.keys(containerEnvOut).length === 0) {
-    delete result["containerEnv"];
-  }
   // weka owns the published ports; the non-Compose branch sets them again below.
   delete result["appPort"];
   // weka owns the workspace mount too: the Compose service mounts it instead.
@@ -179,9 +272,6 @@ export function generateDevcontainer(input: GenerateInput): Generated {
       COMPOSE_OVERRIDE_FILE,
     ]);
     // The workspace is mounted by the Compose service, so only the folder is set.
-    const userFolder = user["workspaceFolder"];
-    const workspaceFolder: string =
-      typeof userFolder === "string" ? userFolder : workspace;
     result["workspaceFolder"] = workspaceFolder;
     const lines = [
       `name: ${yamlString(composeProjectName(input.repo, input.worktree))}`,
@@ -197,14 +287,14 @@ export function generateDevcontainer(input: GenerateInput): Generated {
       for (const spec of portSpecs) lines.push(`      - ${yamlString(spec)}`);
     }
     lines.push("    volumes:");
-    lines.push(
-      `      - ${yamlString(`${input.worktreePath}:${workspaceFolder}:cached`)}`,
-    );
+    const volume = `${input.worktreePath}:${workspaceFolder}:cached`;
+    // Compose reads `$` as the start of a variable, and `$$` as a `$`.
+    lines.push(`      - ${yamlString(volume.replaceAll("$", "$$$$"))}`);
     composeOverride = `${lines.join("\n")}\n`;
   } else {
     // Only a string or a list of strings is a Compose file reference.
     delete result["dockerComposeFile"];
-    result["workspaceFolder"] = workspace;
+    result["workspaceFolder"] = workspaceFolder;
     result["workspaceMount"] = mountString(input.worktreePath, workspace);
     // weka's own --name and labels go after the user's.
     result["runArgs"] = [
@@ -219,7 +309,11 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     if (portSpecs.length > 0) result["appPort"] = portSpecs;
   }
 
-  return { devcontainer: result, composeOverride };
+  return {
+    devcontainer: result,
+    composeOverride,
+    gitFiles: [gitfile, gitdir],
+  };
 }
 
 /** The text written to `.devcontainer/devcontainer.json`. */

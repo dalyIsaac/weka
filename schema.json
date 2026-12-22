@@ -443,7 +443,7 @@
                       "pattern": "^--publish-all$"
                     },
                     {
-                      "pattern": "^((-l|--label)=?)?weka\\.(repo|worktree)(=|$)"
+                      "pattern": "^((-l|--label)=?)?weka\\.(repo|worktree|config)(=|$)"
                     },
                     {
                       "pattern": "^((-e|--env)=?)?WEKA_(HOST_)?PORT_"

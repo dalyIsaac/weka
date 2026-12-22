@@ -1,0 +1,154 @@
+import { statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+
+import { spawnSync as shellSpawnSync } from "node:child_process";
+
+import { spawnSync } from "cross-spawn";
+
+/** The outcome of running a program. `stdout` and `stderr` are trimmed, and empty when they weren't captured. */
+export interface ExecResult {
+  ok: boolean;
+  /** The exit code, or undefined when the program didn't exit by itself. */
+  status: number | undefined;
+  stdout: string;
+  stderr: string;
+}
+
+export interface ExecOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  /** Kills the program after this long. No limit by default. */
+  timeoutMs?: number;
+  /**
+   * Where the program's output goes. `capture` (the default) returns both
+   * streams. `progress` returns stdout and shows stderr live. `stream` shows
+   * both live. Live output goes to weka's stderr, because weka's stdout is
+   * reserved for its own result.
+   */
+  output?: "capture" | "progress" | "stream";
+}
+
+export type Exec = (
+  command: string,
+  args: readonly string[],
+  options?: ExecOptions,
+) => ExecResult;
+
+const STDERR_FD = 2;
+
+/** Far above what a captured command prints; Node's default is 1 MiB. */
+const MAX_BUFFER = 64 * 1024 * 1024;
+
+const STDIO = {
+  capture: ["ignore", "pipe", "pipe"],
+  progress: ["ignore", "pipe", STDERR_FD],
+  stream: ["ignore", STDERR_FD, STDERR_FD],
+} as const;
+
+function isFile(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+/** An environment variable's value, whatever its case, as Windows treats names. */
+function variable(env: NodeJS.ProcessEnv, name: string): string {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
+  return (key === undefined ? undefined : env[key]) ?? "";
+}
+
+/**
+ * The full path of `command` on Windows, from PATH alone, or undefined when it
+ * isn't there. Windows itself looks in the current folder first, so a
+ * docker.cmd committed to a repository would run instead of the real one.
+ * A command with a path in it is returned as it is.
+ */
+function findOnWindowsPath(
+  command: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  if (/[\\/]/.test(command)) return command;
+  const extensions = (variable(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .filter((extension) => extension !== "");
+  const names = [
+    ...(/\.[^.]+$/.test(command) ? [command] : []),
+    ...extensions.map((extension) => `${command}${extension}`),
+  ];
+  return variable(env, "PATH")
+    .split(delimiter)
+    .map((dir) => dir.replace(/^"(.*)"$/, "$1"))
+    .filter((dir) => isAbsolute(dir))
+    .flatMap((dir) => names.map((name) => join(dir, name)))
+    .find(isFile);
+}
+
+/**
+ * Runs a program and waits for it, with no stdin. cross-spawn quotes the
+ * arguments for Windows `.cmd` shims such as devcontainer.cmd, which can't take
+ * arguments with line breaks. On every platform only PATH is searched, never the
+ * current folder. Never throws: a failure to start the program, or
+ * a timeout, is reported as `ok: false` with the error message in `stderr`.
+ */
+export const exec: Exec = (command, args, options = {}) => {
+  try {
+    const program =
+      process.platform === "win32"
+        ? findOnWindowsPath(command, options.env ?? process.env)
+        : command;
+    if (program === undefined) {
+      return {
+        ok: false,
+        status: undefined,
+        stdout: "",
+        stderr: `${command} isn't on PATH`,
+      };
+    }
+    const result = spawnSync(program, [...args], {
+      cwd: options.cwd,
+      env: options.env,
+      timeout: options.timeoutMs,
+      stdio: [...STDIO[options.output ?? "capture"]],
+      encoding: "utf8",
+      maxBuffer: MAX_BUFFER,
+    });
+    const stderr = (result.stderr ?? "").trim();
+    return {
+      ok: result.status === 0 && result.error === undefined,
+      status: result.status ?? undefined,
+      stdout: (result.stdout ?? "").trim(),
+      stderr:
+        result.error === undefined
+          ? stderr
+          : [stderr, result.error.message].filter(Boolean).join("\n"),
+    };
+  } catch (error) {
+    // Arguments that can't be passed on at all, such as ones with a NUL byte.
+    return {
+      ok: false,
+      status: undefined,
+      stdout: "",
+      stderr: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
+/**
+ * Runs a command line through the platform's shell, with its output shown live
+ * on weka's stderr. Only for commands the user wrote as shell text.
+ */
+export function execShell(
+  command: string,
+  options: Pick<ExecOptions, "cwd" | "env"> = {},
+): ExecResult {
+  const result = shellSpawnSync(command, {
+    cwd: options.cwd,
+    env: options.env,
+    shell: true,
+    stdio: ["ignore", STDERR_FD, STDERR_FD],
+  });
+  return {
+    ok: result.status === 0 && result.error === undefined,
+    status: result.status ?? undefined,
+    stdout: "",
+    stderr: result.error?.message ?? "",
+  };
+}

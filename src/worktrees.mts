@@ -99,6 +99,20 @@ export function pickSlug(
   return slug;
 }
 
+/**
+ * The other worktrees whose folder has the same name as `entry`'s, ignoring
+ * case. weka knows a worktree's container and ports by that name.
+ */
+export function slugClashes<T extends Pick<Entry, "slug" | "path">>(
+  entry: Pick<Entry, "slug" | "path">,
+  entries: readonly T[],
+): T[] {
+  const slug = entry.slug.toLowerCase();
+  return entries.filter(
+    (other) => other.path !== entry.path && other.slug.toLowerCase() === slug,
+  );
+}
+
 /** The managed worktree that `input` names, by branch name or by slug. */
 export function resolveEntry(repo: string, input: string): Entry | undefined {
   const entries = listEntries(repo);
@@ -305,11 +319,14 @@ export function pruneCandidates(
 /** Resolves `p` and, on Windows, lowercases it so that comparisons ignore case. */
 function normaliseForComparison(p: string): string {
   const resolved = resolve(p);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const caseInsensitive =
+    process.platform === "win32" || process.platform === "darwin";
+  return caseInsensitive ? resolved.toLowerCase() : resolved;
 }
 
 /**
- * Whether `path` is `dir` or inside it. On Windows the comparison ignores case.
+ * Whether `path` is `dir` or inside it. On Windows and macOS the comparison
+ * ignores case.
  */
 export function isInside(path: string, dir: string): boolean {
   const rel = relative(

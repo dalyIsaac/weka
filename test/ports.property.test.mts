@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
@@ -8,13 +9,15 @@ import * as gs from "@hegeldev/hegel/generators";
 import {
   allocatePorts,
   readRegistry,
+  registryPath,
   releaseEntries,
+  reservePorts,
   writeRegistry,
   type PortEntry,
   type PortRange,
   type WorktreeKey,
 } from "../src/ports.mts";
-import { withTempDir } from "./support/temp.mts";
+import { withTempDir, withTempDirAsync } from "./support/temp.mts";
 import { portName } from "./support/generators.mts";
 
 /** Small on purpose, so that collisions and wrap-around are likely. */
@@ -252,6 +255,129 @@ describe("allocatePorts properties", () => {
           tiny,
         ),
       /no free host port/,
+    );
+  });
+});
+
+function isMine(entry: PortEntry, key: WorktreeKey): boolean {
+  return entry.repo === key.repo && entry.worktree === key.worktree;
+}
+
+/** A registry of a few worktrees, a request from one of them, and some ports that something listens on. */
+function drawReservation(tc: hegel.TestCase) {
+  let entries: PortEntry[] = [];
+  const count = tc.draw(gs.integers({ minValue: 0, maxValue: 6 }));
+  for (let i = 0; i < count; i++) {
+    const { key, names } = drawRequest(tc);
+    entries = allocatePorts(entries, key, names, new Set(), RANGE).entries;
+  }
+  const { key, names } = drawRequest(tc);
+  // Mostly ask again for what is held, which is where rechecking matters.
+  const held = entries.filter((entry) => isMine(entry, key));
+  const wanted = [
+    ...new Set([
+      ...held.filter(() => tc.draw(gs.booleans())).map((entry) => entry.name),
+      ...names,
+    ]),
+  ];
+  const taken = drawBusy(tc);
+  for (const entry of entries) {
+    if (tc.draw(gs.booleans())) taken.add(entry.hostPort);
+  }
+  return {
+    entries,
+    key,
+    held: new Map(held.map((entry) => [entry.name, entry.hostPort])),
+    request: Object.fromEntries(wanted.map((name) => [name, 3000])),
+    taken,
+  };
+}
+
+describe("reservePorts with recheckHeld", () => {
+  it("moves exactly the held ports that are taken, and saves the result", async () => {
+    await hegel.testAsync(
+      async (tc) => {
+        const { entries, key, held, request, taken } = drawReservation(tc);
+        const recheckHeld = tc.draw(gs.booleans());
+        await withTempDirAsync(async (dir) => {
+          const path = registryPath(dir);
+          writeRegistry(path, entries);
+          const options = {
+            dir,
+            range: RANGE,
+            recheckHeld,
+            isFree: async (port: number) => !taken.has(port),
+          };
+          const ports = await reservePorts(key, request, options);
+
+          assert.deepEqual(
+            Object.keys(ports).toSorted(),
+            Object.keys(request).toSorted(),
+          );
+          for (const [name, port] of Object.entries(ports)) {
+            const before = held.get(name);
+            if (before !== undefined && !(recheckHeld && taken.has(before))) {
+              assert.equal(port, before, `${name} moved`);
+            } else {
+              assert.notEqual(port, before, `${name} didn't move`);
+              assert.ok(!taken.has(port), `${port} is taken`);
+            }
+          }
+          const saved = readRegistry(path);
+          assertValid(saved);
+          assert.deepEqual(
+            Object.fromEntries(
+              saved
+                .filter((entry) => isMine(entry, key))
+                .map((entry) => [entry.name, entry.hostPort]),
+            ),
+            ports,
+          );
+          assert.deepEqual(
+            saved.filter((entry) => !isMine(entry, key)),
+            entries.filter((entry) => !isMine(entry, key)),
+          );
+
+          const text = readFileSync(path, "utf8");
+          assert.deepEqual(await reservePorts(key, request, options), ports);
+          assert.equal(readFileSync(path, "utf8"), text);
+        });
+      },
+      { testCases: 100 },
+    );
+  });
+
+  it("throws and leaves the registry unchanged when no port is free for a taken held one", async () => {
+    await hegel.testAsync(
+      async (tc) => {
+        const size = tc.draw(gs.integers({ minValue: 1, maxValue: 5 }));
+        const range = { min: 20000, max: 20000 + size - 1 };
+        const names = Array.from({ length: size }, (_, i) => `p${i}`);
+        const key = { repo: "/r", worktree: "a" };
+        const { entries } = allocatePorts([], key, names, new Set(), range);
+        await withTempDirAsync(async (dir) => {
+          const path = registryPath(dir);
+          writeRegistry(path, entries);
+          const text = readFileSync(path, "utf8");
+          // Every port in the range is held, so a taken one has nowhere to go, not even back.
+          const gone = tc.draw(gs.sampledFrom(entries)).hostPort;
+          await assert.rejects(
+            reservePorts(
+              key,
+              Object.fromEntries(names.map((name) => [name, 3000])),
+              {
+                dir,
+                range,
+                recheckHeld: true,
+                isFree: async (port) => port !== gone,
+              },
+            ),
+            /no free host port/,
+          );
+          assert.equal(readFileSync(path, "utf8"), text);
+        });
+      },
+      { testCases: 25 },
     );
   });
 });

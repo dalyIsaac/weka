@@ -29,19 +29,20 @@ This creates `weka.json` and a local copy of its schema, and sets up editors to 
 
 ## Commands
 
-`weka init`, `weka setup`, `weka about`, `weka new`, `weka ls`, `weka rm` and `weka prune` are implemented.
-The dev container commands are placeholders that print a link to the issue that tracks them and exit with a non-zero code.
+`weka init`, `weka setup`, `weka about`, `weka new`, `weka ls`, `weka rm`, `weka prune`, `weka up` and `weka down` are implemented.
+The `shell`, `exec` and `code` commands are placeholders that print a link to the issue that tracks them and exit with a non-zero code.
 
 | Command                    | What it does                                                     |
 | -------------------------- | ---------------------------------------------------------------- |
 | `init`                     | Create `weka.json` and the schema copy                           |
 | `about`                    | Print the logo and version                                       |
 | `setup`                    | Clone or adopt the primary clone and create its worktrees folder |
-| `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees (containers: #5)        |
-| `up`, `down`, `rebuild`    | Start, stop and rebuild a dev container                          |
+| `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees (containers: #29)       |
+| `up`, `down`               | Start and stop a worktree's dev container                        |
 | `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container  |
 
 `weka new` and `weka rm` need a branch or worktree name.
+`weka up` and `weka down` default to the current worktree.
 `weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
 
 See [docs/commands.md](docs/commands.md) for arguments and aliases, or run `weka --help`.

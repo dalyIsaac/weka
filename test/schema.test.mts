@@ -250,6 +250,35 @@ describe("devcontainer section in the embedded schema", () => {
     );
   });
 
+  it("agrees with the validator on weka.config labels and names like them", () => {
+    hegel.test(
+      (tc) => {
+        const flag = tc.draw(
+          gs.sampledFrom(["", "-l", "-l=", "--label", "--label="]),
+        );
+        const key = tc.draw(
+          gs.sampledFrom([
+            "weka.config",
+            "weka.configs",
+            "weka.confi",
+            "weka-config",
+            "my.weka.config",
+          ]),
+        );
+        const suffix = tc.draw(gs.sampledFrom(["", "=", "=abc"]));
+        const config = {
+          minimumVersion: "0.1.0",
+          devcontainer: { image: "x", runArgs: [`${flag}${key}${suffix}`] },
+        };
+        const accepted = key !== "weka.config";
+        const json = JSON.stringify(config);
+        assert.equal(parseConfigValue(config).ok, accepted, json);
+        assert.equal(schemaAccepts(config), accepted, json);
+      },
+      { testCases: 200 },
+    );
+  });
+
   it("rejects each runArgs token and containerEnv key weka owns", () => {
     for (const runArgs of [
       ["--name=x"],

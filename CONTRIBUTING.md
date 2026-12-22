@@ -131,9 +131,32 @@ In CI, a test that would skip fails instead, with the reason in its message.
 
 weka needs Docker or a Docker-compatible CLI that provides `docker`.
 Tests use a fake `docker` and `devcontainer` on `PATH` (`makeFakeDocker()` in `test/support/fake-docker.mts`), so they run everywhere without Docker.
-`WEKA_FAKE_DOCKER_DOWN=1` makes the engine look stopped, and `WEKA_FAKE_FAIL=<tool>:<first arg>` makes one command fail.
-Real-container tests are planned for Linux CI only.
-They arrive with `weka up` (issue #28).
+The fake also covers Compose, image builds and images.
+`WEKA_FAKE_DOCKER_DOWN=1` makes the engine look stopped.
+`WEKA_FAKE_IMAGE_VERSION` simulates a newer base image, so a test can check what `--rebuild` pulls.
+`WEKA_FAKE_FAIL=<tool>:<first arg>` makes one command fail.
+For Compose, image and container commands, the first argument is two words, as in `WEKA_FAKE_FAIL=docker:compose build`.
+
+Tests must run `docker` and `devcontainer` through `src/exec.mts`.
+Every end-to-end test gets a temporary `WEKA_STATE_DIR`, so your own port registry is never touched.
+
+Real-container tests are in `test/containers/`.
+They run `weka up` and `weka down` against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
+They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
+With the variable set, a missing tool or engine fails them.
+CI runs them in a separate job on Linux only.
+
+To run them locally, you need a running container engine and the dev container CLI (`npm install --global @devcontainers/cli@0.93.0`).
+
+```sh
+npm run build
+WEKA_REAL_CONTAINERS=1 npm run test:containers
+```
+
+In PowerShell, set `$env:WEKA_REAL_CONTAINERS = "1"` first.
+The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu` and `registry:2` when they are missing.
+The `--rebuild` test runs a registry on a loopback address, so that it can publish a newer base image.
+They remove the containers, networks, volumes and images that they create, but keep those two images and the build cache.
 
 ## Pull requests
 

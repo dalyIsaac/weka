@@ -56,6 +56,34 @@ jobs:
           test -f weka.json
           test -f .weka/schema.json
 
+  containers:
+    name: dev container tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm install --global @devcontainers/cli@0.93.0
+      # The runner's Compose is older than 5.7.0, so its Buildx refuses the
+      # Dockerfile that the dev container CLI generates (docker/compose#14285).
+      - name: Install Docker Compose
+        run: |
+          mkdir -p ~/.docker/cli-plugins
+          curl -fsSL -o ~/.docker/cli-plugins/docker-compose \
+            https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64
+          echo "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  $HOME/.docker/cli-plugins/docker-compose" | sha256sum --check
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          docker compose version
+      - run: npm run build
+      - name: Run the dev container tests
+        run: npm run test:containers
+        env:
+          WEKA_REAL_CONTAINERS: "1"
+
   coverage:
     runs-on: ubuntu-latest
     steps:

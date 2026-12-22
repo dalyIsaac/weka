@@ -8,26 +8,64 @@
 //   WEKA_FAKE_DOCKER_DIR   Directory for calls.jsonl and state.json. Created if
 //                          missing. Required: exits 2 when unset.
 //   WEKA_FAKE_DOCKER_DOWN  "1" makes every `docker` subcommand except
-//                          `--version`, and `devcontainer up`, fail as if the
-//                          daemon is not running.
-//   WEKA_FAKE_FAIL         "<tool>:<first arg>", e.g. "devcontainer:up". A
-//                          matching call prints "fake failure" and exits 1.
+//                          `--version`, and `devcontainer up` and `build`,
+//                          fail as if the daemon is not running.
+//   WEKA_FAKE_FAIL         "<tool>:<command>", e.g. "devcontainer:up",
+//                          "docker:compose build" or "docker:image inspect".
+//                          The command is one word, or two for `compose`,
+//                          `image` and `container`. Options before the compose
+//                          subcommand are skipped. A matching call prints
+//                          "fake failure" and exits 1.
+//   WEKA_FAKE_IMAGE_VERSION  The version a pull fetches. Default "1". It is part
+//                          of the pulled image's layers.
+//
+// Commands:
+//   docker --version | info
+//   docker ps [-a] [--filter label=k[=v]]... [--format "{{json .}}"]
+//                          Prints names, or one JSON object per line.
+//   docker inspect | container inspect <name or id>...
+//   docker image inspect <ref or id>...
+//   docker pull <ref>
+//   docker stop | start | rm <name or id>...
+// COMPOSE_PROJECT_NAME beats a Compose file's `name`, as with the real tools.
+//   docker compose [-f <file>]... [-p <name>] [--profile <p>]...
+//       config [--format json] | build [--pull] [service...] |
+//       pull [--ignore-buildable] [service...]
+//   devcontainer --version
+//   devcontainer build --workspace-folder <dir> [--image-name <name>]
+//   devcontainer up --workspace-folder <dir> [--remove-existing-container]
+// Unknown subcommands exit 0 silently.
+//
+// inspect, stop, start and rm exit 1 for a name or id that does not exist.
 //
 // Each invocation is appended to calls.jsonl as {"tool","args","cwd"}.
-// Containers live in state.json as {"containers":[{"id","name","labels","running"}]}.
-// stop, start and rm exit 1 for a name or id that does not exist.
-// Unknown subcommands exit 0 silently.
+// state.json is {"containers":[...],"images":{<ref>:{"id","layers","config"}}}.
+// A container is {"id","name","labels","running","image","ports","config"}:
+// `ports` are host ports, and `config` is devcontainer.json as it was when the
+// container was created. `up` only starts a container that already exists.
+// A postCreateCommand of "exit 1" fails `up` when it creates the container, and
+// isn't run again. Others are ignored.
+//
+// A build's layers are the layers of the Dockerfile's FROM images, then a hash
+// of the Dockerfile and the build context. Its id is new on every build. A FROM
+// image that is already present is reused. `compose build --pull` builds on the
+// registry's version without moving the local tag; only `docker pull` moves it. `--profile "*"`
+// enables every profile.
+//
+// Compose files must be JSON, except weka.compose.override.yml, which must have
+// the layout weka generates.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 const [tool, ...args] = process.argv.slice(2);
 const dir = process.env.WEKA_FAKE_DOCKER_DIR;
@@ -44,11 +82,59 @@ appendFileSync(
   `${JSON.stringify({ tool, args, cwd: process.cwd() })}\n`,
 );
 
+const OVERRIDE_FILE = "weka.compose.override.yml";
+
+/** Compose options that come before the subcommand and take a value. */
+const COMPOSE_VALUE_FLAGS = new Set([
+  "-f",
+  "--file",
+  "-p",
+  "--project-name",
+  "--profile",
+  "--project-directory",
+  "--env-file",
+  "--ansi",
+  "--progress",
+  "--parallel",
+]);
+
+/**
+ * Splits the arguments after `compose` into the options before the subcommand,
+ * the subcommand and the rest.
+ */
+function parseCompose(list) {
+  const options = { files: [], profiles: [] };
+  let i = 0;
+  for (; i < list.length && list[i].startsWith("-"); i++) {
+    const [flag, inline] = list[i].split(/=(.*)/s);
+    if (!COMPOSE_VALUE_FLAGS.has(flag)) continue;
+    const value = inline ?? list[++i];
+    if (flag === "-f" || flag === "--file") options.files.push(value);
+    if (flag === "-p" || flag === "--project-name") options.name = value;
+    if (flag === "--profile") options.profiles.push(value);
+    if (flag === "--project-directory") options.directory = value;
+  }
+  return { options, sub: list[i], rest: list.slice(i + 1) };
+}
+
+/** The values WEKA_FAKE_FAIL can take for this call. */
+function failureKeys() {
+  const keys = [`${tool}:${args[0]}`];
+  if (tool === "docker") {
+    if (args[0] === "compose") {
+      keys.push(`docker:compose ${parseCompose(args.slice(1)).sub}`);
+    } else if (args[0] === "image" || args[0] === "container") {
+      keys.push(`docker:${args[0]} ${args[1]}`);
+    }
+  }
+  return keys;
+}
+
 /** True when the fake daemon is down for this call. */
 function daemonIsDown(name, sub) {
   if (process.env.WEKA_FAKE_DOCKER_DOWN !== "1") return false;
   if (name === "docker") return sub !== "--version";
-  return name === "devcontainer" && sub === "up";
+  return name === "devcontainer" && (sub === "up" || sub === "build");
 }
 
 if (daemonIsDown(tool, args[0])) {
@@ -56,14 +142,14 @@ if (daemonIsDown(tool, args[0])) {
   process.exit(1);
 }
 
-if (process.env.WEKA_FAKE_FAIL === `${tool}:${args[0]}`) {
+if (failureKeys().includes(process.env.WEKA_FAKE_FAIL)) {
   console.error("fake failure");
   process.exit(1);
 }
 
 function loadState() {
-  if (!existsSync(stateFile)) return { containers: [] };
-  return JSON.parse(readFileSync(stateFile, "utf8"));
+  if (!existsSync(stateFile)) return { containers: [], images: {} };
+  return { images: {}, ...JSON.parse(readFileSync(stateFile, "utf8")) };
 }
 
 /** Writes to a per-process temporary file, then renames it over state.json. */
@@ -110,6 +196,416 @@ function matchesLabel(labels, expr) {
   return labels[expr.slice(0, eq)] === expr.slice(eq + 1);
 }
 
+/** Every value of `flag` in `list`, given as `flag value` or `flag=value`. */
+function flagValues(list, flag) {
+  const values = [];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === flag && list[i + 1] !== undefined) values.push(list[++i]);
+    else if (list[i].startsWith(`${flag}=`)) {
+      values.push(list[i].slice(flag.length + 1));
+    }
+  }
+  return values;
+}
+
+function sha256(...parts) {
+  const hash = createHash("sha256");
+  for (const part of parts) {
+    // The length keeps ("ab","c") and ("a","bc") apart.
+    hash.update(`${Buffer.byteLength(part)}:`).update(part);
+  }
+  return `sha256:${hash.digest("hex")}`;
+}
+
+/** `name:latest` for a reference without a tag or digest. */
+function normaliseRef(ref) {
+  const last = ref.slice(ref.lastIndexOf("/") + 1);
+  return ref.includes("@") || last.includes(":") ? ref : `${ref}:latest`;
+}
+
+/** The key in state.images for this reference, or undefined. */
+function imageKey(state, ref) {
+  return Object.keys(state.images).find(
+    (key) => normaliseRef(key) === normaliseRef(ref),
+  );
+}
+
+/** The current version of `ref` in the registry. */
+function fetchImage(ref) {
+  const layers = [
+    sha256(
+      "pull",
+      normaliseRef(ref),
+      process.env.WEKA_FAKE_IMAGE_VERSION ?? "1",
+    ),
+  ];
+  return { id: sha256(...layers), layers, config: { Labels: {} } };
+}
+
+/** Fetches the current version of `ref` into the state, and returns it. */
+function pullImage(state, ref) {
+  const image = fetchImage(ref);
+  state.images[imageKey(state, ref) ?? ref] = image;
+  return image;
+}
+
+/** The image for `ref`, pulled when it isn't present. */
+function ensureImage(state, ref) {
+  const key = imageKey(state, ref);
+  return key === undefined ? pullImage(state, ref) : state.images[key];
+}
+
+/** The images that a Dockerfile's FROM lines name, leaving out its own stages. */
+function baseImages(dockerfile) {
+  const stages = new Set(["scratch"]);
+  const bases = [];
+  const from = /^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/gim;
+  for (const [, ref, stage] of dockerfile.matchAll(from)) {
+    if (!stages.has(ref) && !ref.includes("$")) bases.push(ref);
+    if (stage) stages.add(stage);
+  }
+  return bases;
+}
+
+/**
+ * The relative path and content of each file in a build context, in a fixed
+ * order. Leaves out .git and the files weka generates.
+ */
+function contextParts(root, current = root) {
+  const parts = [];
+  const entries = readdirSync(current, { withFileTypes: true });
+  for (const entry of entries.toSorted((a, b) => (a.name < b.name ? -1 : 1))) {
+    const path = join(current, entry.name);
+    const generated =
+      entry.name === OVERRIDE_FILE ||
+      (entry.name === "devcontainer.json" &&
+        basename(current) === ".devcontainer");
+    if (entry.name === ".git" || generated) continue;
+    if (entry.isDirectory()) parts.push(...contextParts(root, path));
+    else if (entry.isFile()) {
+      parts.push(
+        relative(root, path).replaceAll("\\", "/"),
+        readFileSync(path),
+      );
+    }
+  }
+  return parts;
+}
+
+/**
+ * Builds `ref` from a Dockerfile and context folder. With `pull`, the build uses
+ * the registry's FROM images but, as in BuildKit, leaves the local tags alone.
+ */
+function buildImage(
+  state,
+  ref,
+  context,
+  dockerfile,
+  { pull = false, inline } = {},
+) {
+  const content =
+    inline === undefined
+      ? readFileSync(resolve(context, dockerfile ?? "Dockerfile"))
+      : Buffer.from(inline);
+  const layers = baseImages(content.toString("utf8")).flatMap(
+    (base) => (pull ? fetchImage(base) : ensureImage(state, base)).layers,
+  );
+  layers.push(sha256(content, ...contextParts(context)));
+  tagBuilt(state, ref, layers);
+}
+
+/** Stores a build's result. Real Docker gives even a fully cached build a new id. */
+function tagBuilt(state, ref, layers) {
+  state.images[imageKey(state, ref) ?? ref] = {
+    id: `sha256:${randomBytes(32).toString("hex")}`,
+    layers,
+    config: { Labels: {} },
+  };
+}
+
+/**
+ * Parses weka's Compose override. It has a fixed layout with JSON-quoted
+ * scalars, so this reads it line by line.
+ */
+function parseOverride(text) {
+  const model = { services: {} };
+  let service;
+  let section;
+  for (const line of text.split(/\r?\n/)) {
+    let match;
+    if (line === "" || line === "services:") continue;
+    if ((match = /^name: (".*")$/.exec(line))) {
+      model.name = JSON.parse(match[1]);
+    } else if ((match = /^ {2}(".*"):$/.exec(line))) {
+      service = model.services[JSON.parse(match[1])] = {};
+    } else if (
+      service &&
+      (match = /^ {4}(labels|ports|volumes):$/.exec(line))
+    ) {
+      section = match[1];
+      service[section] = section === "labels" ? {} : [];
+    } else if (
+      section === "labels" &&
+      (match = /^ {6}("(?:[^"\\]|\\.)*"): (".*")$/.exec(line))
+    ) {
+      service.labels[JSON.parse(match[1])] = JSON.parse(match[2]);
+    } else if (section && (match = /^ {6}- (".*")$/.exec(line))) {
+      service[section].push(JSON.parse(match[1]));
+    } else {
+      throw new Error(`unexpected line: ${line}`);
+    }
+  }
+  return model;
+}
+
+/** Reads one Compose file, or throws an error that names it. */
+function readComposeFile(path) {
+  if (!existsSync(path)) {
+    throw new Error(`open ${path}: no such file or directory`);
+  }
+  try {
+    const text = readFileSync(path, "utf8");
+    return basename(path) === OVERRIDE_FILE
+      ? parseOverride(text)
+      : JSON.parse(text);
+  } catch (error) {
+    throw new Error(`failed to parse ${path}: ${error.message}`, {
+      cause: error,
+    });
+  }
+}
+
+/** `k=v` entries as an object. */
+function keyValues(entries) {
+  return Object.fromEntries(
+    entries.map((expr) => {
+      const eq = expr.indexOf("=");
+      return eq < 0 ? [expr, ""] : [expr.slice(0, eq), expr.slice(eq + 1)];
+    }),
+  );
+}
+
+/** A Compose port, in the short or long form, as `compose config` prints it. */
+function normalisePort(port) {
+  if (typeof port === "object") {
+    return { mode: "ingress", protocol: "tcp", ...port };
+  }
+  const [mapping, protocol = "tcp"] = String(port).split("/");
+  const parts = mapping.split(":");
+  const target = Number(parts.pop());
+  const published = parts.pop();
+  const hostIp = parts.join(":");
+  return {
+    mode: "ingress",
+    ...(hostIp && { host_ip: hostIp }),
+    target,
+    ...(published && { published }),
+    protocol,
+  };
+}
+
+/** Puts one file's service on top of the same service from the files before it. */
+function mergeService(base, extra, directory) {
+  const merged = { ...base, ...extra };
+  for (const key of ["ports", "volumes"]) {
+    if (!base[key] && !extra[key]) continue;
+    const all = [...(base[key] ?? []), ...(extra[key] ?? [])].map((entry) =>
+      key === "ports" ? normalisePort(entry) : entry,
+    );
+    merged[key] = [
+      ...new Map(all.map((entry) => [JSON.stringify(entry), entry])).values(),
+    ];
+  }
+  if (extra.labels) {
+    const labels = Array.isArray(extra.labels)
+      ? keyValues(extra.labels)
+      : extra.labels;
+    merged.labels = { ...base.labels, ...labels };
+  }
+  if (extra.build) {
+    const spec =
+      typeof extra.build === "string" ? { context: extra.build } : extra.build;
+    merged.build = { ...base.build, ...spec };
+    merged.build.context = resolve(directory, merged.build.context ?? ".");
+  }
+  return merged;
+}
+
+/**
+ * Merges Compose files, given relative to `cwd`. Paths inside them resolve
+ * against the first file's folder, as real Compose does.
+ */
+function loadCompose(options, cwd = process.cwd()) {
+  const paths = options.files.map((file) => resolve(cwd, file));
+  if (paths.length === 0) throw new Error("no configuration file provided");
+  const directory = resolve(cwd, options.directory ?? dirname(paths[0]));
+  let name;
+  const services = {};
+  for (const path of paths) {
+    const model = readComposeFile(path);
+    name = model.name ?? name;
+    for (const [key, service] of Object.entries(model.services ?? {})) {
+      services[key] = mergeService(services[key] ?? {}, service, directory);
+    }
+  }
+  for (const [key, service] of Object.entries(services)) {
+    const enabled =
+      !service.profiles?.length ||
+      options.profiles.includes("*") ||
+      service.profiles.some((p) => options.profiles.includes(p));
+    if (!enabled) delete services[key];
+  }
+  name =
+    options.name ??
+    (process.env.COMPOSE_PROJECT_NAME || name) ??
+    basename(directory)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "");
+  return { name, services };
+}
+
+/** The image a service runs: its `image`, or the name Compose gives its build. */
+function serviceImage(model, key) {
+  const service = model.services[key];
+  return service.image ?? (service.build ? `${model.name}-${key}` : "");
+}
+
+function buildService(state, model, key, ref, options) {
+  const {
+    context,
+    dockerfile,
+    dockerfile_inline: inline,
+  } = model.services[key].build;
+  buildImage(state, ref, context, dockerfile, { ...options, inline });
+}
+
+function compose(list) {
+  const { options, sub, rest } = parseCompose(list);
+  if (sub !== "config" && sub !== "build" && sub !== "pull") return 0;
+  const model = loadCompose(options);
+  if (sub === "config") {
+    console.log(JSON.stringify(model, null, 2));
+    return 0;
+  }
+  const wanted = rest.filter((arg) => !arg.startsWith("-"));
+  const state = loadState();
+  for (const [key, service] of Object.entries(model.services)) {
+    if (wanted.length > 0 && !wanted.includes(key)) continue;
+    if (sub === "build") {
+      if (!service.build) continue;
+      buildService(state, model, key, serviceImage(model, key), {
+        pull: rest.includes("--pull"),
+      });
+    } else if (
+      service.image &&
+      !(service.build && rest.includes("--ignore-buildable"))
+    ) {
+      pullImage(state, service.image);
+    }
+  }
+  saveState(state);
+  return 0;
+}
+
+/** Options of inspect and pull that take a value. */
+const INSPECT_VALUE_FLAGS = new Set(["-f", "--format", "--type", "--platform"]);
+
+/** The positional arguments of inspect and pull. */
+function refs(rest) {
+  return rest.filter(
+    (arg, i) => !arg.startsWith("-") && !INSPECT_VALUE_FLAGS.has(rest[i - 1]),
+  );
+}
+
+/**
+ * Prints a JSON array with what `find` returns for each ref, and an error for
+ * each one it returns undefined for.
+ */
+function inspect(rest, find, missing) {
+  const found = [];
+  let status = 0;
+  for (const ref of refs(rest)) {
+    const item = find(ref);
+    if (item) found.push(item);
+    else {
+      console.error(`Error response from daemon: ${missing}: ${ref}`);
+      status = 1;
+    }
+  }
+  console.log(JSON.stringify(found, null, 2));
+  return status;
+}
+
+function inspectContainers(rest) {
+  const state = loadState();
+  return inspect(
+    rest,
+    (ref) => {
+      const c = findContainer(state, ref.replace(/^\//, ""));
+      return (
+        c && {
+          Id: c.id,
+          Name: `/${c.name}`,
+          State: {
+            Running: c.running,
+            Status: c.running ? "running" : "exited",
+          },
+          Config: { Labels: c.labels, Image: c.image },
+        }
+      );
+    },
+    "No such container",
+  );
+}
+
+function inspectImages(rest) {
+  const state = loadState();
+  return inspect(
+    rest,
+    (ref) => {
+      const image =
+        state.images[imageKey(state, ref)] ??
+        Object.values(state.images).find((i) => i.id === ref);
+      return (
+        image && {
+          Id: image.id,
+          RootFS: { Type: "layers", Layers: image.layers },
+          Config: image.config,
+        }
+      );
+    },
+    "No such image",
+  );
+}
+
+function ps(rest) {
+  const all = rest.includes("-a") || rest.includes("--all");
+  const labelFilters = flagValues(rest, "--filter")
+    .filter((filter) => filter.startsWith("label="))
+    .map((filter) => filter.slice("label=".length));
+  const json = flagValues(rest, "--format")[0]?.includes("json");
+  for (const c of loadState().containers) {
+    if (!all && !c.running) continue;
+    if (!labelFilters.every((expr) => matchesLabel(c.labels, expr))) continue;
+    if (!json) {
+      console.log(c.name);
+      continue;
+    }
+    console.log(
+      JSON.stringify({
+        ID: c.id,
+        Image: c.image,
+        Labels: Object.entries(c.labels)
+          .map(([key, value]) => `${key}=${value}`)
+          .join(","),
+        Names: c.name,
+        State: c.running ? "running" : "exited",
+      }),
+    );
+  }
+  return 0;
+}
+
 function docker(sub, rest) {
   switch (sub) {
     case "--version":
@@ -118,30 +614,25 @@ function docker(sub, rest) {
     case "info":
       if (rest.includes("--format")) console.log("linux 0.0.0-fake");
       return 0;
-    case "ps": {
-      const all = rest.includes("-a") || rest.includes("--all");
-      const labelFilters = [];
-      for (let i = 0; i < rest.length; i++) {
-        let filter;
-        if (rest[i] === "--filter") filter = rest[++i];
-        else if (rest[i].startsWith("--filter=")) {
-          filter = rest[i].slice("--filter=".length);
-        }
-        if (filter?.startsWith("label=")) {
-          labelFilters.push(filter.slice("label=".length));
-        }
+    case "ps":
+      return ps(rest);
+    case "inspect":
+      return inspectContainers(rest);
+    case "container":
+      return rest[0] === "inspect" ? inspectContainers(rest.slice(1)) : 0;
+    case "image":
+      return rest[0] === "inspect" ? inspectImages(rest.slice(1)) : 0;
+    case "pull": {
+      const state = loadState();
+      for (const ref of refs(rest)) {
+        pullImage(state, ref);
+        console.log(ref);
       }
-      for (const container of loadState().containers) {
-        if (!all && !container.running) continue;
-        if (
-          !labelFilters.every((expr) => matchesLabel(container.labels, expr))
-        ) {
-          continue;
-        }
-        console.log(container.name);
-      }
+      saveState(state);
       return 0;
     }
+    case "compose":
+      return compose(rest);
     case "stop":
     case "start": {
       const state = loadState();
@@ -181,57 +672,212 @@ function devcontainer(sub, rest) {
       return 0;
     case "up":
       return up(rest);
+    case "build":
+      return build(rest);
     default:
       return 0;
   }
 }
 
-/** Creates, or starts, the container described by the workspace's devcontainer.json. */
-function up(rest) {
+/** The workspace named by --workspace-folder, with its devcontainer.json. */
+function readWorkspace(rest) {
   const folderArg = flagValue(rest, "--workspace-folder");
-  if (!folderArg) {
-    console.error("--workspace-folder is required");
-    return 1;
-  }
+  if (!folderArg) throw new Error("--workspace-folder is required");
   const folder = resolve(folderArg);
-  const configPath = join(folder, ".devcontainer", "devcontainer.json");
+  const configDir = join(folder, ".devcontainer");
+  const configPath = join(configDir, "devcontainer.json");
   if (!existsSync(configPath)) {
-    console.error(`no devcontainer.json at ${configPath}`);
-    return 1;
+    throw new Error(`no devcontainer.json at ${configPath}`);
   }
   // devcontainer.json is JSONC; drop whole-line comments before parsing.
   const config = JSON.parse(
     readFileSync(configPath, "utf8").replace(/^\s*\/\/.*$/gm, ""),
   );
+  return { folder, configDir, config };
+}
+
+/** The merged Compose model of a config with dockerComposeFile. */
+function workspaceCompose({ configDir, config }) {
+  const files = [config.dockerComposeFile].flat();
+  const model = loadCompose({ files, profiles: [] }, configDir);
+  if (!model.services[config.service]) {
+    throw new Error(`no service "${config.service}" in the Compose files`);
+  }
+  return model;
+}
+
+/** The Dockerfile and context of a config that builds one, or undefined. */
+function dockerfileBuild({ configDir, config }) {
+  const file = config.build?.dockerfile ?? config.dockerFile;
+  if (file === undefined) return undefined;
+  const context = config.build?.context ?? config.context ?? ".";
+  return {
+    context: resolve(configDir, context),
+    dockerfile: resolve(configDir, file),
+  };
+}
+
+/** Builds, or tags, the image a devcontainer.json describes as `ref`. */
+function buildWorkspace(state, workspace, ref) {
+  const { config } = workspace;
+  if (config.dockerComposeFile) {
+    const model = workspaceCompose(workspace);
+    if (model.services[config.service].build) {
+      buildService(state, model, config.service, ref);
+    } else {
+      const base = ensureImage(state, serviceImage(model, config.service));
+      tagBuilt(state, ref, base.layers);
+    }
+    return;
+  }
+  const files = dockerfileBuild(workspace);
+  if (files) buildImage(state, ref, files.context, files.dockerfile);
+  else if (config.image) {
+    tagBuilt(state, ref, ensureImage(state, config.image).layers);
+  } else tagBuilt(state, ref, []);
+}
+
+/** The name the dev container CLI gives an image it builds without --image-name. */
+function defaultImageName(folder) {
+  return `vsc-${basename(folder).toLowerCase()}-${sha256(folder).slice(7, 19)}`;
+}
+
+function build(rest) {
+  const workspace = readWorkspace(rest);
+  const names = flagValues(rest, "--image-name");
+  if (names.length === 0) names.push(defaultImageName(workspace.folder));
+  const state = loadState();
+  for (const name of names) buildWorkspace(state, workspace, name);
+  saveState(state);
+  console.log(JSON.stringify({ outcome: "success", imageName: names }));
+  return 0;
+}
+
+/** The host port of each entry in appPort or a Compose service's ports. */
+function hostPorts(ports) {
+  return [ports ?? []]
+    .flat()
+    .map((port) => normalisePort(port))
+    .map((port) => Number(port.published ?? port.target));
+}
+
+/** Adds a new running container to the state. */
+function createContainer(state, fields) {
+  const container = {
+    id: randomBytes(6).toString("hex"),
+    running: true,
+    ...fields,
+  };
+  state.containers.push(container);
+  return container;
+}
+
+/** Starts the container called `name`, removing it instead when `remove` is true. */
+function reuseContainer(state, name, remove) {
+  const container = state.containers.find((c) => c.name === name);
+  if (!container) return undefined;
+  if (remove) {
+    state.containers = state.containers.filter((c) => c !== container);
+    return undefined;
+  }
+  container.running = true;
+  return container;
+}
+
+/**
+ * Creates, or starts, a container per Compose service and returns the dev
+ * container. As the dev container CLI does, an existing dev container means
+ * `--no-recreate`; without one, a service whose config or image changed is
+ * recreated, and the others are kept.
+ */
+function composeUp(state, workspace, remove) {
+  const { config } = workspace;
+  const model = workspaceCompose(workspace);
+  let main;
+  const mainName = `${model.name}-${config.service}-1`;
+  const noRecreate =
+    !remove && state.containers.some((c) => c.name === mainName);
+  for (const [key, service] of Object.entries(model.services)) {
+    const name = `${model.name}-${key}-1`;
+    const isMain = key === config.service;
+    const image = serviceImage(model, key);
+    // The dev container's own config isn't compared: weka removes it to recreate it.
+    const hashNow = () =>
+      sha256(
+        JSON.stringify(service),
+        JSON.stringify(state.images[imageKey(state, image)]?.layers ?? []),
+      );
+    const existing = state.containers.find((c) => c.name === name);
+    const stale =
+      !noRecreate && !isMain && existing && existing.hash !== hashNow();
+    let container = reuseContainer(state, name, (remove && isMain) || stale);
+    if (!container) {
+      if (image && imageKey(state, image) === undefined) {
+        if (service.build) buildService(state, model, key, image);
+        else pullImage(state, image);
+      }
+      container = createContainer(state, {
+        name,
+        labels: {
+          ...service.labels,
+          "com.docker.compose.project": model.name,
+          "com.docker.compose.service": key,
+        },
+        image,
+        ports: hostPorts(service.ports),
+        config,
+        hash: hashNow(),
+      });
+    }
+    if (isMain) main = container;
+  }
+  return main;
+}
+
+/** Creates, or starts, the single container of a config without Compose. */
+function singleUp(state, workspace, remove) {
+  const { folder, config } = workspace;
   const runArgs = Array.isArray(config.runArgs) ? config.runArgs : [];
   const name = flagValue(runArgs, "--name") ?? config.name ?? basename(folder);
-  const labels = {};
-  for (let i = 0; i < runArgs.length; i++) {
-    if (runArgs[i] !== "--label" || runArgs[i + 1] === undefined) continue;
-    const expr = runArgs[i + 1];
-    const eq = expr.indexOf("=");
-    if (eq < 0) labels[expr] = "";
-    else labels[expr.slice(0, eq)] = expr.slice(eq + 1);
-  }
+  const existing = reuseContainer(state, name, remove);
+  if (existing) return existing;
 
+  let image = config.image ?? "";
+  if (dockerfileBuild(workspace)) {
+    image = defaultImageName(folder);
+    buildWorkspace(state, workspace, image);
+  } else if (image) {
+    ensureImage(state, image);
+  }
+  return createContainer(state, {
+    name,
+    labels: keyValues(flagValues(runArgs, "--label")),
+    image,
+    ports: hostPorts(config.appPort),
+    config,
+  });
+}
+
+/** Creates, or starts, what the workspace's devcontainer.json describes. */
+function up(rest) {
+  const workspace = readWorkspace(rest);
+  const remove = rest.includes("--remove-existing-container");
   const state = loadState();
-  let container = state.containers.find((c) => c.name === name);
-  if (container && rest.includes("--remove-existing-container")) {
-    state.containers = state.containers.filter((c) => c !== container);
-    container = undefined;
-  }
-  if (container) {
-    container.running = true;
-  } else {
-    container = {
-      id: randomBytes(6).toString("hex"),
-      name,
-      labels,
-      running: true,
-    };
-    state.containers.push(container);
-  }
+  const before = new Set(state.containers.map((c) => c.id));
+  const container = workspace.config.dockerComposeFile
+    ? composeUp(state, workspace, remove)
+    : singleUp(state, workspace, remove);
   saveState(state);
+  // The real CLI runs it once per container, even when it fails.
+  if (
+    !before.has(container.id) &&
+    workspace.config.postCreateCommand === "exit 1"
+  ) {
+    console.log(
+      JSON.stringify({ outcome: "error", message: "postCreateCommand failed" }),
+    );
+    return 1;
+  }
   console.log(
     JSON.stringify({ outcome: "success", containerId: container.id }),
   );
@@ -243,4 +889,9 @@ if (!(tool in handlers)) {
   console.error(`unknown tool: ${tool}`);
   process.exit(2);
 }
-process.exitCode = handlers[tool](args[0], args.slice(1));
+try {
+  process.exitCode = handlers[tool](args[0], args.slice(1));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}

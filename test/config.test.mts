@@ -310,12 +310,13 @@ describe("devcontainer runArgs and containerEnv that weka owns", () => {
       ["--label=weka.repo=x"],
       ["-l", "weka.worktree=x"],
       ["-lweka.repo=x"],
+      ["--label", "weka.config=x"],
     ]) {
       const result = parseSection({ runArgs });
       assert.equal(result.ok, false, JSON.stringify(runArgs));
       assert.match(
         result.ok ? "" : result.errors.join("\n"),
-        /weka sets the weka\.repo and weka\.worktree labels itself/,
+        /weka sets the weka\.repo, weka\.worktree and weka\.config labels itself/,
       );
     }
   });

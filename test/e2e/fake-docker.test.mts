@@ -48,6 +48,14 @@ function workspace(config: string): string {
   return dir;
 }
 
+/** A config whose published port and label are both `port`. */
+const portConfig = (port: string): string =>
+  JSON.stringify({
+    image: "base",
+    appPort: [`${port}:80`],
+    runArgs: ["--name", "weka-test-keep", "--label", `port=${port}`],
+  });
+
 describe("fake docker and devcontainer", () => {
   it("records every call with its arguments and working directory", () => {
     const fake = makeFakeDocker();
@@ -143,6 +151,11 @@ describe("fake docker and devcontainer", () => {
           name: "weka-test-up",
           labels: { "weka.test": "yes" },
           running: true,
+          image: "",
+          ports: [],
+          config: {
+            runArgs: ["--name", "weka-test-up", "--label", "weka.test=yes"],
+          },
         },
       ]);
     } finally {
@@ -248,6 +261,295 @@ describe("fake docker and devcontainer", () => {
       );
     } finally {
       removeDir(ws);
+      fake.remove();
+    }
+  });
+
+  it("only starts an existing container, until asked to remove it", () => {
+    const fake = makeFakeDocker();
+    const ws = workspace(portConfig("3000"));
+    try {
+      const up = ["up", "--workspace-folder", "."];
+      assert.equal(run(fake, "devcontainer", up, { cwd: ws }).status, 0);
+      assert.ok(fake.state().images["base"], "up pulls a missing image");
+      assert.equal(run(fake, "docker", ["stop", "weka-test-keep"]).status, 0);
+
+      writeText(
+        join(ws, ".devcontainer", "devcontainer.json"),
+        portConfig("4000"),
+      );
+      assert.equal(run(fake, "devcontainer", up, { cwd: ws }).status, 0);
+      const [kept] = fake.state().containers;
+      assert.equal(kept?.running, true);
+      assert.equal(kept?.image, "base");
+      assert.deepEqual(kept?.ports, [3000]);
+      assert.deepEqual(kept?.labels, { port: "3000" });
+      assert.deepEqual(kept?.config["appPort"], ["3000:80"]);
+
+      const recreate = [...up, "--remove-existing-container"];
+      assert.equal(run(fake, "devcontainer", recreate, { cwd: ws }).status, 0);
+      const [recreated] = fake.state().containers;
+      assert.notEqual(recreated?.id, kept?.id);
+      assert.deepEqual(recreated?.ports, [4000]);
+    } finally {
+      removeDir(ws);
+      fake.remove();
+    }
+  });
+
+  it("prints JSON for docker ps and inspect", () => {
+    const fake = makeFakeDocker();
+    const ws = workspace(
+      '{"image": "base", "runArgs": ["--name", "weka-test-json", "--label", "a=1", "--label", "b=2"]}',
+    );
+    try {
+      assert.equal(
+        run(fake, "devcontainer", ["up", "--workspace-folder", ws]).status,
+        0,
+      );
+      assert.equal(run(fake, "docker", ["stop", "weka-test-json"]).status, 0);
+      const id = fake.state().containers[0]?.id;
+
+      const ps = run(fake, "docker", [
+        "ps",
+        "-a",
+        "--filter",
+        "label=a=1",
+        "--filter",
+        "label=b=2",
+        "--format",
+        "{{json .}}",
+      ]);
+      assert.deepEqual(JSON.parse(ps.stdout), {
+        ID: id,
+        Image: "base",
+        Labels: "a=1,b=2",
+        Names: "weka-test-json",
+        State: "exited",
+      });
+
+      const expected = [
+        {
+          Id: id,
+          Name: "/weka-test-json",
+          State: { Running: false, Status: "exited" },
+          Config: { Labels: { a: "1", b: "2" }, Image: "base" },
+        },
+      ];
+      for (const command of [["inspect"], ["container", "inspect"]]) {
+        const found = run(fake, "docker", [...command, "weka-test-json"]);
+        assert.equal(found.status, 0, found.stderr);
+        assert.deepEqual(JSON.parse(found.stdout), expected);
+        assert.equal(run(fake, "docker", [...command, "nope"]).status, 1);
+      }
+    } finally {
+      removeDir(ws);
+      fake.remove();
+    }
+  });
+
+  it("keeps a build's layers until its files change, under a new id each time", () => {
+    const fake = makeFakeDocker();
+    const ws = workspace(
+      '{"build": {"dockerfile": "Dockerfile", "context": ".."}}',
+    );
+    try {
+      writeText(join(ws, ".devcontainer", "Dockerfile"), "FROM base\n");
+      const build = (env?: NodeJS.ProcessEnv) => {
+        const args = [
+          "build",
+          "--workspace-folder",
+          ".",
+          "--image-name",
+          "built",
+        ];
+        const result = run(fake, "devcontainer", args, { cwd: ws, env });
+        assert.equal(result.status, 0, result.stderr);
+        const image = fake.state().images["built"];
+        assert.ok(image);
+        return image;
+      };
+      const pull = (env: NodeJS.ProcessEnv) => {
+        assert.equal(run(fake, "docker", ["pull", "base"], { env }).status, 0);
+        return fake.state().images["base"];
+      };
+      const newer = fake.env(process.env, { WEKA_FAKE_IMAGE_VERSION: "2" });
+
+      const first = build();
+      const cached = build(newer);
+      assert.deepEqual(cached.layers, first.layers);
+      assert.notEqual(cached.id, first.id);
+
+      const base = fake.state().images["base"];
+      assert.deepEqual(pull(fake.env()), base);
+      assert.notDeepEqual(pull(newer), base);
+      const rebased = build();
+      assert.notDeepEqual(rebased.layers, first.layers);
+
+      writeText(join(ws, "app.txt"), "changed\n");
+      assert.notDeepEqual(build().layers, rebased.layers);
+
+      const inspect = run(fake, "docker", ["image", "inspect", "built"]);
+      assert.equal(inspect.status, 0, inspect.stderr);
+      assert.match(inspect.stdout, /"Layers"/);
+
+      const missing = run(fake, "docker", ["image", "inspect", "nope"]);
+      assert.equal(missing.status, 1);
+      assert.match(missing.stderr, /No such image: nope/);
+    } finally {
+      removeDir(ws);
+      fake.remove();
+    }
+  });
+
+  it("merges Compose files and creates a container per service", () => {
+    const fake = makeFakeDocker();
+    const ws = workspace(
+      JSON.stringify({
+        dockerComposeFile: ["../compose.yml", "weka.compose.override.yml"],
+        service: "app",
+      }),
+    );
+    try {
+      writeText(
+        join(ws, "compose.yml"),
+        JSON.stringify({
+          services: {
+            app: { build: { context: "." } },
+            db: { image: "db", ports: ["5432:5432"] },
+          },
+        }),
+      );
+      writeText(join(ws, "Dockerfile"), "FROM base\n");
+      writeText(
+        join(ws, ".devcontainer", "weka.compose.override.yml"),
+        [
+          'name: "proj"',
+          "services:",
+          '  "app":',
+          "    labels:",
+          '      "weka.repo": "abc"',
+          "    ports:",
+          '      - "8080:80"',
+          "    volumes:",
+          '      - "C:\\\\a:/workspaces/a:cached"',
+          "",
+        ].join("\n"),
+      );
+      const files = [
+        "compose",
+        "-f",
+        "../compose.yml",
+        "-f",
+        "weka.compose.override.yml",
+      ];
+      const cwd = join(ws, ".devcontainer");
+
+      const config = run(
+        fake,
+        "docker",
+        [...files, "config", "--format", "json"],
+        { cwd },
+      );
+      assert.equal(config.status, 0, config.stderr);
+      const model: unknown = JSON.parse(config.stdout);
+      assert.partialDeepStrictEqual(model, {
+        name: "proj",
+        services: {
+          app: {
+            ports: [
+              {
+                mode: "ingress",
+                target: 80,
+                published: "8080",
+                protocol: "tcp",
+              },
+            ],
+          },
+        },
+      });
+
+      assert.equal(run(fake, "docker", [...files, "build"], { cwd }).status, 0);
+      assert.equal(
+        run(fake, "docker", [...files, "pull", "--ignore-buildable"], { cwd })
+          .status,
+        0,
+      );
+      assert.deepEqual(Object.keys(fake.state().images).toSorted(), [
+        "base",
+        "db",
+        "proj-app",
+      ]);
+
+      const up = run(fake, "devcontainer", ["up", "--workspace-folder", ws]);
+      assert.equal(up.status, 0, up.stderr);
+      assert.deepEqual(
+        fake
+          .state()
+          .containers.map((c) => [c.name, c.image, c.ports, c.labels]),
+        [
+          [
+            "proj-app-1",
+            "proj-app",
+            [8080],
+            {
+              "weka.repo": "abc",
+              "com.docker.compose.project": "proj",
+              "com.docker.compose.service": "app",
+            },
+          ],
+          [
+            "proj-db-1",
+            "db",
+            [5432],
+            {
+              "com.docker.compose.project": "proj",
+              "com.docker.compose.service": "db",
+            },
+          ],
+        ],
+      );
+    } finally {
+      removeDir(ws);
+      fake.remove();
+    }
+  });
+
+  it("fails compose config for a missing or unparsable file", () => {
+    const fake = makeFakeDocker();
+    const cwd = makeTempDir("weka-fake-cwd-");
+    try {
+      writeText(join(cwd, "bad.yml"), "services:\n  app: {}\n");
+      for (const [file, message] of [
+        ["nope.yml", /no such file or directory/],
+        ["bad.yml", /failed to parse/],
+      ] as const) {
+        const args = ["compose", "-f", file, "config", "--format", "json"];
+        const result = run(fake, "docker", args, { cwd });
+        assert.equal(result.status, 1, file);
+        assert.match(result.stderr, message);
+      }
+    } finally {
+      removeDir(cwd);
+      fake.remove();
+    }
+  });
+
+  it("matches multi-word commands in WEKA_FAKE_FAIL", () => {
+    const fake = makeFakeDocker();
+    try {
+      for (const [fail, args] of [
+        ["docker:compose build", ["compose", "-f", "x.yml", "build"]],
+        ["docker:image inspect", ["image", "inspect", "x"]],
+        ["docker:ps", ["ps", "-a"]],
+      ] as const) {
+        const env = fake.env(process.env, { WEKA_FAKE_FAIL: fail });
+        const result = run(fake, "docker", args, { env });
+        assert.equal(result.status, 1, fail);
+        assert.match(result.stderr, /fake failure/);
+        assert.equal(run(fake, "docker", ["info"], { env }).status, 0);
+      }
+    } finally {
       fake.remove();
     }
   });

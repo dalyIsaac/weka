@@ -5,7 +5,7 @@ Run `weka <command> --help` for a command's arguments and options.
 
 `<branch or name>` is a branch or worktree name.
 `weka new` and `weka rm` need it.
-`weka up`, `weka down`, `weka shell`, `weka exec`, `weka rebuild` and `weka code` default to the current worktree when it is left out.
+`weka up`, `weka down`, `weka shell`, `weka exec` and `weka code` default to the current worktree when it is left out.
 
 ```text
 weka
@@ -15,9 +15,9 @@ weka
 │
 │
 ├── Manage worktrees
-│   ├── new <branch or name>                Create a worktree from a branch, or from the default branch (container: #5)
-│   ├── ls                                  List worktrees (alias list; containers and forwarded ports: #5)
-│   ├── rm <branch or name>                 Remove a worktree (alias remove; container: #5)
+│   ├── new <branch or name>                Create a worktree from a branch, or from the default branch (container: #29)
+│   ├── ls                                  List worktrees (alias list; containers and forwarded ports: #29)
+│   ├── rm <branch or name>                 Remove a worktree (alias remove; container: #29)
 │   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes
 │   │   ├── --yes                           Don't ask for confirmation
 │   │   └── --delete-branch                 Also delete the branch
@@ -30,13 +30,15 @@ weka
 │       └── --force                         Remove worktrees that would be skipped as unsafe
 │
 │
-├── Use the dev container (not implemented yet)
-│   ├── up [<branch or name>]               Start the dev container
+├── Use the dev container
+│   ├── up [<branch or name>]               Start the worktree's dev container
+│   │   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
+│   │   └── --yes                           Don't ask before recreating a running container
+│   │
 │   ├── down [<branch or name>]             Stop the dev container
-│   ├── shell [<branch or name>]            Open a shell in the dev container
-│   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
-│   ├── rebuild [<branch or name>]          Rebuild the dev container
-│   └── code [<branch or name>]             Open the worktree in VS Code
+│   ├── shell [<branch or name>]            Open a shell in the dev container (not implemented yet: #29)
+│   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container (not implemented yet: #29)
+│   └── code [<branch or name>]             Open the worktree in VS Code (not implemented yet: #29)
 │
 │
 └── about [--laser]                         Print the weka logo and version
@@ -61,8 +63,8 @@ The worktree goes in the worktrees folder (`worktreesFolder` in `weka.json`, or 
 Its folder is the name with `/` and other unsafe characters replaced by `-`, so `feature/x` becomes `feature-x`.
 If another worktree already has that folder name, a six-character hash of the name is added, as in `feature-x-3f9a1c`.
 
-`weka new` prints the path, how the branch was found, and `Dev container: not created yet (tracked in #5)`.
-Dev containers arrive with [#5](https://github.com/dalyIsaac/weka/issues/5).
+`weka new` prints the path, how the branch was found, and how to start the dev container.
+It doesn't start the dev container itself yet ([#29](https://github.com/dalyIsaac/weka/issues/29)), so run `weka up`.
 
 ## ls
 
@@ -70,7 +72,8 @@ Dev containers arrive with [#5](https://github.com/dalyIsaac/weka/issues/5).
 The columns are NAME, BRANCH, PATH and CONTAINER.
 The primary clone is shown as `(primary)`, and a detached worktree's branch as `(detached)`.
 A `*` marks the worktree that contains the current folder.
-CONTAINER is `none` until [#5](https://github.com/dalyIsaac/weka/issues/5) adds dev containers.
+CONTAINER is `none` until [#29](https://github.com/dalyIsaac/weka/issues/29) adds container status.
+Forwarded ports aren't listed yet either ([#29](https://github.com/dalyIsaac/weka/issues/29)).
 
 ## rm
 
@@ -95,6 +98,9 @@ Answering anything but `y` or `yes` aborts.
 The branch is kept unless you pass `--delete-branch`.
 If the worktree is removed but its branch can't be deleted, `weka rm` says so and exits with a non-zero code.
 
+`weka rm` releases the worktree's host ports.
+It doesn't stop or remove the worktree's dev container yet ([#29](https://github.com/dalyIsaac/weka/issues/29)).
+
 ## prune
 
 `weka prune` removes worktrees whose branches are merged into the default branch, or whose upstream was deleted.
@@ -116,6 +122,126 @@ Each worktree it removes also has its branch deleted.
 Without `--force`, a worktree with any of that work is listed as skipped, with its reasons.
 The worktree the current folder is in is always skipped.
 When nothing is left to remove, prune prints `Nothing to prune`.
+
+Like `weka rm`, prune releases the host ports of the worktrees it removes.
+It doesn't stop or remove their containers yet ([#29](https://github.com/dalyIsaac/weka/issues/29)).
+
+## up
+
+`weka up [<branch or name>]` starts the dev container for a worktree.
+It defaults to the current worktree.
+weka runs dev containers only in worktrees, so `weka up` refuses the primary clone.
+
+`weka up` uses the target worktree's own `weka.json`.
+It needs a [`devcontainer` section](weka-json.md#devcontainer).
+
+weka knows a worktree's container and ports by its folder name.
+When two worktrees have folders with the same name, ignoring case, `weka up` and `weka down` refuse both.
+Rename one with `git worktree move`.
+`weka rm` and `weka prune` keep the ports while another worktree has the name.
+
+### initializeCommand
+
+`weka up` runs `initializeCommand` on your machine before it builds anything, because Compose or the build may need files that it creates.
+The dev container CLI then runs it again.
+The dev container spec allows it to run more than once, so write it so that running it twice is safe.
+A string runs in your shell, a list runs without one, and the entries of an object run one after another.
+Empty commands are skipped.
+`${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`, `${localEnv:NAME}` and `${localEnv:NAME:default}` are replaced.
+If it fails, `weka up` stops there.
+
+### Generated files
+
+`weka up` writes `.devcontainer/devcontainer.json` in the worktree, generated from the `devcontainer` section.
+For a Compose config, it also writes `.devcontainer/weka.compose.override.yml`.
+It overwrites hand edits to these files.
+It also refreshes the [schema copy](weka-json.md#json-schema).
+
+`weka up` refuses to run when either generated file is committed to git.
+Move its contents into the `devcontainer` section of `weka.json`, untrack it with `git rm --cached`, and add it to `.gitignore`.
+
+### Image and container
+
+`weka up` always builds the image, using Docker's build cache.
+An `image`, and the image of a Compose service without `build`, has nothing to build, and is pulled when it is missing.
+If it can't be pulled, `weka up` stops and leaves the old container alone.
+It recreates the container only when the image or the generated config changed, and it says why.
+Otherwise it starts the existing container, or says that it is already running.
+It runs `devcontainer up` either way, to make sure the container is ready.
+If that fails after creating or recreating the container, the container may be only partly set up.
+The next `weka up` then recreates it, so `postCreateCommand` runs again.
+The same happens when setup was interrupted.
+
+Recreating the container loses anything you installed by hand in it.
+It also runs `postCreateCommand` again.
+The worktree and named volumes are kept.
+
+In a Compose project, weka removes only the dev container.
+Compose then recreates the other services whose configuration or image changed, and keeps their volumes, including anonymous ones such as a database's data.
+The dev container's own anonymous volumes aren't carried over, so use named volumes for data you want to keep.
+When a config stops using Compose, weka stops the old services and doesn't remove them.
+
+If the container, or any other service of its project, is running and it needs recreating, `weka up` asks first.
+Pass `--yes` to skip the question.
+If you answer no, the container keeps running, and weka warns that it is out of date.
+
+Pass `--rebuild` to recreate the container even if nothing changed.
+It first runs `docker pull` for each `image` and for each base image in the `FROM` lines of your Dockerfiles.
+It works out variables in `FROM` from the `ARG` defaults before the first `FROM` and from the build args.
+A base image that it can't work out or pull gets a warning, and the build uses the local copy.
+
+### Ports
+
+Each port in `ports` gets a host port that stays the same for the worktree.
+When the container isn't running and another program is using one of its host ports, weka switches that port to a free one.
+It saves the new port, recreates the container and prints a warning with the change.
+The other ports stay the same.
+
+A Compose service that declares `ports` is rejected.
+Use the top-level `ports` section instead.
+
+### Git
+
+Git works inside the container, on Windows too.
+weka mounts the repository's git directory.
+It also mounts corrected copies of the worktree's `.git` and `gitdir` files.
+The copies are kept in the worktree's folder inside the repository's git directory.
+The originals are untouched.
+weka sets git's `safe.directory` through environment variables.
+
+Don't run `git worktree prune` inside a container.
+It can't see the other worktrees' folders, so it would remove their records from the repository.
+weka turns off automatic pruning in the container.
+
+On Windows, git's `core.autocrlf` setting checks files out with CRLF line endings, and git in the container then shows them as modified.
+To avoid that, set the line endings in `.gitattributes`, for example `* text=auto eol=lf`.
+
+### Compose
+
+For a Compose config, `workspaceFolder` can't contain `${...}` variables.
+weka gives each worktree its own Compose project name.
+It sets `COMPOSE_PROJECT_NAME` for this, so a value from your shell or a `.env` file is ignored.
+
+### Errors
+
+`weka up` exits with an error when:
+
+- Docker, or a Docker-compatible CLI that provides `docker`, is missing.
+- The dev container CLI is missing (`npm install --global @devcontainers/cli@0.93.0`).
+- The Docker engine isn't running.
+- A Compose config is used with Buildx 0.37.2 or later and Docker Compose older than 5.7.0.
+  The build then fails with `additional privileges requested`, so upgrade Docker Compose.
+- The worktree's path or the repository's git directory contains a comma, which Docker's mount syntax can't express.
+- No free host port is left for a port that needs one.
+
+## down
+
+`weka down [<branch or name>]` stops the dev container for a worktree.
+It defaults to the current worktree.
+For a Compose config, it stops all the project's containers, even if the dev container has been removed.
+
+`weka down` doesn't remove the container, and it doesn't release its host ports.
+So `weka up` starts the same container again.
 
 ## about
 
@@ -146,7 +272,7 @@ On a repository that is already set up it prints `already set up` and changes no
 
 It exits with an error when:
 
-- Any prerequisite is missing: `git`, Docker or a Docker-compatible CLI (such as Podman, which provides a `docker` command), Node.js 22.18.0 or later, or the dev container CLI (`npm install --global @devcontainers/cli`).
+- Any prerequisite is missing: `git`, Docker or a Docker-compatible CLI (such as Podman, which provides a `docker` command), Node.js 22.18.0 or later, or the dev container CLI (`npm install --global @devcontainers/cli@0.93.0`).
 - There is no URL and the current folder isn't in a git repository.
 - It is run from a linked worktree and its primary clone can't be found.
 - The clone target exists and isn't a git clone.

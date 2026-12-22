@@ -1,11 +1,5 @@
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,6 +9,7 @@ import {
   loadConfig,
   outdatedMessage,
 } from "./config.mts";
+import { canonicalPath } from "./paths.mts";
 import { checkPrerequisites, prerequisiteError } from "./prerequisites.mts";
 import { installSchema } from "./schema.mts";
 
@@ -103,15 +98,6 @@ function normalizeRemote(url: string): string {
   return trimmed;
 }
 
-/** A local path made absolute against `cwd` with symlinks resolved; case-folded on Windows and macOS. */
-function normalizeLocal(path: string, cwd: string): string {
-  const absolute = resolve(cwd, path.trim());
-  const real = existsSync(absolute) ? realpathSync.native(absolute) : absolute;
-  const caseInsensitive =
-    process.platform === "win32" || process.platform === "darwin";
-  return caseInsensitive ? real.toLowerCase() : real;
-}
-
 /**
  * The location of a clone's `origin`, as seen from the clone. A relative local
  * path (git allows `../x`) is relative to the clone's folder, not the cwd; a
@@ -130,12 +116,14 @@ export function originLocation(origin: string, cloneRoot: string): string {
  * real paths. https and ssh forms of one repository are different locations.
  */
 export function sameRepository(a: string, b: string, cwd: string): boolean {
+  const localKey = (path: string): string =>
+    `local\n${canonicalPath(resolve(cwd, path.trim()))}`;
   const key = (location: string): string => {
     const local = fileUrlPath(location.trim());
-    if (local !== undefined) return `local\n${normalizeLocal(local, cwd)}`;
+    if (local !== undefined) return localKey(local);
     return isRemote(location)
       ? `remote\n${normalizeRemote(location)}`
-      : `local\n${normalizeLocal(location, cwd)}`;
+      : localKey(location);
   };
   return key(a) === key(b);
 }

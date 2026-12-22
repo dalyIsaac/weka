@@ -21,7 +21,8 @@ const PORTS_MESSAGE =
 
 const NAME_MESSAGE =
   "weka names each worktree's container, so 'name' can't be set";
-const LABEL_MESSAGE = "weka sets the weka.repo and weka.worktree labels itself";
+const LABEL_MESSAGE =
+  "weka sets the weka.repo, weka.worktree and weka.config labels itself";
 const PORT_ENV_MESSAGE =
   "weka sets WEKA_PORT_<NAME> and WEKA_HOST_PORT_<NAME> from the top-level 'ports' section";
 
@@ -58,7 +59,7 @@ export const OWNED_RUN_ARGS: ReadonlyArray<{
     message: PORTS_MESSAGE,
   },
   {
-    patterns: [/^((-l|--label)=?)?weka\.(repo|worktree)(=|$)/],
+    patterns: [/^((-l|--label)=?)?weka\.(repo|worktree|config)(=|$)/],
     message: LABEL_MESSAGE,
   },
   {

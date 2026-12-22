@@ -1,6 +1,6 @@
 // A Claude Code Stop hook (see .claude/settings.json). Before Claude finishes,
-// it runs the type check, the linter and the quick tests, and sends Claude back
-// to fix them if any fail: errors go to stderr and the exit code is 2.
+// it runs the type check and the linter, and sends Claude back to fix them if
+// either fails: errors go to stderr and the exit code is 2.
 //
 // It stays out of the way:
 // - It does nothing when no code has changed since HEAD, or since the last
@@ -8,9 +8,8 @@
 //   that last passed.
 // - It blocks at most MAX_BLOCKS times in a row; after that Claude may finish
 //   and the count starts again.
-// - The whole run is kept under BUDGET_MS. The slow tests (the real-git update
-//   test and the end-to-end tests) are left to `npm test`. A step cut short by
-//   the budget is reported as a warning, not as a failure.
+// - The whole run is kept under BUDGET_MS. A step cut short by the budget is
+//   reported as a warning, not as a failure. The tests are left to CI.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -18,9 +17,7 @@ import {
   existsSync,
   openSync,
   readFileSync,
-  readdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,8 +50,6 @@ const CODE_PATHS = [
   "tsconfig.build.json",
   "schema.json",
 ];
-/** Too slow for a Stop hook; `npm test` runs them. */
-const SLOW_TESTS = new Set(["update.test.mts", "stop-checks.test.mts"]);
 
 interface State {
   blocks: number;
@@ -135,14 +130,6 @@ function readState(file: string): State {
     // First run.
   }
   return { blocks: 0 };
-}
-
-function quickTestFiles(): string[] {
-  if (!existsSync("test")) return [];
-  return readdirSync("test")
-    .filter((name) => name.endsWith(".test.mts") && !SLOW_TESTS.has(name))
-    .filter((name) => statSync(join("test", name)).isFile())
-    .map((name) => `test/${name}`);
 }
 
 /**
@@ -264,15 +251,6 @@ const steps: Step[] = [
   npmStep("typecheck", ["run", "typecheck"]),
   npmStep("lint", ["run", "lint"]),
 ];
-const tests = quickTestFiles();
-if (tests.length > 0) {
-  steps.push({
-    name: "quick tests",
-    command: process.execPath,
-    args: ["--test", ...tests],
-    shell: false,
-  });
-}
 
 const started = Date.now();
 const failures: string[] = [];
@@ -290,7 +268,7 @@ for (const step of steps) {
 
 const skippedNote =
   skipped.length > 0
-    ? `Not run because the ${BUDGET_MS / 1000}s budget ran out: ${skipped.join(", ")}. Run \`npm test\` to check them.`
+    ? `Not run because the ${BUDGET_MS / 1000}s budget ran out: ${skipped.join(", ")}. Run them with \`npm run <name>\`.`
     : "";
 
 if (failures.length === 0 && skipped.length > 0) {

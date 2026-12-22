@@ -313,50 +313,6 @@ function keepingImages(plan: Plan, { keepImages }: RemovalOptions): Plan {
     : plan;
 }
 
-/**
- * Asks whether to keep the branches and images that no option decided, and
- * returns the options with the answers. Enter gives what happens without
- * asking, and nothing is asked when nobody can answer.
- */
-function askWhatToKeep(
-  context: Context,
-  options: RemovalOptions,
-  branches: readonly (string | undefined)[],
-  plans: readonly Plan[],
-): RemovalOptions {
-  if (context.interactive !== true) return options;
-  const ask = context.confirm ?? confirmFromStdin;
-  const keep = (
-    one: string,
-    many: string,
-    names: readonly string[],
-    fallback: boolean,
-  ): boolean => {
-    if (names.length === 0) return fallback;
-    return ask(
-      names.length === 1
-        ? `Keep the ${one} ${names[0]}?`
-        : `${many}:\n${names.map((name) => `  ${name}\n`).join("")}Keep them?`,
-      fallback,
-    );
-  };
-  return {
-    ...options,
-    deleteBranch: !keep(
-      "branch",
-      "Branches",
-      branches.filter((branch) => branch !== undefined),
-      !options.deleteBranch,
-    ),
-    keepImages: keep(
-      "image",
-      "Images",
-      [...new Set(plans.flatMap((plan) => plan.resources?.images ?? []))],
-      options.keepImages,
-    ),
-  };
-}
-
 function planRemoval(
   primary: string,
   entry: Entry,
@@ -501,23 +457,99 @@ function runPlan(
 const KEPT =
   "The worktree was kept. Fix the problem and try again, or pass --force to remove the worktree and leave the rest behind.";
 
-/** What `weka rm` asks last: everything that goes, and whether to go on. */
-function removalQuestion(
-  entry: Entry,
-  { warnings, resources }: Plan,
-  { deleteBranch }: RemovalOptions,
-): string {
-  const branch =
-    deleteBranch && entry.branch !== undefined
-      ? ` and delete branch ${entry.branch}`
-      : "";
-  const also = resourceLines(resources, "  ");
-  return (
-    warningLines(warnings) +
-    (also === "" ? "" : `This also removes:\n${also}`) +
-    (resources !== undefined && losesData(resources) ? DATA_LOSS : "") +
-    `Remove worktree ${entry.path}${branch}?`
+/** A worktree to remove. `reason` is why `weka prune` picked it. */
+interface Removable {
+  entry: Entry;
+  plan: Plan;
+  reason?: PruneCandidate["reason"];
+}
+
+/** Lists worktrees with everything that Docker holds for them. */
+function plannedLines(removable: readonly Removable[]): string {
+  const lines = removable.map(
+    ({ entry, reason, plan }) =>
+      `  ${entry.name}${reason === undefined ? "" : ` (${reason})`}: ${entry.path}\n${resourceLines(plan.resources, "    ")}`,
   );
+  const dataLoss = removable.some(
+    ({ plan }) => plan.resources !== undefined && losesData(plan.resources),
+  );
+  return `${lines.join("")}${dataLoss ? DATA_LOSS : ""}`;
+}
+
+/** Joins things as in `a, b and c`. */
+function listed(things: readonly string[]): string {
+  const last = things.at(-1) ?? "";
+  return things.length < 2
+    ? last
+    : `${things.slice(0, -1).join(", ")} and ${last}`;
+}
+
+/** What the questions call the things to remove. Undefined when there are none. */
+function removalWords(removable: readonly Removable[]): {
+  worktrees: string;
+  branches: string | undefined;
+  images: string | undefined;
+} {
+  const single = removable.length === 1;
+  const images = removable.flatMap(({ plan }) => plan.resources?.images ?? []);
+  const hasBranch = removable.some(({ entry }) => entry.branch !== undefined);
+  const branches = single ? "its branch" : "their branches";
+  const owner = single ? "its" : "their";
+  return {
+    worktrees: single ? "the worktree" : `${removable.length} worktrees`,
+    branches: hasBranch ? branches : undefined,
+    images:
+      images.length === 0
+        ? undefined
+        : `${owner} image${images.length === 1 ? "" : "s"}`,
+  };
+}
+
+/**
+ * Lists the worktrees, then asks once for all of them whether to remove the
+ * branches, the images and the worktrees. Returns the options with the
+ * answers, or undefined when the worktrees must stay. The first two are asked
+ * only when someone can answer, and Enter gives what happens without asking.
+ */
+function askToRemove(
+  context: Context,
+  options: RemovalOptions,
+  removable: readonly Removable[],
+  extra: { before: string; after: string; branchDecided: boolean },
+): RemovalOptions | undefined {
+  const confirm = context.confirm ?? confirmFromStdin;
+  const words = removalWords(removable);
+  // Goes above the first question, whichever that is.
+  let list = `${extra.before}Worktree${removable.length === 1 ? "" : "s"} to remove:\n${plannedLines(removable)}${extra.after}`;
+  const ask = (things: string, fallback: boolean): boolean => {
+    const question = `${list}Remove ${things}?`;
+    list = "";
+    return confirm(question, fallback);
+  };
+  /** The answer for something optional, or `fallback` when it isn't asked. */
+  const choose = (
+    things: string | undefined,
+    fallback: boolean,
+    decided = false,
+  ): boolean =>
+    things === undefined || decided || context.interactive !== true
+      ? fallback
+      : ask(things, fallback);
+
+  const deleteBranch = choose(
+    words.branches,
+    options.deleteBranch,
+    extra.branchDecided,
+  );
+  const keepImages = !choose(words.images, !options.keepImages);
+  const things = [
+    words.worktrees,
+    deleteBranch ? words.branches : undefined,
+    keepImages ? undefined : words.images,
+  ].filter((thing) => thing !== undefined);
+  return ask(listed(things), false)
+    ? { ...options, deleteBranch, keepImages }
+    : undefined;
 }
 
 export async function removeWorktreeCommand(
@@ -573,17 +605,14 @@ export async function removeWorktreeCommand(
     }
 
     if (!yes) {
-      options = askWhatToKeep(
-        context,
-        options,
-        // --delete-branch already answers that.
-        options.deleteBranch ? [] : [entry.branch],
-        [plan],
-      );
+      const answers = askToRemove(context, options, [{ entry, plan }], {
+        before: warningLines(plan.warnings),
+        after: "",
+        branchDecided: options.deleteBranch,
+      });
+      if (answers === undefined) return fail("Aborted");
+      options = answers;
       plan = keepingImages(plan, options);
-      const ask = context.confirm ?? confirmFromStdin;
-      const question = removalQuestion(entry, plan, options);
-      if (!ask(question)) return fail("Aborted");
     }
 
     const latest = planAgain(repo, entry, options, plan);
@@ -625,27 +654,6 @@ export async function removeWorktreeCommand(
   } catch (error) {
     return fail(`weka rm: ${errorMessage(error)}`);
   }
-}
-
-type Removable = PruneCandidate & { plan: Plan };
-
-/** What `weka prune` lists for the worktrees it removes. */
-function plannedLines(removable: readonly Removable[]): string {
-  const lines = removable.map(
-    ({ entry, reason, plan }) =>
-      `  ${entry.name} (${reason}): ${entry.path}\n${resourceLines(plan.resources, "    ")}`,
-  );
-  const dataLoss = removable.some(
-    ({ plan }) => plan.resources !== undefined && losesData(plan.resources),
-  );
-  return `${lines.join("")}${dataLoss ? DATA_LOSS : ""}`;
-}
-
-function pruneQuestion(
-  count: number,
-  { deleteBranch }: RemovalOptions,
-): string {
-  return `Remove ${count} worktree${count === 1 ? "" : "s"} and ${deleteBranch ? "delete" : "keep"} their branches?`;
 }
 
 /** The line that says a pruned worktree's branch is still there, if it is. */
@@ -716,7 +724,7 @@ export async function pruneWorktrees(
       ({ entry, reasons }) =>
         `  ${entry.name} (${entry.path}): ${reasons.join(", ")}`,
     );
-    const skippedNote =
+    let skippedNote =
       skipped.length === 0
         ? ""
         : `Skipped:\n${skippedLines.join("\n")}\nPass --force to remove skipped worktrees anyway.\n`;
@@ -732,32 +740,32 @@ export async function pruneWorktrees(
       );
     }
 
-    stderr += blockedLines;
     if (removable.length === 0) {
       return {
         exitCode: blocked.length > 0 ? 1 : 0,
         stdout: `${blocked.length > 0 ? "" : "Nothing to prune.\n"}${skippedNote}`,
-        stderr,
+        stderr: `${stderr}${blockedLines}`,
       };
     }
 
-    if (!yes) {
-      options = askWhatToKeep(
-        context,
-        options,
-        removable.map(({ entry }) => entry.branch),
-        removable.map(({ plan }) => plan),
-      );
+    if (yes) {
+      stderr += `${blockedLines}${planWarnings}`;
+    } else {
+      const answers = askToRemove(context, options, removable, {
+        before: `${planWarnings}${blockedLines}`,
+        after: skippedNote,
+        branchDecided: false,
+      });
+      if (answers === undefined) {
+        return { exitCode: 1, stdout: "", stderr: `${stderr}Aborted\n` };
+      }
+      options = answers;
       removable = removable.map((c) => ({
         ...c,
-        plan: keepingImages(c.plan, options),
+        plan: keepingImages(c.plan, answers),
       }));
-      const ask = context.confirm ?? confirmFromStdin;
-      const question = `${planWarnings}This removes:\n${plannedLines(removable)}${pruneQuestion(removable.length, options)}`;
-      if (!ask(question))
-        return { exitCode: 1, stdout: "", stderr: `${stderr}Aborted\n` };
-    } else {
-      stderr += planWarnings;
+      // The list above the questions had them.
+      skippedNote = "";
     }
 
     let stdout = "";

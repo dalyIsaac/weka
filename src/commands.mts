@@ -186,7 +186,8 @@ export const COMMANDS: readonly Command[] = [
     flags: {
       "--force":
         "Remove it even with uncommitted, unpushed or unmerged work, or when its container can't be removed",
-      "--yes": "Remove without asking first",
+      "--yes":
+        "Ask nothing: remove the worktree with its containers, volumes and images, and keep the branch",
       "--delete-branch": "Also delete its branch (kept by default)",
       "--keep-images": "Keep the images that were built for it",
     },
@@ -207,7 +208,8 @@ export const COMMANDS: readonly Command[] = [
       "--at-default":
         "Also prune worktrees whose branch is at the default branch's tip",
       "--dry-run": "List what would be removed and skipped, and change nothing",
-      "--yes": "Remove without asking first",
+      "--yes":
+        "Ask nothing: remove the worktrees with their containers, volumes, images and branches",
       "--force":
         "Remove even with uncommitted, unpushed or unmerged work, or when a container can't be removed",
       "--keep-images": "Keep the images that were built for the worktrees",

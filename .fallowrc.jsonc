@@ -49,15 +49,15 @@
       {
         "files": ["src/worktree-commands.mts"],
         "functions": ["pruneWorktrees"],
-        "maxCyclomatic": 27,
-        "maxCognitive": 46,
+        "maxCyclomatic": 26,
+        "maxCognitive": 45,
         "reason": "To be simplified in #42",
       },
       {
         "files": ["src/worktree-commands.mts"],
         "functions": ["removeWorktreeCommand"],
-        "maxCyclomatic": 25,
-        "maxCognitive": 29,
+        "maxCyclomatic": 23,
+        "maxCognitive": 26,
         "reason": "To be simplified in #42",
       },
       {

@@ -35,7 +35,7 @@
     "test:coverage": "npm run build && node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.mts\"",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --type-aware --deny-warnings && oxfmt --check .",
-    "fallow": "fallow --fail-on-issues",
+    "fallow": "fallow --only dead-code,dupes --fail-on-issues && fallow health --complexity",
     "format": "oxfmt --write .",
     "pins:check": "node scripts/check-pins.mts",
     "prepack": "npm run build",

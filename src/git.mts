@@ -143,6 +143,18 @@ export function branchExists(repo: string, name: string): BranchLocation {
   return "none";
 }
 
+/**
+ * The full ref of the branch that a user calls `name`: a local one, or else
+ * origin's. `origin/<name>` means origin's. Undefined when there is none.
+ */
+export function branchRef(repo: string, name: string): string | undefined {
+  return [
+    `refs/heads/${name}`,
+    `refs/remotes/origin/${name}`,
+    ...(name.startsWith("origin/") ? [`refs/remotes/${name}`] : []),
+  ].find((ref) => refExists(repo, ref));
+}
+
 /** Fetches and prunes from origin. Succeeds without doing anything when there is no origin. */
 export function fetchPrune(repo: string): { ok: boolean; stderr: string } {
   if (!git(repo, ["remote", "get-url", "origin"]).ok) {
@@ -154,7 +166,8 @@ export function fetchPrune(repo: string): { ok: boolean; stderr: string } {
 
 /**
  * Adds a worktree at `path` for `branch`. `new` creates the branch from `base`
- * (default: defaultBranch(repo)), preferring `origin/<base>` when it exists.
+ * (default: defaultBranch(repo)), preferring `origin/<base>` when it exists, or
+ * from the ref `start` when it is given.
  */
 export function addWorktree(
   repo: string,
@@ -162,6 +175,7 @@ export function addWorktree(
   branch: string,
   mode: AddWorktreeMode,
   base?: string,
+  start?: string,
 ): { ok: boolean; stderr: string } {
   const target = resolve(repo, path);
   let args: string[];
@@ -178,10 +192,7 @@ export function addWorktree(
       `origin/${branch}`,
     ];
   } else {
-    const start = base ?? defaultBranch(repo);
-    const commit = refExists(repo, `refs/remotes/origin/${start}`)
-      ? `origin/${start}`
-      : start;
+    const commit = start ?? defaultRef(repo, base ?? defaultBranch(repo));
     args = ["worktree", "add", "--no-track", "-b", branch, target, commit];
   }
   const result = git(repo, args);

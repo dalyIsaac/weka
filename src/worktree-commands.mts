@@ -74,6 +74,7 @@ export async function newWorktree(
 ): Promise<RunResult> {
   const input = parsed.positionals[0];
   if (input === undefined) return fail("weka new needs a branch or name");
+  const from = parsed.values?.["--from"];
   try {
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
@@ -83,6 +84,7 @@ export async function newWorktree(
       repo.worktreesDir,
       input,
       repo.base,
+      from,
     );
     if (!created.ok) return fail(`weka new: ${created.error}`);
 
@@ -93,7 +95,7 @@ export async function newWorktree(
         ? "checked out the existing local branch"
         : how === "existing-remote"
           ? `tracked the existing remote branch origin/${branch}`
-          : `created from ${repo.base}`;
+          : `created from ${from ?? repo.base}`;
     const stdout = `Created worktree ${entry.path}\n  Branch ${branch}: ${origin}.\n`;
     let warnings = "";
     try {

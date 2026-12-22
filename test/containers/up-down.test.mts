@@ -491,12 +491,27 @@ describe(
       /** The Id of the image `weka up` builds to compare. */
       const imageId = (): string =>
         docker("image", "inspect", "--format", "{{.Id}}", fx.project);
+      /** What weka compares: the image's layers and configuration. */
+      const contents = (): string =>
+        docker(
+          "image",
+          "inspect",
+          "--format",
+          "{{json .RootFS.Layers}} {{json .Config}}",
+          fx.project,
+        );
 
       await fx.ok("up");
       const first = fx.container();
       const original = imageId();
+      const oldContents = contents();
 
-      assert.match((await fx.ok("up")).stdout, /already running/);
+      const again = await fx.ok("up");
+      assert.match(
+        again.stdout,
+        /already running/,
+        `${again.stderr}\nbefore: ${oldContents}\nafter: ${contents()}`,
+      );
       assert.equal(fx.container(), first);
       // Depends on the engine's image store, so it is reported, not asserted.
       t.diagnostic(

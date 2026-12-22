@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   addWorktree,
   branchExists,
+  branchRef,
   branchState,
   defaultBranch,
   defaultRef,
@@ -135,13 +136,15 @@ function folderNames(dir: string): string[] {
 /**
  * Creates a worktree for `input`. An existing local branch is checked out,
  * an existing remote branch is tracked, and otherwise a new branch is made
- * from `base` (default: defaultBranch(repo)).
+ * from `base` (default: defaultBranch(repo)). With `from`, the branch must be
+ * new, and is made from that branch.
  */
 export function createWorktree(
   repo: string,
   worktreesDir: string,
   input: string,
   base?: string,
+  from?: string,
 ): CreateResult {
   // Only an exact name is a clash. A slug equal to `input` is not: the new
   // worktree gets a hashed folder name instead (see pickSlug).
@@ -164,6 +167,22 @@ export function createWorktree(
       : location === "remote"
         ? "existing-remote"
         : "new";
+  let start: string | undefined;
+  if (from !== undefined) {
+    if (mode !== "new") {
+      return {
+        ok: false,
+        error: `the branch ${input} already exists, so it can't be created from ${from}. Leave out --from to use it as it is.`,
+      };
+    }
+    start = branchRef(repo, from);
+    if (start === undefined) {
+      return {
+        ok: false,
+        error: `there is no branch ${from} to create ${input} from. If it is new on origin, run 'git fetch' first.`,
+      };
+    }
+  }
   const branch = input;
   const path = join(worktreesDir, pickSlug(input, taken));
 
@@ -174,7 +193,7 @@ export function createWorktree(
     return { ok: false, error: `can't create ${worktreesDir}: ${reason}` };
   }
 
-  const added = addWorktree(repo, path, branch, mode, base);
+  const added = addWorktree(repo, path, branch, mode, base, start);
   if (!added.ok) {
     return { ok: false, error: added.stderr || "git worktree add failed" };
   }

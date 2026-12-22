@@ -172,6 +172,46 @@ describe("weka new with a dev container", () => {
     assert.equal(fx.fake.state().containers[0]?.running, true);
   });
 
+  it("creates the branch from the one that --from names", () => {
+    const fx = fixture();
+    const tip = (ref: string): string => git(fx.primary, ["rev-parse", ref]);
+    const commit = (message: string): void => {
+      git(fx.primary, ["commit", "-q", "--allow-empty", "-m", message]);
+    };
+    git(fx.primary, ["switch", "-q", "-c", "feature"]);
+    commit("Pushed");
+    git(fx.primary, ["push", "-q", "origin", "feature"]);
+    git(fx.primary, ["branch", "remote-only"]);
+    git(fx.primary, ["push", "-q", "origin", "remote-only"]);
+    git(fx.primary, ["branch", "-D", "remote-only"]);
+    commit("Local");
+    git(fx.primary, ["switch", "-q", "main"]);
+
+    const made = fx.ok("new", "a", "--from", "feature");
+    assert.match(made.stdout, /Branch a: created from feature\./);
+    assert.equal(tip("a"), tip("feature"));
+    fx.ok("new", "b", "--from=origin/feature");
+    assert.equal(tip("b"), tip("origin/feature"));
+    assert.notEqual(tip("b"), tip("feature"));
+    fx.ok("new", "c", "--from", "remote-only");
+    assert.equal(tip("c"), tip("origin/remote-only"));
+
+    for (const [args, pattern] of [
+      [["d", "--from", "nope"], /there is no branch nope/],
+      [["feature", "--from", "main"], /feature already exists/],
+      [["remote-only", "--from", "main"], /remote-only already exists/],
+      [["d", "--from"], /--from needs a value: --from <branch>/],
+      [["d", "--from="], /--from needs a value/],
+      [["--from", "--help-me", "d"], /--from needs a value/],
+    ] as const) {
+      const refused = fx.weka(["new", ...args]);
+      assert.equal(refused.status, 1, args.join(" "));
+      assert.match(refused.stderr, pattern);
+    }
+    assert.ok(!existsSync(fx.path("d")));
+    assert.equal(git(fx.primary, ["branch", "--list", "d"]), "");
+  });
+
   it("keeps the worktree when the container can't start", () => {
     const noSection = fixture({ "weka.json": { minimumVersion: "0.1.0" } });
     const missing = noSection.weka(["new", "a"]);

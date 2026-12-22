@@ -47,7 +47,7 @@ weka
 │
 │
 ├── completion <shell>                      Print a script that adds tab completion to bash, zsh, fish or PowerShell
-└── about [--laser]                         Print the weka logo and version
+└── about [--laser]                         Print the weka logo, version and install location
 ```
 
 ## `weka new <branch or name>`

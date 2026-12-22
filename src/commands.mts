@@ -1,5 +1,6 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   CONFIG_FILE,
@@ -85,6 +86,12 @@ export interface Command {
   candidates?: "branches" | "other-worktrees" | readonly string[];
   handler: (parsed: Parsed, context: Context) => RunResult | Promise<RunResult>;
 }
+
+/** The folder of the running weka package, with symlinks such as npm link's resolved. */
+const INSTALL_DIR = fileURLToPath(new URL("..", import.meta.url)).replace(
+  /[\\/]$/,
+  "",
+);
 
 /** An optional argument: the command defaults to the current worktree. */
 const BRANCH = "[<branch or name>]";
@@ -243,14 +250,14 @@ export const COMMANDS: readonly Command[] = [
     name: "about",
     aliases: [],
     args: "[--laser]",
-    summary: "Print the weka logo and version",
+    summary: "Print the weka logo, version and install location",
     maxPositionals: 0,
     flags: { "--laser": "Give the weka laser eyes" },
     passthrough: false,
     refreshesSchema: false,
     handler: (parsed, context) => ({
       exitCode: 0,
-      stdout: `${logo(context.color, parsed.flags.includes("--laser"))}\nweka ${context.version}\n`,
+      stdout: `${logo(context.color, parsed.flags.includes("--laser"))}\nweka ${context.version}\nInstalled in ${INSTALL_DIR}\n`,
       stderr: "",
     }),
   },

@@ -32,7 +32,7 @@ This creates `weka.json` and a local copy of its schema, and sets up editors to 
 | Command                    | What it does                                                      |
 | -------------------------- | ----------------------------------------------------------------- |
 | `init`                     | Create `weka.json` and the schema copy                            |
-| `about`                    | Print the logo and version                                        |
+| `about`                    | Print the logo, version and install location                      |
 | `setup`                    | Clone or adopt the primary clone and create its worktrees folder  |
 | `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees and their dev containers |
 | `up`, `down`               | Start and stop a worktree's dev container                         |

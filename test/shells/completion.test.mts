@@ -18,6 +18,8 @@ import { after, before, describe, it } from "node:test";
 import { z } from "zod";
 
 import { exec } from "../../src/exec.mts";
+import type { Completable } from "../../src/completion.mts";
+import { findCommand } from "../../src/commands.mts";
 import { completionCommand } from "../../src/completion-scripts.mts";
 import {
   REPO_ROOT,
@@ -126,11 +128,23 @@ const HOSTILE: Readonly<Record<string, string>> = {
   "other letters": "ünïcode-ветка",
 };
 const REMOTE_BRANCH = "remote/only";
-/** A folder name. Branches can't have spaces or colons. */
-const DETACHED = "folder: with spaces";
-const BRANCHES = ["feature/login", "feature/logout", "topic/only"].concat(
-  Object.values(HOSTILE),
-);
+/** Folder names. Branches can't have spaces, colons or tildes. */
+const DETACHED = ["folder: with spaces", "tilde=~"] as const;
+/** A branch with a scope, as Dependabot makes them. bash treats the "@" as a word break. */
+const SCOPED = "solo/@only/pkg";
+/** Two names with the same start, in letters that bash's printf %q would encode. */
+const AMBIGUOUS = ["éa-1", "éa-2"];
+/** Names that end in the quote that they are typed in. */
+const ENDS_IN_QUOTE = {
+  "'": `endsingle'$(${PWNED})'`,
+  '"': `enddouble"$(${PWNED})"`,
+} as const;
+const BRANCHES = [
+  "feature/login",
+  "feature/logout",
+  "topic/only",
+  SCOPED,
+].concat(AMBIGUOUS, Object.values(HOSTILE), Object.values(ENDS_IN_QUOTE));
 
 const container = (stage: Stage): string => `${token}-${stage}`;
 
@@ -221,6 +235,24 @@ function completes(line: string, ...expected: string[]): Step {
   };
 }
 
+/** `weka new --from <branch>`, for the commands that have such an option. */
+function valueSteps(): Step[] {
+  const command: Completable | undefined = findCommand("new");
+  if (command?.valueFlags?.["--from"] === undefined) return [];
+  const name = HOSTILE["a command substitution"] ?? "";
+  return [
+    completes("weka new x --from to", "new", "x", "--from", "topic/only"),
+    completes("weka new x --from=to", "new", "x", "--from=topic/only"),
+    completes("weka new x --from=cmd", "new", "x", `--from=${name}`),
+    completes(
+      "weka new --from origin/rem",
+      "new",
+      "--from",
+      `origin/${REMOTE_BRANCH}`,
+    ),
+  ];
+}
+
 function stepsFor(sh: Shell): Step[] {
   const substitution = HOSTILE["a command substitution"] ?? "";
   const suffix = " --force";
@@ -230,17 +262,31 @@ function stepsFor(sh: Shell): Step[] {
     completes("weka rm --del", "rm", "--delete-branch"),
     // An option that was given isn't offered again.
     completes("weka prune --all --a", "prune", "--all", "--at-default"),
-    completes("weka up t", "up", "topic/only"),
+    completes("weka up to", "up", "topic/only"),
     completes("weka up topic/o", "up", "topic/only"),
     completes("weka new remote/", "new", REMOTE_BRANCH),
-    completes("weka rm fold", "rm", DETACHED),
+    completes("weka rm fold", "rm", DETACHED[0]),
+    completes("weka rm til", "rm", DETACHED[1]),
+    completes("weka rm at@", "rm", "at@x"),
+    completes("weka rm solo/@on", "rm", SCOPED),
+    completes("weka rm 'endsingle", "rm", ENDS_IN_QUOTE["'"]),
+    completes('weka rm "enddouble', "rm", ENDS_IN_QUOTE['"']),
+    {
+      name: "completes the part that several names share",
+      keys: ["text:weka rm éa", "Tab", "text:1", "Enter"],
+      expected: ["rm", "éa-1"],
+    },
     {
       name: "shows the choices when there are several",
-      keys: ["text:weka rm feature/", "Tab", "Tab"],
+      // zsh and fish list them on the first Tab, and choose one on the second.
+      keys: ["text:weka rm feature/log", "Tab"].concat(
+        ["zsh", "fish"].includes(sh.completion) ? [] : ["Tab"],
+      ),
       expected: {
-        until: "feature/logout",
+        // fish shortens them to "…ature/logout".
+        until: "ature/logout",
         check(screen) {
-          assert.match(screen, /feature\/login/);
+          assert.match(screen, /ature\/login/);
           assert.doesNotMatch(screen, /README|weka\.json/);
         },
       },
@@ -271,6 +317,7 @@ function stepsFor(sh: Shell): Step[] {
     completes("weka rm 'cmd", "rm", substitution),
     completes('weka rm "cmd', "rm", substitution),
     completes("weka rm 'cmd$(", "rm", substitution),
+    ...valueSteps(),
   ];
 }
 
@@ -328,7 +375,7 @@ describe(
           );
           await inside(stage, 'sh /opt/test/repo.sh "$@"', BRANCHES, {
             REMOTE_BRANCH,
-            DETACHED,
+            DETACHED: DETACHED.join("\n"),
           });
           await Promise.all(
             SHELLS.filter((sh) => sh.stage === stage).map((sh) => drive(sh)),

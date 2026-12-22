@@ -4,10 +4,26 @@
 #
 #   eval "$(weka completion bash)"
 
+# Sets $reply to "$1" with a backslash before each character that is special in
+# bash. Not with printf %q: it writes $'...' for other letters, which breaks when
+# only the part that several names share is inserted, and bash 3.2 leaves out "~".
+_weka_escape() {
+  reply=$1
+  case $1 in *[\ \\\'\"\`\$\&\|\;\<\>\(\)\{\}\[\]\*\?\!\#\~\^]*) ;; *) return ;; esac
+  local i char
+  reply=
+  for ((i = 0; i < ${#1}; i++)); do
+    char=${1:i:1}
+    case $char in [\ \\\'\"\`\$\&\|\;\<\>\(\)\{\}\[\]\*\?\!\#\~\^]) reply+=\\ ;; esac
+    reply+=$char
+  done
+}
+
 _weka() {
   # Splits the line up to the cursor into words, without their quotes. COMP_WORDS
   # is no use: it is also split at ":" and "=", and keeps the quotes.
   # "start" is where the part that readline replaces begins in the last word.
+  local IFS=$' \t\n'
   local line=$COMP_LINE quote= word= char next i start=0 inside=
   if [ "$COMP_POINT" -lt "${#line}" ]; then line=${line:0:COMP_POINT}; fi
   local words
@@ -42,7 +58,13 @@ _weka() {
       \\) word+=$next i=$((i + 1)) ;;
       *)
         word+=$char
-        case $COMP_WORDBREAKS in *"$char"*) start=${#word} ;; esac
+        case $COMP_WORDBREAKS in
+          *"$char"*)
+            start=${#word}
+            # readline keeps an "@" in the part that it replaces.
+            if [ "$char" = "@" ]; then start=$((start - 1)); fi
+            ;;
+        esac
         ;;
     esac
     inside=1
@@ -50,7 +72,7 @@ _weka() {
   words+=("$word")
 
   COMPREPLY=()
-  local output candidate
+  local output candidate reply
   output=$(weka __complete "${words[@]:1}" 2>/dev/null)
   while IFS= read -r candidate; do
     if [ -z "$candidate" ]; then continue; fi
@@ -65,8 +87,15 @@ _weka() {
         candidate=${candidate//\$/\\\$}
         candidate=${candidate//\`/\\\`}
         ;;
-      *) if [ -n "$candidate" ]; then printf -v candidate %q "$candidate"; fi ;;
+      *)
+        _weka_escape "$candidate"
+        candidate=$reply
+        ;;
     esac
+    # readline doesn't close the quotes when the text already ends in one.
+    if [ -n "$quote" ] && [ "${candidate%"$quote"}" != "$candidate" ]; then
+      candidate+=$quote
+    fi
     COMPREPLY+=("$candidate")
   done <<<"$output"
 }

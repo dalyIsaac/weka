@@ -37,8 +37,11 @@ function press(key) {
 
 /** An empty command line, with nothing left of the last one. */
 async function freshPrompt() {
-  tmux("send-keys", "-t", id, "C-c");
-  await sleep(300);
+  // The first one can close a list of choices and leave the line.
+  for (let n = 0; n < 2; n++) {
+    tmux("send-keys", "-t", id, "C-c");
+    await sleep(300);
+  }
   tmux("send-keys", "-t", id, "-R", "C-l");
   tmux("clear-history", "-t", id);
   await sleep(300);

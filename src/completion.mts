@@ -6,6 +6,15 @@ import { resolveName } from "./names.mts";
 
 import type { Command } from "./commands.mts";
 
+/** The parts of a command that completion reads. */
+export type Completable = Pick<
+  Command,
+  "name" | "aliases" | "args" | "maxPositionals" | "flags" | "candidates"
+> & {
+  /** Options that take a value, as `--from <branch>` or `--from=<branch>`. `value` names the kind of value. */
+  valueFlags?: Readonly<Record<string, { value: string }>>;
+};
+
 /** The hidden command that the shell scripts call. It isn't in COMMANDS, so help doesn't list it. */
 export const COMPLETE_COMMAND = "__complete";
 
@@ -19,15 +28,17 @@ export interface Names {
   worktrees(): { name: string; slug: string; current: boolean }[];
   /** The branches, local or on origin, that `weka new` can make a worktree for. */
   branches(): string[];
+  /** Every branch, local or on origin. Those on origin are also there as `origin/<name>`. */
+  startPoints(): string[];
 }
 
 /**
  * Whether a candidate can be offered. A name that starts with a dash would be
  * read as an option. A control character could break the line-based output or
- * send an escape code to the terminal.
+ * send an escape code to the terminal. U+FFFD stands for bytes that are lost.
  */
 function isUsable(name: string): boolean {
-  return name !== "" && !/^-|[\p{Cc}\p{Zl}\p{Zp}]/u.test(name);
+  return name !== "" && !/^-|[\p{Cc}\p{Zl}\p{Zp}\uFFFD]/u.test(name);
 }
 
 function worktreeNames(
@@ -48,7 +59,7 @@ function worktreeNames(
 }
 
 function positionalCandidates(
-  command: Command,
+  command: Completable,
   prefix: string,
   names: Names,
 ): readonly string[] {
@@ -61,13 +72,51 @@ function positionalCandidates(
   }).filter(isUsable);
 }
 
+/** What the words before the one being typed mean. */
+interface Given {
+  positionals: number;
+  options: string[];
+  /** The option whose value comes next. */
+  awaiting: string | undefined;
+}
+
+function readGiven(command: Completable, words: readonly string[]): Given {
+  const valueFlags = command.valueFlags ?? {};
+  const given: Given = { positionals: 0, options: [], awaiting: undefined };
+  for (const word of words) {
+    if (given.awaiting !== undefined) {
+      given.awaiting = undefined;
+    } else if (word === "-" || !word.startsWith("-")) {
+      // As parseArguments counts them.
+      given.positionals++;
+    } else {
+      const option = word.replace(/=.*$/s, "");
+      given.options.push(option);
+      if (option === word && Object.hasOwn(valueFlags, option)) {
+        given.awaiting = option;
+      }
+    }
+  }
+  return given;
+}
+
+/** The values for an option. Only branches can be completed. */
+function valueCandidates(
+  command: Completable,
+  option: string,
+  names: Names,
+): string[] {
+  const value = command.valueFlags?.[option]?.value ?? "";
+  return value.includes("branch") ? names.startPoints().filter(isUsable) : [];
+}
+
 /**
  * What can replace the last of `words`, the word being typed. `words` are those
  * after `weka`, up to the cursor.
  */
 export function complete(
   words: readonly string[],
-  commands: readonly Command[],
+  commands: readonly Completable[],
   names: Names,
 ): string[] {
   const prefix = words.at(-1) ?? "";
@@ -75,7 +124,7 @@ export function complete(
   const matching = (candidates: readonly string[]): string[] =>
     [...new Set(candidates)].filter((c) => c.startsWith(prefix)).toSorted();
 
-  const [name, ...given] = before;
+  const [name, ...rest] = before;
   if (name === undefined) {
     return matching(
       prefix.startsWith("-")
@@ -87,18 +136,30 @@ export function complete(
     (c) => c.name === name || c.aliases.includes(name),
   );
   // After `--` comes a command of the user's own.
-  if (command === undefined || given.includes("--")) return [];
+  if (command === undefined || rest.includes("--")) return [];
 
-  if (prefix.startsWith("-")) {
-    const help = HELP_OPTIONS.some((option) => given.includes(option));
-    const own = Object.keys(command.flags).filter((f) => !given.includes(f));
-    return matching([...own, ...(help ? [] : HELP_OPTIONS)]);
+  const given = readGiven(command, rest);
+  if (given.awaiting !== undefined) {
+    return matching(valueCandidates(command, given.awaiting, names));
   }
-  // As parseArguments counts them.
-  const positionals = given.filter((w) => w === "-" || !w.startsWith("-"));
-  if (positionals.length >= command.maxPositionals) return [];
+
+  const [, option] = /^(--?[^=]+)=/.exec(prefix) ?? [];
+  if (option !== undefined) {
+    if (!Object.hasOwn(command.valueFlags ?? {}, option)) return [];
+    const values = valueCandidates(command, option, names);
+    return matching(values.map((value) => `${option}=${value}`));
+  }
+  if (prefix.startsWith("-")) {
+    const own = Object.keys({ ...command.flags, ...command.valueFlags });
+    const help = HELP_OPTIONS.some((o) => given.options.includes(o));
+    return matching([
+      ...own.filter((o) => !given.options.includes(o)),
+      ...(help ? [] : HELP_OPTIONS),
+    ]);
+  }
+  if (given.positionals >= command.maxPositionals) return [];
   // A list of choices, or a branch, is only for the first argument.
-  if (positionals.length > 0) return [];
+  if (given.positionals > 0) return [];
   return matching(positionalCandidates(command, prefix, names));
 }
 
@@ -111,6 +172,24 @@ export function repositoryNames(cwd: string): Names {
   let listed: ReturnType<typeof listWorktrees> | undefined;
   const infos = (): ReturnType<typeof listWorktrees> =>
     (listed ??= listWorktrees(cwd));
+  /** The full names of the branches, local and on origin. */
+  const refs = (): string[] => {
+    // exec, because a large repository has more branches than git() can return.
+    const result = exec(
+      "git",
+      [
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads/",
+        "refs/remotes/origin/",
+      ],
+      { cwd },
+    );
+    if (!result.ok || result.stdout === "") return [];
+    return result.stdout
+      .split(/\r?\n/)
+      .filter((ref) => ref !== "refs/remotes/origin/HEAD");
+  };
   return {
     worktrees() {
       const linked = infos().slice(1);
@@ -124,23 +203,17 @@ export function repositoryNames(cwd: string): Names {
     },
     branches() {
       const used = new Set(infos().map(nameOf));
-      // exec, because a large repository has more branches than git() can return.
-      const refs = exec(
-        "git",
-        [
-          "for-each-ref",
-          "--format=%(refname)",
-          "refs/heads/",
-          "refs/remotes/origin/",
-        ],
-        { cwd },
-      );
-      if (!refs.ok) return [];
-      return refs.stdout
-        .split(/\r?\n/)
-        .filter((ref) => ref !== "refs/remotes/origin/HEAD")
+      return refs()
         .map((ref) => ref.replace(/^refs\/(heads|remotes\/origin)\//, ""))
         .filter((branch) => !used.has(branch));
+    },
+    startPoints() {
+      return refs().flatMap((ref) => {
+        const local = ref.replace(/^refs\/heads\//, "");
+        if (local !== ref) return [local];
+        const branch = ref.replace(/^refs\/remotes\/origin\//, "");
+        return [branch, `origin/${branch}`];
+      });
     },
   };
 }
@@ -176,8 +249,8 @@ function decodeWords(argument: string): string[] | undefined {
  */
 export function completeOutput(
   args: readonly string[],
-  commands: readonly Command[],
-  cwd: string,
+  commands: readonly Completable[],
+  cwd?: string,
 ): string {
   const encoded =
     args[0] === "--base64" && args.length === 2
@@ -185,7 +258,11 @@ export function completeOutput(
       : undefined;
   let text = "";
   try {
-    text = complete(encoded ?? args, commands, repositoryNames(cwd))
+    text = complete(
+      encoded ?? args,
+      commands,
+      repositoryNames(cwd ?? process.cwd()),
+    )
       .map((candidate) => `${candidate}\n`)
       .join("");
   } catch {

@@ -19,5 +19,8 @@ for branch in "$@"; do
   n=$((n + 1))
   git worktree add -q -b "$branch" ~/repo.worktrees/$n
 done
-# A detached worktree goes by its folder name, which can have characters that a branch can't.
-git worktree add -q --detach ~/repo.worktrees/"$DETACHED"
+# A detached worktree goes by its folder name, which can have characters that a
+# branch can't. $DETACHED has one name on each line.
+printf '%s\n' "$DETACHED" | while IFS= read -r name; do
+  git worktree add -q --detach ~/repo.worktrees/"$name"
+done

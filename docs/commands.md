@@ -272,3 +272,5 @@ weka completion powershell | Out-String | Invoke-Expression
 ```
 
 It works in Windows PowerShell 5.1 and in PowerShell 7.
+Names that PowerShell can't pass on unchanged aren't completed.
+Those are names with a `"` in Windows PowerShell, and with characters such as `&` or `%` when you run `weka.cmd`.

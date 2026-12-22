@@ -248,6 +248,9 @@ try 'weka prun'
 try 'weka up feature/o'
 try 'weka up feature/o --x' 17
 try 'weka rm host'
+IFS=:
+try 'weka up feature/o'
+unset IFS
 complete -p weka
 `,
     );
@@ -258,6 +261,7 @@ complete -p weka
         "feature/one",
         "feature/one",
         HOSTILE,
+        "feature/one",
         "complete -o default -F _weka weka",
       ].join("\n"),
     );
@@ -321,6 +325,9 @@ Try-Complete 'weka rm host'
 Try-Complete "weka rm 'host"
 Try-Complete 'weka rm "host'
 Try-Complete 'weka.cmd prun'
+Try-Complete ('weka rm ' + [char]0x2018 + 'host')
+# weka.cmd would run what follows the &.
+@((TabExpansion2 'weka.cmd rm host' 16).CompletionMatches).Count
 $LASTEXITCODE
 `,
       );
@@ -335,6 +342,8 @@ $LASTEXITCODE
         `weka rm ${quoted}`,
         `weka rm ${quoted}`,
         "weka.cmd prune",
+        `weka rm ${quoted}`,
+        "0",
         "7",
       ]);
     });

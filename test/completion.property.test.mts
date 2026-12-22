@@ -6,7 +6,12 @@ import { after, before, describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { complete, completeOutput, type Names } from "../src/completion.mts";
+import {
+  complete,
+  completeOutput,
+  type Completable,
+  type Names,
+} from "../src/completion.mts";
 import { SHELLS } from "../src/completion-scripts.mts";
 import { COMMANDS } from "../src/commands.mts";
 import { run } from "../src/index.mts";
@@ -54,6 +59,7 @@ function namesOf(repo: Repo): Names {
   return {
     worktrees: () => repo.worktrees,
     branches: () => repo.branches,
+    startPoints: () => repo.branches,
   };
 }
 
@@ -168,6 +174,60 @@ describe("complete()", () => {
         assert.deepEqual(candidates, [...new Set(expected)].toSorted());
       },
       { testCases: 300 },
+    );
+  });
+
+  it("completes the value of an option, in both forms, and doesn't count it as an argument", () => {
+    const command: Completable = {
+      name: "make",
+      aliases: [],
+      args: "<branch or name>",
+      maxPositionals: 1,
+      flags: { "--yes": "" },
+      valueFlags: {
+        "--from": { value: "<branch>" },
+        "--size": { value: "<number>" },
+      },
+    };
+    hegel.test(
+      (tc) => {
+        const branches = tc.draw(
+          gs.arrays(branchName(), { minSize: 1, maxSize: 5 }),
+        );
+        const names = namesOf({
+          worktrees: [{ name: "wt", slug: "wt", current: false }],
+          branches,
+        });
+        const at = (...words: string[]): string[] =>
+          complete(["make", ...words], [command], names);
+        const chosen = tc.draw(gs.sampledFrom(branches));
+        const length = tc.draw(
+          gs.integers({ minValue: 0, maxValue: chosen.length }),
+        );
+        const typed = chosen.slice(0, length);
+        const earlier = tc.draw(gs.booleans()) ? ["name"] : [];
+
+        const values = [...new Set(branches)]
+          .filter((name) => name.startsWith(typed))
+          .toSorted();
+        assert.deepEqual(at(...earlier, "--from", typed), values);
+        assert.deepEqual(
+          at(...earlier, `--from=${typed}`),
+          values.map((value) => `--from=${value}`),
+        );
+        // A kind of value that weka knows no candidates for.
+        assert.deepEqual(at("--size", ""), []);
+        assert.deepEqual(at("--size="), []);
+        assert.deepEqual(at("--yes="), []);
+
+        for (const given of [["--from", chosen], [`--from=${chosen}`]]) {
+          assert.deepEqual(at(...given, ""), ["wt"]);
+          assert.deepEqual(at(...given, "name", ""), []);
+          assert.deepEqual(at(...given, "--"), ["--help", "--size", "--yes"]);
+        }
+        assert.deepEqual(at("--"), ["--from", "--help", "--size", "--yes"]);
+      },
+      { testCases: 100 },
     );
   });
 

@@ -46,10 +46,9 @@ export async function run(
   }
 
   if (first === COMPLETE_COMMAND) {
-    const cwd = options.cwd ?? process.cwd();
     return {
       exitCode: 0,
-      stdout: completeOutput(rest, COMMANDS, cwd),
+      stdout: completeOutput(rest, COMMANDS, options.cwd),
       stderr: "",
     };
   }

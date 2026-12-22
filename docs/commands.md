@@ -46,7 +46,8 @@ weka
 │   └── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
 │
 │
-└── about [--laser]                         Print the weka logo and version
+├── completion <shell>                      Print a script that adds tab completion to bash, zsh, fish or PowerShell
+└── about [--laser]                         Print the weka logo, version and install location
 ```
 
 ## `weka new <branch or name>`
@@ -215,3 +216,62 @@ It needs `git`, Node.js 22.18.0 or later, and Docker or a compatible `docker` co
 On Windows, in a terminal, `weka setup` offers to add a block to your PowerShell profiles, so that `weka exec -- <command>` works without quotes.
 Don't edit what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`, because running `weka setup` again overwrites it.
 To undo it, remove the block.
+
+## `weka completion <shell>`
+
+`weka completion <shell>` prints a script that adds tab completion to a shell.
+`<shell>` is `bash`, `zsh`, `fish` or `powershell`.
+The script starts with how to install it, which is also below.
+It asks weka for the candidates each time you press Tab, so new commands and options are completed without installing it again.
+
+Tab completes:
+
+- commands and their options;
+- worktree names, for commands that take a `<branch or name>`;
+- branches that don't have a worktree yet, local or on `origin`, for `weka new`;
+- every branch, local or on `origin`, for `weka new --from`;
+- file names, where weka has nothing to offer, such as after `--` in `weka exec`.
+
+A folder name is completed only when no branch matches what you typed.
+Completion only reads the repository.
+It doesn't fetch, so a new branch on `origin` appears after your next `git fetch`.
+
+### bash
+
+Add this line to `~/.bashrc`, or on macOS to `~/.bash_profile`:
+
+```sh
+eval "$(weka completion bash)"
+```
+
+It works in bash 3.2 and later.
+
+### zsh
+
+Add these lines to `~/.zshrc`.
+Leave out the first one if your `~/.zshrc`, or a framework that it loads, already runs `compinit`.
+
+```sh
+autoload -Uz compinit && compinit
+eval "$(weka completion zsh)"
+```
+
+### fish
+
+Run this once:
+
+```sh
+weka completion fish > ~/.config/fish/completions/weka.fish
+```
+
+### PowerShell
+
+Add this line to your profile, the file that `$PROFILE` names:
+
+```powershell
+weka completion powershell | Out-String | Invoke-Expression
+```
+
+It works in Windows PowerShell 5.1 and in PowerShell 7.
+Names that PowerShell can't pass on unchanged aren't completed.
+Those are names with a `"` in Windows PowerShell, and with characters such as `&` or `%` when you run `weka.cmd`.

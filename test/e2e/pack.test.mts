@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 
 import { IN_CI, skipUnlessCi } from "../support/skip.mts";
+import { SHELLS } from "../../src/completion-scripts.mts";
 import {
   REPO_ROOT,
   emptyRepo,
@@ -161,6 +162,16 @@ describe("packed package", () => {
       assert.match(result.stdout, /^Usage: weka <command>/);
     },
   );
+
+  it("ships the completion scripts", { timeout: TIMEOUT }, (t) => {
+    if (skipOffline(t)) return;
+    for (const name of SHELLS) {
+      const command = `${quote(binShim())} completion ${name}`;
+      const result = shell(command, project, TIMEOUT);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /weka __complete/);
+    }
+  });
 
   it(
     "runs the bin path from package.json for --help",

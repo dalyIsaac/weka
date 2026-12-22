@@ -3,11 +3,14 @@
   "$schema": "./node_modules/fallow/schema.json",
   // fallow finds src/cli.mts and src/index.mts itself, through package.json.
   "entry": ["scripts/*.mts", "test/**/*.test.mts"],
-  // test/support/fake-docker.mts starts it as a separate process.
-  "dynamicallyLoaded": ["test/support/fake-docker-cli.mjs"],
+  "dynamicallyLoaded": [
+    // test/support/fake-docker.mts starts it as a separate process.
+    "test/support/fake-docker-cli.mjs",
+    // test/shells/completion.test.mts runs it in a container, which has tmux.
+    "test/shells/driver.mjs",
+  ],
+  "ignoreBinaries": ["tmux"],
   "ignoreExports": [
-    // Used by shell completion (#16). Remove this when it lands.
-    { "file": "src/commands.mts", "exports": ["parseArguments"] },
     // Used by weka shell, exec and code (#29). Remove these when they land.
     { "file": "src/container.mts", "exports": ["findContainers"] },
     { "file": "src/prerequisites.mts", "exports": ["defaultRunner"] },
@@ -138,6 +141,12 @@
         "files": ["test/support/fake-docker-cli.mjs"],
         "functions": ["resource"],
         "maxCognitive": 18,
+        "reason": "To be simplified in #42",
+      },
+      {
+        "files": ["src/completion.mts"],
+        "functions": ["complete"],
+        "maxCognitive": 17,
         "reason": "To be simplified in #42",
       },
     ],

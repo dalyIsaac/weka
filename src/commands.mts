@@ -41,6 +41,8 @@ export interface Context {
   color: boolean;
   /** Asks a yes/no question before a destructive step. Defaults to reading stdin. */
   confirm?: (question: string) => boolean;
+  /** Finds the user's PowerShell profiles. Tests set it, so they never edit the real ones. */
+  powerShellProfiles?: () => string[];
 }
 
 export interface Parsed {
@@ -333,7 +335,7 @@ export function parseArguments(
     // npm's PowerShell launcher for weka loses the dashes unless they are quoted.
     const hint =
       process.platform === "win32"
-        ? `. In PowerShell, quote the dashes: weka ${command.name} '--' <command>`
+        ? `. In PowerShell, quote the dashes: weka ${command.name} '--' <command>. Or run 'weka setup', which offers to fix that.`
         : "";
     return `missing command; pass it after \`--\`${hint}`;
   }

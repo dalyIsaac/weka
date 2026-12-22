@@ -117,11 +117,12 @@ describe("packed package", () => {
   });
 
   it(
-    "ships schema.json next to the installed package",
+    "ships schema.json and the PowerShell script in the package",
     { timeout: TIMEOUT },
     (t) => {
       if (skipOffline(t)) return;
       assert.ok(existsSync(join(installedRoot, "schema.json")));
+      assert.ok(existsSync(join(installedRoot, "powershell", "weka.ps1")));
     },
   );
 

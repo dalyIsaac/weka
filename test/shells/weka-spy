@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in front of the installed weka. Completion goes to the real one. Any
+# other command isn't run: its arguments are saved in $WEKA_SPY_FILE, each
+# followed by a NUL, so a test can see what the shell made of the line.
+case $1 in
+  __complete | completion) exec /usr/local/bin/weka "$@" ;;
+esac
+if [ "$#" -gt 0 ]; then printf '%s\0' "$@" >"$WEKA_SPY_FILE.tmp"; else : >"$WEKA_SPY_FILE.tmp"; fi
+mv "$WEKA_SPY_FILE.tmp" "$WEKA_SPY_FILE"

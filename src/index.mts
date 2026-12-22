@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 
 import { confirmFromStdin } from "./confirm.mts";
+import { COMPLETE_COMMAND, completeOutput } from "./completion.mts";
 import {
+  COMMANDS,
   findCommand,
   rootHelp,
   runCommand,
@@ -41,6 +43,15 @@ export async function run(
 
   if (first === undefined || first === "-h" || first === "--help") {
     return { exitCode: 0, stdout: rootHelp(), stderr: "" };
+  }
+
+  if (first === COMPLETE_COMMAND) {
+    const cwd = options.cwd ?? process.cwd();
+    return {
+      exitCode: 0,
+      stdout: completeOutput(rest, COMMANDS, cwd),
+      stderr: "",
+    };
   }
 
   if (first === "-v" || first === "--version") {

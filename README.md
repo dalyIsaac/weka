@@ -37,12 +37,14 @@ This creates `weka.json` and a local copy of its schema, and sets up editors to 
 | `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees and their dev containers |
 | `up`, `down`               | Start and stop a worktree's dev container                         |
 | `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container   |
+| `completion`               | Print a script that adds tab completion to your shell             |
 
 `weka new` and `weka rm` need a branch or worktree name.
 `weka up`, `weka down`, `weka shell`, `weka exec` and `weka code` default to the current worktree.
 `weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
 
 See [docs/commands.md](docs/commands.md) for arguments and aliases, or run `weka --help`.
+weka has [tab completion](docs/commands.md#weka-completion-shell) for bash, zsh, fish and PowerShell.
 
 ## Documentation
 

@@ -10,6 +10,7 @@ import {
   configProblem,
   type Config,
 } from "./config.mts";
+import { SHELLS, completionCommand } from "./completion-scripts.mts";
 import { downWorktree, upWorktree } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
 import { logo } from "./logo.mts";
@@ -76,6 +77,12 @@ export interface Command {
   passthrough: boolean;
   /** Whether the command refreshes the schema copy before doing anything. */
   refreshesSchema: boolean;
+  /**
+   * What tab completion offers for the argument: `branches` without a worktree,
+   * the `other-worktrees` than the current one, or fixed choices. By default a
+   * `<branch or name>` gets every worktree, and anything else gets nothing.
+   */
+  candidates?: "branches" | "other-worktrees" | readonly string[];
   handler: (parsed: Parsed, context: Context) => RunResult | Promise<RunResult>;
 }
 
@@ -113,6 +120,7 @@ export const COMMANDS: readonly Command[] = [
     },
     passthrough: false,
     refreshesSchema: true,
+    candidates: "branches",
     handler: newWorktree,
   },
   {
@@ -193,6 +201,8 @@ export const COMMANDS: readonly Command[] = [
     },
     passthrough: false,
     refreshesSchema: false,
+    // rm refuses the worktree that the current folder is in.
+    candidates: "other-worktrees",
     handler: removeWorktreeCommand,
   },
   {
@@ -255,6 +265,18 @@ export const COMMANDS: readonly Command[] = [
     passthrough: false,
     refreshesSchema: false,
     handler: setup,
+  },
+  {
+    name: "completion",
+    aliases: [],
+    args: `<${SHELLS.join("|")}>`,
+    summary: "Print a script that adds tab completion to your shell",
+    maxPositionals: 1,
+    flags: {},
+    passthrough: false,
+    refreshesSchema: false,
+    candidates: SHELLS,
+    handler: completionCommand,
   },
 ];
 
@@ -417,11 +439,12 @@ export async function runCommand(
     );
   }
 
-  // init creates weka.json, setup reads it after cloning, and about needs none, so none of them has anything to check yet.
+  // init creates weka.json, setup reads it after cloning, and about and completion need none, so none of them has anything to check yet.
   const standalone =
     command.name === "init" ||
     command.name === "setup" ||
-    command.name === "about";
+    command.name === "about" ||
+    command.name === "completion";
   let updateWarnings: string[] = [];
   if (!standalone) {
     const loaded = loadConfig(context.cwd, context.version);

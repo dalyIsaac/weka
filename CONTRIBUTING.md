@@ -49,6 +49,7 @@ The `erasableSyntaxOnly` compiler option enforces this.
 | `npm test`              | Build, then run all tests (unit, Hegel and end-to-end) with `node:test` |
 | `npm run test:e2e`      | Run only the end-to-end tests. They rebuild `dist/` when it is stale    |
 | `npm run test:coverage` | Run all tests with coverage of `src/`; writes `coverage/lcov.info`      |
+| `npm run test:shells`   | Run the shell completion tests in Docker (see below)                    |
 | `npm run typecheck`     | Type-check with `tsc`                                                   |
 | `npm run lint`          | Lint with oxlint and check formatting with oxfmt                        |
 | `npm run format`        | Format all files with oxfmt                                             |
@@ -217,6 +218,29 @@ In PowerShell, set `$env:WEKA_REAL_CONTAINERS = "1"` first.
 The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu` and `registry:2` when they are missing.
 The `--rebuild` test runs a registry on a loopback address, so that it can publish a newer base image.
 They remove the containers, networks, volumes and images that they create, but keep those two images and the build cache.
+
+### Shell completion tests
+
+`weka completion <shell>` prints a script from `completions/`.
+The scripts call the hidden `weka __complete <words...>`, which prints one candidate per line.
+A branch name can hold shell syntax such as `$(command)`, so a script must never evaluate a candidate or a typed word.
+
+Tests in `test/shells/` run each shell in a terminal, in a Docker container, with weka installed from its package.
+They type a line, press Tab and Enter, and check the arguments that weka gets.
+They cover bash 5.2 and 3.2, zsh, fish 4 and 3, and PowerShell 7.
+`test/e2e/completion.test.mts` also tries the shells installed on your machine, including Windows PowerShell 5.1.
+
+The container tests run only when `WEKA_SHELL_TESTS=1`, and skip otherwise.
+With the variable set, a missing Docker fails them.
+CI runs them in a separate job on Linux only.
+
+```sh
+WEKA_SHELL_TESTS=1 npm run test:shells
+```
+
+In PowerShell, set `$env:WEKA_SHELL_TESTS = "1"` first.
+The first run downloads the base images and the shells.
+The tests remove the containers and images that they create, but keep the base images and the build cache.
 
 ## Pull requests
 

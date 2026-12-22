@@ -41,6 +41,7 @@ const EXPECTED: Expected[] = [
   { name: "ls", aliases: ["list"], args: "" },
   { name: "about", args: "[--laser]" },
   { name: "setup", args: "[<url> [<dir>]]" },
+  { name: "completion", args: "<bash|zsh|fish|powershell>" },
 ];
 
 describe("command table", () => {

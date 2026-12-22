@@ -295,20 +295,74 @@ interface Plan {
 interface RemovalOptions {
   force: boolean;
   keepImages: boolean;
+  deleteBranch: boolean;
 }
 
-function removalOptions(parsed: Parsed): RemovalOptions {
+function removalOptions(parsed: Parsed, deleteBranch: boolean): RemovalOptions {
   return {
     force: parsed.flags.includes("--force"),
     keepImages: parsed.flags.includes("--keep-images"),
+    deleteBranch,
+  };
+}
+
+/** `plan` without the images, when `options` keeps them. */
+function keepingImages(plan: Plan, { keepImages }: RemovalOptions): Plan {
+  return keepImages && plan.resources !== undefined
+    ? { ...plan, resources: { ...plan.resources, images: [] } }
+    : plan;
+}
+
+/**
+ * Asks whether to keep the branches and images that no option decided, and
+ * returns the options with the answers. Enter gives what happens without
+ * asking, and nothing is asked when nobody can answer.
+ */
+function askWhatToKeep(
+  context: Context,
+  options: RemovalOptions,
+  branches: readonly (string | undefined)[],
+  plans: readonly Plan[],
+): RemovalOptions {
+  if (context.interactive !== true) return options;
+  const ask = context.confirm ?? confirmFromStdin;
+  const keep = (
+    one: string,
+    many: string,
+    names: readonly string[],
+    fallback: boolean,
+  ): boolean => {
+    if (names.length === 0) return fallback;
+    return ask(
+      names.length === 1
+        ? `Keep the ${one} ${names[0]}?`
+        : `${many}:\n${names.map((name) => `  ${name}\n`).join("")}Keep them?`,
+      fallback,
+    );
+  };
+  return {
+    ...options,
+    deleteBranch: !keep(
+      "branch",
+      "Branches",
+      branches.filter((branch) => branch !== undefined),
+      !options.deleteBranch,
+    ),
+    keepImages: keep(
+      "image",
+      "Images",
+      [...new Set(plans.flatMap((plan) => plan.resources?.images ?? []))],
+      options.keepImages,
+    ),
   };
 }
 
 function planRemoval(
   primary: string,
   entry: Entry,
-  { force, keepImages }: RemovalOptions,
+  options: RemovalOptions,
 ): Plan {
+  const { force } = options;
   const nothing = { resources: undefined, names: [], warnings: [] };
   const blocker = removalBlocker(primary, entry, { force });
   if (blocker !== undefined) return { ...nothing, problem: blocker };
@@ -316,13 +370,10 @@ function planRemoval(
   const { names } = found;
   switch (found.status) {
     case "found":
-      return {
-        resources: keepImages
-          ? { ...found.resources, images: [] }
-          : found.resources,
-        names,
-        warnings: [],
-      };
+      return keepingImages(
+        { resources: found.resources, names, warnings: [] },
+        options,
+      );
     case "shared":
       return {
         ...nothing,
@@ -450,14 +501,35 @@ function runPlan(
 const KEPT =
   "The worktree was kept. Fix the problem and try again, or pass --force to remove the worktree and leave the rest behind.";
 
+/** What `weka rm` asks last: everything that goes, and whether to go on. */
+function removalQuestion(
+  entry: Entry,
+  { warnings, resources }: Plan,
+  { deleteBranch }: RemovalOptions,
+): string {
+  const branch =
+    deleteBranch && entry.branch !== undefined
+      ? ` and delete branch ${entry.branch}`
+      : "";
+  const also = resourceLines(resources, "  ");
+  return (
+    warningLines(warnings) +
+    (also === "" ? "" : `This also removes:\n${also}`) +
+    (resources !== undefined && losesData(resources) ? DATA_LOSS : "") +
+    `Remove worktree ${entry.path}${branch}?`
+  );
+}
+
 export async function removeWorktreeCommand(
   parsed: Parsed,
   context: Context,
 ): Promise<RunResult> {
-  const options = removalOptions(parsed);
+  let options = removalOptions(
+    parsed,
+    parsed.flags.includes("--delete-branch"),
+  );
   const { force } = options;
   const yes = parsed.flags.includes("--yes");
-  const deleteBranch = parsed.flags.includes("--delete-branch");
   const input = parsed.positionals[0];
   if (input === undefined) return fail("weka rm needs a branch or name");
   try {
@@ -495,25 +567,22 @@ export async function removeWorktreeCommand(
       );
     }
 
-    const plan = planRemoval(repo.primary, entry, options);
+    let plan = planRemoval(repo.primary, entry, options);
     if (plan.problem !== undefined) {
       return fail(`weka rm: can't remove ${entry.name}: ${plan.problem}`);
     }
 
     if (!yes) {
-      const branch =
-        deleteBranch && entry.branch !== undefined
-          ? ` and delete branch ${entry.branch}`
-          : "";
+      options = askWhatToKeep(
+        context,
+        options,
+        // --delete-branch already answers that.
+        options.deleteBranch ? [] : [entry.branch],
+        [plan],
+      );
+      plan = keepingImages(plan, options);
       const ask = context.confirm ?? confirmFromStdin;
-      const also = resourceLines(plan.resources, "  ");
-      const question =
-        warningLines(plan.warnings) +
-        (also === "" ? "" : `This also removes:\n${also}`) +
-        (plan.resources !== undefined && losesData(plan.resources)
-          ? DATA_LOSS
-          : "") +
-        `Remove worktree ${entry.path}${branch}?`;
+      const question = removalQuestion(entry, plan, options);
       if (!ask(question)) return fail("Aborted");
     }
 
@@ -530,7 +599,7 @@ export async function removeWorktreeCommand(
     // The question already showed the plan's warnings.
     let warning = (yes ? warningLines(plan.warnings) : "") + docker.warning;
     const gone = resourceLines(docker.removed, "  ", true);
-    const removed = removeEntry(repo.primary, entry, { force, deleteBranch });
+    const removed = removeEntry(repo.primary, entry, options);
     if (removed.worktreeRemoved) {
       warning += await release(repoPath, entry, latest.names);
     }
@@ -548,7 +617,7 @@ export async function removeWorktreeCommand(
     }
     let stdout = `Removed worktree ${entry.path}\n${gone}`;
     if (entry.branch !== undefined) {
-      stdout += deleteBranch
+      stdout += options.deleteBranch
         ? `Deleted branch ${entry.branch}\n`
         : `Kept branch ${entry.branch}\n`;
     }
@@ -556,6 +625,34 @@ export async function removeWorktreeCommand(
   } catch (error) {
     return fail(`weka rm: ${errorMessage(error)}`);
   }
+}
+
+type Removable = PruneCandidate & { plan: Plan };
+
+/** What `weka prune` lists for the worktrees it removes. */
+function plannedLines(removable: readonly Removable[]): string {
+  const lines = removable.map(
+    ({ entry, reason, plan }) =>
+      `  ${entry.name} (${reason}): ${entry.path}\n${resourceLines(plan.resources, "    ")}`,
+  );
+  const dataLoss = removable.some(
+    ({ plan }) => plan.resources !== undefined && losesData(plan.resources),
+  );
+  return `${lines.join("")}${dataLoss ? DATA_LOSS : ""}`;
+}
+
+function pruneQuestion(
+  count: number,
+  { deleteBranch }: RemovalOptions,
+): string {
+  return `Remove ${count} worktree${count === 1 ? "" : "s"} and ${deleteBranch ? "delete" : "keep"} their branches?`;
+}
+
+/** The line that says a pruned worktree's branch is still there, if it is. */
+function keptBranch(entry: Entry, { deleteBranch }: RemovalOptions): string {
+  return deleteBranch || entry.branch === undefined
+    ? ""
+    : `  Kept branch ${entry.branch}\n`;
 }
 
 export async function pruneWorktrees(
@@ -566,7 +663,7 @@ export async function pruneWorktrees(
   const atDefault = parsed.flags.includes("--at-default");
   const dryRun = parsed.flags.includes("--dry-run");
   const yes = parsed.flags.includes("--yes");
-  const options = removalOptions(parsed);
+  let options = removalOptions(parsed, true);
   const { force } = options;
   try {
     const repo = locate(context);
@@ -580,7 +677,7 @@ export async function pruneWorktrees(
       }
     }
 
-    const removable: (PruneCandidate & { plan: Plan })[] = [];
+    let removable: Removable[] = [];
     const blocked: { entry: Entry; problem: string }[] = [];
     const skipped: { entry: Entry; reasons: string[] }[] = [];
     const candidates = pruneCandidates(repo.primary, {
@@ -614,17 +711,6 @@ export async function pruneWorktrees(
           `weka prune: can't remove ${entry.name}: ${problem}\n`,
       )
       .join("");
-    const planned = removable
-      .map(
-        (c) =>
-          `  ${c.entry.name} (${c.reason}): ${c.entry.path}\n${resourceLines(c.plan.resources, "    ")}`,
-      )
-      .join("");
-    const dataLoss = removable.some(
-      ({ plan }) => plan.resources !== undefined && losesData(plan.resources),
-    )
-      ? DATA_LOSS
-      : "";
 
     const skippedLines = skipped.map(
       ({ entry, reasons }) =>
@@ -639,7 +725,7 @@ export async function pruneWorktrees(
       const wouldRemove =
         removable.length === 0
           ? "Nothing to prune.\n"
-          : `Would remove:\n${planned}${dataLoss}`;
+          : `Would remove:\n${plannedLines(removable)}`;
       return ok(
         `${wouldRemove}${skippedNote}`,
         `${stderr}${planWarnings}${blockedLines}`,
@@ -656,8 +742,18 @@ export async function pruneWorktrees(
     }
 
     if (!yes) {
+      options = askWhatToKeep(
+        context,
+        options,
+        removable.map(({ entry }) => entry.branch),
+        removable.map(({ plan }) => plan),
+      );
+      removable = removable.map((c) => ({
+        ...c,
+        plan: keepingImages(c.plan, options),
+      }));
       const ask = context.confirm ?? confirmFromStdin;
-      const question = `${planWarnings}This removes:\n${planned}${dataLoss}Remove ${removable.length} worktree${removable.length === 1 ? "" : "s"} and delete their branches?`;
+      const question = `${planWarnings}This removes:\n${plannedLines(removable)}${pruneQuestion(removable.length, options)}`;
       if (!ask(question))
         return { exitCode: 1, stdout: "", stderr: `${stderr}Aborted\n` };
     } else {
@@ -683,10 +779,7 @@ export async function pruneWorktrees(
         continue;
       }
       const gone = resourceLines(docker.removed, "  ", true);
-      const removed = removeEntry(repo.primary, entry, {
-        force,
-        deleteBranch: true,
-      });
+      const removed = removeEntry(repo.primary, entry, options);
       if (removed.worktreeRemoved) {
         pruned++;
         // One at a time: each release takes the registry's lock.
@@ -694,7 +787,7 @@ export async function pruneWorktrees(
         stderr += await release(repoPath, entry, latest.names);
       }
       if (removed.ok) {
-        stdout += `Removed ${entry.name} (${reason}): ${entry.path}\n${gone}`;
+        stdout += `Removed ${entry.name} (${reason}): ${entry.path}\n${gone}${keptBranch(entry, options)}`;
       } else {
         failures++;
         const error = removed.error ?? "unknown error";

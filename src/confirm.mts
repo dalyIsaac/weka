@@ -9,13 +9,8 @@ function sleep(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/**
- * Asks `question` on stderr and reads one line from stdin. Returns true only
- * for `y` or `yes`, in any case. Without input (EOF or a closed stdin), it returns false.
- */
-export function confirmFromStdin(question: string): boolean {
-  process.stderr.write(`${question} [y/N] `);
-
+/** Reads one line from stdin, or what there is of it before the input ends. */
+function readLine(): string {
   const bytes: number[] = [];
   const byte = Buffer.alloc(1);
   for (;;) {
@@ -31,12 +26,22 @@ export function confirmFromStdin(question: string): boolean {
       }
       // Windows reports the end of a closed pipe as EOF.
       if (code === "EOF") break;
-      return false;
+      return "";
     }
     if (count === 0 || byte[0] === 0x0a) break;
     bytes.push(byte[0] ?? 0);
   }
+  return Buffer.from(bytes).toString("utf8");
+}
 
-  const answer = Buffer.from(bytes).toString("utf8").trim().toLowerCase();
+/**
+ * Asks `question` on stderr and reads one line from stdin. Returns true for `y`
+ * or `yes` and false for `n` or `no`, in any case. Anything else, including no
+ * input (EOF or a closed stdin), gives `fallback`.
+ */
+export function confirmFromStdin(question: string, fallback = false): boolean {
+  process.stderr.write(`${question} ${fallback ? "[Y/n]" : "[y/N]"} `);
+  const answer = readLine().trim().toLowerCase();
+  if (fallback) return answer !== "n" && answer !== "no";
   return answer === "y" || answer === "yes";
 }

@@ -39,8 +39,13 @@ export interface Context {
   version: string;
   /** Whether output may use ANSI colours. */
   color: boolean;
-  /** Asks a yes/no question before a destructive step. Defaults to reading stdin. */
-  confirm?: (question: string) => boolean;
+  /**
+   * Asks a yes/no question before a destructive step. Defaults to reading stdin.
+   * An answer that is neither gives `fallback`, which is false by default.
+   */
+  confirm?: (question: string, fallback?: boolean) => boolean;
+  /** Whether a person can answer, so that optional questions are worth asking. */
+  interactive?: boolean;
   /** Finds the user's PowerShell profiles. Tests set it, so they never edit the real ones. */
   powerShellProfiles?: () => string[];
 }

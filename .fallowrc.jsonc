@@ -49,15 +49,15 @@
       {
         "files": ["src/worktree-commands.mts"],
         "functions": ["pruneWorktrees"],
-        "maxCyclomatic": 29,
-        "maxCognitive": 49,
+        "maxCyclomatic": 27,
+        "maxCognitive": 46,
         "reason": "To be simplified in #42",
       },
       {
         "files": ["src/worktree-commands.mts"],
         "functions": ["removeWorktreeCommand"],
-        "maxCyclomatic": 29,
-        "maxCognitive": 35,
+        "maxCyclomatic": 25,
+        "maxCognitive": 29,
         "reason": "To be simplified in #42",
       },
       {
@@ -117,8 +117,8 @@
       },
       {
         "files": ["src/confirm.mts"],
-        "functions": ["confirmFromStdin"],
-        "maxCognitive": 18,
+        "functions": ["readLine"],
+        "maxCognitive": 17,
         "reason": "Over the limit when fallow was added",
       },
       {

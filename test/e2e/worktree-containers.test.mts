@@ -719,6 +719,176 @@ describe("removing the images of a worktree", () => {
   });
 });
 
+/** Runs a command with `answers`, by the first word that a question has. Others get their fallback, or yes. */
+const runAnswering = (
+  fx: ReturnType<typeof fixture>,
+  command: "removeWorktreeCommand" | "pruneWorktrees",
+  parsed: { positionals: string[]; flags: string[] },
+  answers: Record<string, boolean>,
+  interactive = true,
+) => {
+  const script = `
+    import { ${command} } from ${source("worktree-commands.mts")};
+    const answers = ${JSON.stringify(answers)};
+    const asked = [];
+    const result = await ${command}(
+      ${JSON.stringify({ ...parsed, rest: [] })},
+      {
+        cwd: ${JSON.stringify(fx.primary)},
+        version: "0.1.0",
+        interactive: ${interactive},
+        confirm: (question, fallback) => {
+          asked.push(question);
+          const about = Object.keys(answers).find((word) =>
+            question.startsWith("Keep the " + word) ||
+            question.toLowerCase().startsWith(word));
+          return about === undefined ? (fallback ?? true) : answers[about];
+        },
+      },
+    );
+    process.stdout.write(JSON.stringify({ asked, ...result }));`;
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", script],
+    {
+      env: fx.fake.env({ ...isolatedGitEnv(), WEKA_STATE_DIR: fx.stateDir }),
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const answered: {
+    asked: string[];
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+  } = JSON.parse(result.stdout);
+  assert.equal(answered.exitCode, 0, answered.stderr);
+  return answered;
+};
+const imageFixture = () => {
+  const fx = fixture({
+    "weka.json": COMPOSE_CONFIG,
+    "compose.json": { services: { app: { build: { context: "." } } } },
+  });
+  writeText(join(fx.primary, "Dockerfile"), "FROM base:1\n");
+  git(fx.primary, ["add", "-A"]);
+  git(fx.primary, ["commit", "-q", "-m", "Add a Dockerfile"]);
+  git(fx.primary, ["push", "-q", "origin", "main"]);
+  const image = (slug: string): string => `${fx.project(slug)}-app`;
+  return {
+    ...fx,
+    image,
+    hasImage: (slug: string) => images(fx).includes(image(slug)),
+    hasBranch: (name: string) =>
+      git(fx.primary, ["branch", "--list", name]) !== "",
+  };
+};
+const rmOf = (name: string, ...flags: string[]) => ({
+  positionals: [name],
+  flags,
+});
+
+describe("asking what to keep", () => {
+  it("asks weka rm's questions first, and does what the answers say", () => {
+    const fx = imageFixture();
+    for (const name of ["a", "b", "c"]) fx.ok("new", name);
+
+    const enter = runAnswering(fx, "removeWorktreeCommand", rmOf("a"), {});
+    assert.equal(enter.asked.length, 3);
+    assert.equal(enter.asked[0], "Keep the branch a?");
+    assert.equal(enter.asked[1], `Keep the image ${fx.image("a")}?`);
+    assert.ok(enter.asked[2]?.includes(`  image ${fx.image("a")}\n`));
+    assert.deepEqual([fx.hasBranch("a"), fx.hasImage("a")], [true, false]);
+
+    const other = runAnswering(fx, "removeWorktreeCommand", rmOf("b"), {
+      branch: false,
+      image: true,
+    });
+    assert.match(other.asked[2] ?? "", /and delete branch b\?$/);
+    assert.doesNotMatch(other.asked[2] ?? "", /image/);
+    assert.deepEqual([fx.hasBranch("b"), fx.hasImage("b")], [false, true]);
+
+    // The options already answer both.
+    const flags = rmOf("c", "--delete-branch", "--keep-images");
+    const decided = runAnswering(fx, "removeWorktreeCommand", flags, {});
+    assert.equal(decided.asked.length, 1);
+    assert.deepEqual([fx.hasBranch("c"), fx.hasImage("c")], [false, true]);
+  });
+
+  it("asks weka prune's questions once for all worktrees", () => {
+    const fx = imageFixture();
+    const all = { positionals: [], flags: ["--all"] };
+    for (const name of ["a", "b"]) fx.ok("new", name);
+    const kept = runAnswering(fx, "pruneWorktrees", all, {
+      branches: true,
+      images: true,
+    });
+    assert.equal(kept.asked.length, 3);
+    assert.equal(kept.asked[0], "Branches:\n  a\n  b\nKeep them?");
+    assert.match(kept.asked[2] ?? "", /and keep their branches\?$/);
+    assert.match(kept.stdout, /^ {2}Kept branch a$/m);
+    for (const name of ["a", "b"]) {
+      assert.deepEqual([fx.hasBranch(name), fx.hasImage(name)], [true, true]);
+      fx.ok("new", name);
+    }
+
+    runAnswering(fx, "pruneWorktrees", all, {});
+    for (const name of ["a", "b"]) {
+      assert.deepEqual([fx.hasBranch(name), fx.hasImage(name)], [false, false]);
+    }
+  });
+
+  it("asks neither without a terminal, and nothing with --yes", () => {
+    const fx = imageFixture();
+    for (const name of ["a", "b"]) fx.ok("new", name);
+    const piped = runAnswering(
+      fx,
+      "removeWorktreeCommand",
+      rmOf("a"),
+      {},
+      false,
+    );
+    assert.equal(piped.asked.length, 1);
+    assert.deepEqual([fx.hasBranch("a"), fx.hasImage("a")], [true, false]);
+    const yes = runAnswering(
+      fx,
+      "removeWorktreeCommand",
+      rmOf("b", "--yes"),
+      {},
+    );
+    assert.deepEqual(yes.asked, []);
+    assert.deepEqual([fx.hasBranch("b"), fx.hasImage("b")], [true, false]);
+  });
+
+  it("takes the fallback for anything but a clear answer", () => {
+    for (const fallback of [true, false]) {
+      for (const [input, expected] of [
+        ["y\n", true],
+        ["YES\r\n", true],
+        ["n\n", false],
+        ["No\r\n", false],
+        ["\n", fallback],
+        ["what\n", fallback],
+        ["", fallback],
+      ] as const) {
+        const script = `
+          import { confirmFromStdin } from ${source("confirm.mts")};
+          process.stdout.write(String(confirmFromStdin("Keep it?", ${fallback})));`;
+        const result = spawnSync(
+          process.execPath,
+          ["--input-type=module", "-e", script],
+          { input, encoding: "utf8" },
+        );
+        assert.equal(result.stdout, String(expected), JSON.stringify(input));
+        assert.equal(
+          result.stderr,
+          `Keep it? ${fallback ? "[Y/n]" : "[y/N]"} `,
+        );
+      }
+    }
+  });
+});
+
 describe("weka prune with dev containers", () => {
   it("lists containers with --dry-run, asks once, and removes them", () => {
     const fx = composeFixture();

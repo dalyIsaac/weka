@@ -5,7 +5,7 @@ import {
   projectResources,
   removeContainers,
   removeResources,
-  stopContainers,
+  stopRunning,
   worktreeContainers,
   type ComposeResource,
   type Container,
@@ -191,9 +191,8 @@ export function losesData(resources: Resources): boolean {
  */
 export function tearDown(resources: Resources, cwd: string): void {
   const { containers, networks, volumes } = resources;
-  const running = containers.filter((c) => c.running).map((c) => c.id);
   // First, so that programs such as databases can shut down cleanly.
-  if (running.length > 0) stopContainers(running, cwd);
+  stopRunning(containers, cwd);
 
   const inProject = new Set(resources.inProject);
   const others = containers.filter((c) => !inProject.has(c.id));

@@ -1,0 +1,626 @@
+/** What `weka new`, `ls`, `rm` and `prune` do with dev containers. */
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import { composeProjectName } from "../../src/devcontainer-config.mts";
+import { canonicalPath } from "../../src/paths.mts";
+import {
+  readRegistry,
+  registryPath,
+  writeRegistry,
+  type PortEntry,
+} from "../../src/ports.mts";
+import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
+import { isolatedGitEnv } from "../support/git-env.mts";
+import {
+  createRepoTemplate,
+  type RepoTemplate,
+} from "../support/repo-template.mts";
+import {
+  FIXTURE_REPO,
+  ensureBuilt,
+  makeTempDir,
+  readText,
+  removeDir,
+  runCli,
+  writeText,
+  type CliResult,
+} from "./helpers.mts";
+
+const CONFIG = {
+  minimumVersion: "0.1.0",
+  ports: { web: 3000 },
+  devcontainer: { image: "mcr.microsoft.com/devcontainers/base:ubuntu" },
+};
+
+const COMPOSE_CONFIG = {
+  ...CONFIG,
+  devcontainer: { dockerComposeFile: "../compose.json", service: "app" },
+};
+
+/** A project with a volume of its own, one with a fixed name, an external one and an anonymous one. */
+const COMPOSE = {
+  services: {
+    app: { image: "app:1" },
+    db: {
+      image: "db:1",
+      volumes: ["data:/data", "shared:/shared", "outside:/outside", "/anon"],
+    },
+  },
+  volumes: {
+    data: {},
+    shared: { name: "shared-data" },
+    outside: { external: true, name: "outside-data" },
+  },
+};
+
+const DOWN = { WEKA_FAKE_DOCKER_DOWN: "1" };
+
+let template: RepoTemplate;
+const fakes: FakeDocker[] = [];
+const temporary: string[] = [];
+
+before(() => {
+  ensureBuilt();
+  template = createRepoTemplate({ fixture: FIXTURE_REPO });
+});
+
+after(() => {
+  template.dispose();
+  for (const fake of fakes) fake.remove();
+  for (const dir of temporary) removeDir(dir);
+});
+
+function git(cwd: string, args: readonly string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    env: isolatedGitEnv(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+/** A repository with `files` committed, and a fake Docker and state folder of its own. */
+function fixture(files: Record<string, unknown> = {}) {
+  const dir = makeTempDir();
+  temporary.push(dir);
+  const { clone: primary } = template.cloneTemplate(dir);
+  if (Object.keys(files).length > 0) {
+    for (const [path, content] of Object.entries(files)) {
+      writeText(join(primary, path), JSON.stringify(content));
+    }
+    git(primary, ["add", "-A"]);
+    git(primary, ["commit", "-q", "-m", "Configure"]);
+    git(primary, ["push", "-q", "origin", "main"]);
+  }
+  const fake = makeFakeDocker();
+  fakes.push(fake);
+  const stateDir = join(dir, "state");
+
+  const weka = (
+    args: readonly string[],
+    options: { fake?: Record<string, string>; input?: string } = {},
+  ): CliResult =>
+    runCli(
+      primary,
+      args,
+      fake.env(
+        { ...isolatedGitEnv(), WEKA_STATE_DIR: stateDir },
+        options.fake ?? {},
+      ),
+      options.input,
+    );
+  const ok = (...args: string[]): CliResult => {
+    const result = weka(args);
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    return result;
+  };
+  return {
+    dir,
+    primary,
+    fake,
+    stateDir,
+    weka,
+    ok,
+    path: (slug: string) => join(`${primary}.worktrees`, slug),
+    project: (slug: string) => composeProjectName(canonicalPath(primary), slug),
+    ports: (): PortEntry[] => readRegistry(registryPath(stateDir)),
+    volumes: () => Object.keys(fake.state().volumes),
+    /** The `weka ls` line for a worktree. */
+    row: (branch: string, fakeEnv: Record<string, string> = {}): string => {
+      const result = weka(["ls"], { fake: fakeEnv });
+      assert.equal(result.status, 0, result.stderr);
+      const row = result.stdout
+        .split(/\r?\n/)
+        .find((line) => line.split(/\s+/)[1] === branch);
+      assert.ok(row, result.stdout);
+      return row;
+    },
+  };
+}
+
+const composeFixture = () =>
+  fixture({ "weka.json": COMPOSE_CONFIG, "compose.json": COMPOSE });
+
+/** The URL of a file in src, quoted for a script. */
+const source = (name: string): string =>
+  JSON.stringify(new URL(`../../src/${name}`, import.meta.url).href);
+
+/** Docker calls that change something. */
+function changes(fake: FakeDocker, from = 0): string[] {
+  return fake
+    .calls()
+    .slice(from)
+    .filter((c) => c.tool === "docker")
+    .map((c) => c.args.join(" "))
+    .filter((c) => /^(stop|rm|volume rm|network rm)\b/.test(c));
+}
+
+describe("weka new with a dev container", () => {
+  it("starts the container of the new worktree", () => {
+    const fx = fixture();
+    const result = fx.ok("new", "feat/one");
+    assert.match(result.stdout, /^Created worktree .*\n {2}Branch feat\/one/);
+    assert.match(
+      result.stdout,
+      /Created the dev container for feat\/one\.\n {2}web: localhost:\d+ -> 3000\n$/,
+    );
+    assert.equal(fx.fake.state().containers.length, 1);
+    assert.equal(fx.fake.state().containers[0]?.running, true);
+  });
+
+  it("keeps the worktree when the container can't start", () => {
+    const noSection = fixture({ "weka.json": { minimumVersion: "0.1.0" } });
+    const missing = noSection.weka(["new", "a"]);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stdout, /^Created worktree /);
+    assert.match(missing.stderr, /weka new: .* no "devcontainer" section/);
+    assert.match(missing.stderr, /worktree was kept.*'weka up a'/);
+    assert.ok(existsSync(noSection.path("a")));
+
+    const fx = fixture();
+    for (const [index, fake] of [
+      DOWN,
+      { WEKA_FAKE_FAIL: "devcontainer:up" },
+    ].entries()) {
+      const branch = `b${index}`;
+      const failed = fx.weka(["new", branch], { fake });
+      assert.equal(failed.status, 1);
+      assert.match(failed.stdout, /^Created worktree /);
+      assert.match(failed.stderr, /weka new: /);
+      assert.ok(existsSync(fx.path(branch)));
+      fx.ok("up", branch);
+    }
+  });
+});
+
+describe("weka ls with dev containers", () => {
+  it("shows each container's state and ports", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    fx.ok("new", "b");
+    fx.ok("down", "b");
+    git(fx.primary, ["worktree", "add", "-q", "-b", "c", fx.path("c")]);
+    const port = (slug: string) =>
+      fx.ports().find((e) => e.worktree === slug)?.hostPort;
+
+    assert.match(
+      fx.row("a"),
+      new RegExp(` running +web: ${port("a")} -> 3000$`),
+    );
+    assert.match(
+      fx.row("b"),
+      new RegExp(` stopped +web: ${port("b")} -> 3000$`),
+    );
+    assert.match(fx.row("c"), / none$/);
+    assert.match(fx.row("(primary)"), / none$/);
+
+    // An invalid config and a missing folder still get a row.
+    writeText(join(fx.path("a"), "weka.json"), "{");
+    removeDir(fx.path("b"));
+    assert.match(fx.row("a"), / running +web: \d+ -> \?$/);
+    assert.match(fx.row("b"), / stopped +web: \d+ -> \?$/);
+  });
+
+  it("still lists worktrees when Docker or the port registry can't be read", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    for (const fake of [DOWN, { WEKA_FAKE_FAIL: "docker:inspect" }]) {
+      const result = fx.weka(["ls"], { fake });
+      assert.equal(result.status, 0);
+      assert.match(result.stderr, /warning: couldn't read container state: /);
+      assert.match(fx.row("a", fake), / unknown +web: \d+ -> 3000$/);
+    }
+    writeText(registryPath(fx.stateDir), "not json");
+    const result = fx.ok("ls");
+    assert.match(result.stderr, /warning: couldn't read the reserved ports: /);
+    assert.match(fx.row("a"), / running$/);
+  });
+});
+
+describe("weka rm with a dev container", () => {
+  it("removes the container and its ports, after asking", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    fx.ok("new", "b");
+    const start = fx.fake.calls().length;
+
+    const declined = fx.weka(["rm", "a"], { input: "n\n" });
+    assert.equal(declined.status, 1);
+    assert.match(
+      declined.stderr,
+      /This also removes:\n {2}dev container \(running\)\nRemove worktree /,
+    );
+    assert.deepEqual(changes(fx.fake, start), []);
+    assert.equal(fx.fake.state().containers.length, 2);
+
+    const removed = fx.ok("rm", "a", "--yes");
+    assert.match(removed.stdout, /^Removed worktree .*\n {2}dev container\n/);
+    assert.ok(!existsSync(fx.path("a")));
+    assert.equal(fx.fake.state().containers.length, 1);
+    assert.deepEqual(
+      fx.ports().map((e) => e.worktree),
+      ["b"],
+    );
+    // Not a Compose container, so its anonymous volumes aren't touched.
+    assert.ok(changes(fx.fake).every((c) => !c.includes("-v")));
+  });
+
+  it("deletes the project's own volumes and network, and keeps shared ones", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    fx.ok("new", "b");
+    const own = `${fx.project("a")}_data`;
+    assert.equal(fx.volumes().length, 5);
+
+    const declined = fx.weka(["rm", "a"], { input: "n\n" });
+    assert.ok(declined.stderr.includes(`  volume ${own}\n`), declined.stderr);
+    assert.match(declined.stderr, / {2}2 containers \(2 running\)\n/);
+    assert.match(declined.stderr, / {2}1 anonymous volume\n/);
+    assert.match(declined.stderr, /can't be recovered/);
+    assert.doesNotMatch(declined.stderr, /shared-data|outside-data/);
+    assert.equal(fx.volumes().length, 5);
+
+    const removed = fx.ok("rm", "a", "--yes");
+    assert.ok(removed.stdout.includes(`  volume ${own}\n`), removed.stdout);
+    const state = fx.fake.state();
+    assert.equal(state.containers.length, 2);
+    assert.deepEqual(Object.keys(state.networks), [
+      `${fx.project("b")}_default`,
+    ]);
+    assert.deepEqual(
+      fx
+        .volumes()
+        .filter((name) => name.length !== 64)
+        .toSorted(),
+      ["shared-data", `${fx.project("b")}_data`].toSorted(),
+    );
+    assert.equal(fx.volumes().length, 3);
+  });
+
+  it("deletes an anonymous volume that Compose carried over", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    const db = { ...COMPOSE.services.db, environment: { CHANGED: "yes" } };
+    writeText(
+      join(fx.path("a"), "compose.json"),
+      JSON.stringify({ ...COMPOSE, services: { ...COMPOSE.services, db } }),
+    );
+    fx.ok("up", "a", "--yes");
+    fx.ok("rm", "a", "--yes", "--force");
+    assert.deepEqual(fx.volumes(), ["shared-data"]);
+  });
+
+  it("keeps the worktree when Docker fails, and finishes on the next try", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    const failures: Record<string, string>[] = [
+      DOWN,
+      ...["ps", "volume ls", "network ls", "stop", "rm", "network rm"].map(
+        (command) => ({ WEKA_FAKE_FAIL: `docker:${command}` }),
+      ),
+      { WEKA_FAKE_FAIL: "docker:volume rm" },
+    ];
+    for (const fake of failures) {
+      const result = fx.weka(["rm", "a", "--yes"], { fake });
+      assert.equal(result.status, 1, JSON.stringify(fake));
+      assert.match(result.stderr, /^weka rm: .*dev container/);
+      assert.match(result.stderr, /fake failure|Cannot connect/);
+      assert.ok(existsSync(fx.path("a")));
+      assert.equal(fx.ports().length, 1);
+    }
+    // The containers are gone by now, and the volume isn't.
+    assert.deepEqual(fx.fake.state().containers, []);
+    assert.ok(fx.volumes().includes(`${fx.project("a")}_data`));
+    const removed = fx.ok("rm", "a", "--yes");
+    assert.match(removed.stdout, /_data\n/);
+    assert.ok(!fx.volumes().includes(`${fx.project("a")}_data`));
+  });
+
+  it("removes the worktree anyway with --force, and warns", () => {
+    const fx = fixture();
+    for (const [index, fake] of [
+      DOWN,
+      { WEKA_FAKE_FAIL: "docker:rm" },
+    ].entries()) {
+      const branch = `f${index}`;
+      fx.ok("new", branch);
+      const result = fx.weka(["rm", branch, "--yes", "--force"], { fake });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /^warning: .* may be left behind: /);
+      assert.ok(!existsSync(fx.path(branch)));
+      assert.deepEqual(fx.ports(), []);
+    }
+  });
+
+  it("needs no Docker for a worktree that never had a container", () => {
+    const fx = fixture();
+    git(fx.primary, ["worktree", "add", "-q", "-b", "a", fx.path("a")]);
+    const result = fx.weka(["rm", "a", "--yes"], { fake: DOWN });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+  });
+
+  it("removes a worktree with submodules only with --force", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    const path = fx.path("a");
+    writeText(
+      join(path, ".gitmodules"),
+      '[submodule "sub"]\n\tpath = sub\n\turl = ../sub\n',
+    );
+    // As git leaves a submodule that isn't initialised.
+    mkdirSync(join(path, "sub"));
+    const head = git(path, ["rev-parse", "HEAD"]);
+    git(path, ["add", ".gitmodules"]);
+    git(path, ["update-index", "--add", "--cacheinfo", `160000,${head},sub`]);
+    git(path, ["commit", "-q", "-m", "Add a submodule"]);
+    git(path, ["push", "-q", "origin", "HEAD:main"]);
+
+    const refused = fx.weka(["rm", "a", "--yes"]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /can't remove a: it has submodules/);
+    assert.deepEqual(changes(fx.fake), []);
+    fx.ok("rm", "a", "--yes", "--force");
+    assert.deepEqual(fx.fake.state().containers, []);
+  });
+
+  it("keeps containers that only inherited a project label from their image", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    // Compose labels the images it builds, and their containers get the label.
+    const label = "com.docker.compose.project";
+    const state = fx.fake.state();
+    state.containers[0]!.labels[label] = "other";
+    const add = (id: string, labels: Record<string, string>): void => {
+      state.containers.push({
+        id,
+        name: id,
+        labels,
+        running: true,
+        image: "x",
+        ports: [],
+        config: {},
+      });
+    };
+    add("db", { [label]: "other", "com.docker.compose.config-hash": "1" });
+    add("plain", { [label]: fx.project("a") });
+    writeText(join(fx.fake.dataDir, "state.json"), JSON.stringify(state));
+
+    const removed = fx.ok("rm", "a", "--yes");
+    assert.match(removed.stdout, /\n {2}dev container\n/);
+    assert.deepEqual(
+      fx.fake.state().containers.map((c) => [c.id, c.running]),
+      [
+        ["db", true],
+        ["plain", true],
+      ],
+    );
+  });
+
+  it("keeps the container when git would refuse a worktree that looks clean", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    const path = fx.path("a");
+    const refused = (pattern: RegExp, ...flags: string[]): void => {
+      for (const args of [
+        ["rm", "a", "--yes", ...flags],
+        ["prune", "--all", "--yes", ...flags],
+      ]) {
+        const result = fx.weka(args);
+        assert.equal(result.status, 1, args.join(" "));
+        assert.match(result.stderr, pattern);
+      }
+      assert.deepEqual(changes(fx.fake), []);
+      assert.ok(existsSync(path));
+    };
+
+    // Left by a submodule of a branch that isn't checked out any more.
+    const gitDir = git(path, ["rev-parse", "--absolute-git-dir"]);
+    mkdirSync(join(gitDir, "modules", "sub"), { recursive: true });
+    refused(/can't remove a: it has submodules/);
+    removeDir(join(gitDir, "modules"));
+
+    const gitfile = readText(join(path, ".git"));
+    // Removed first: git hides the file on Windows, and a hidden one can't be overwritten.
+    rmSync(join(path, ".git"));
+    writeText(join(path, ".git"), "gitdir: /nowhere\n");
+    refused(/can't remove a: its \.git file is missing or broken/);
+    refused(/can't remove a: its \.git file is missing or broken/, "--force");
+    writeText(join(path, ".git"), gitfile);
+    fx.ok("rm", "a", "--yes");
+  });
+
+  it("keeps a container that was made for a worktree that has moved", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    const kept = fx.volumes();
+    // Now the folder name `a` belongs to another worktree.
+    git(fx.primary, ["worktree", "move", fx.path("a"), fx.path("moved")]);
+    const other = join(fx.dir, "elsewhere", "a");
+    git(fx.primary, ["worktree", "add", "-q", "-b", "other", other]);
+
+    const refused = fx.weka(["rm", "other", "--yes"]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /can't remove other: .* was made for /);
+    assert.ok(existsSync(other));
+    const forced = fx.ok("rm", "other", "--yes", "--force");
+    assert.match(forced.stderr, /^warning: keeping the dev container/);
+    assert.ok(!existsSync(other));
+    assert.deepEqual(changes(fx.fake), []);
+    assert.deepEqual(fx.volumes(), kept);
+  });
+
+  it("removes a moved worktree's container once weka up has taken it over", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    mkdirSync(join(fx.dir, "elsewhere"));
+    const path = join(fx.dir, "elsewhere", "a");
+    git(fx.primary, ["worktree", "move", fx.path("a"), path]);
+    assert.equal(fx.weka(["rm", "a", "--yes"]).status, 1);
+    fx.ok("up", "a", "--yes");
+    fx.ok("rm", "a", "--yes");
+    assert.deepEqual(fx.fake.state().containers, []);
+    assert.deepEqual(fx.volumes(), ["shared-data"]);
+  });
+
+  it("checks again after asking, before it removes the container", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    for (const [command, positionals, flags] of [
+      ["removeWorktreeCommand", ["a"], []],
+      ["pruneWorktrees", [], ["--all"]],
+    ] as const) {
+      const file = join(fx.path("a"), "late.txt");
+      // The change comes while the question is open.
+      const script = `
+        import { writeFileSync } from "node:fs";
+        import { ${command} } from ${source("worktree-commands.mts")};
+        const result = await ${command}(
+          ${JSON.stringify({ positionals, flags, rest: [] })},
+          {
+            cwd: ${JSON.stringify(fx.primary)},
+            version: "0.1.0",
+            confirm: () => {
+              writeFileSync(${JSON.stringify(file)}, "");
+              return true;
+            },
+          },
+        );
+        process.stderr.write(result.stderr);
+        process.exitCode = result.exitCode;`;
+      const result = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-e", script],
+        {
+          env: fx.fake.env({
+            ...isolatedGitEnv(),
+            WEKA_STATE_DIR: fx.stateDir,
+          }),
+          encoding: "utf8",
+        },
+      );
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /can't remove a: it now has uncommitted/);
+      assert.deepEqual(changes(fx.fake), []);
+      rmSync(file);
+    }
+  });
+
+  it("keeps the container when git would refuse, or another worktree shares the folder name", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    git(fx.primary, ["worktree", "lock", fx.path("a")]);
+    const locked = fx.weka(["rm", "a", "--yes", "--force"]);
+    assert.equal(locked.status, 1);
+    assert.match(locked.stderr, /can't remove a: it is locked/);
+    assert.deepEqual(changes(fx.fake), []);
+    git(fx.primary, ["worktree", "unlock", fx.path("a")]);
+
+    const twin = join(fx.dir, "elsewhere", "a");
+    git(fx.primary, ["worktree", "add", "-q", "-b", "twin", twin]);
+    assert.match(fx.row("a"), / unknown$/);
+    const kept = fx.ok("rm", "twin", "--yes");
+    assert.match(kept.stderr, /warning: keeping the dev container and volumes/);
+    assert.deepEqual(changes(fx.fake), []);
+    assert.equal(fx.fake.state().containers.length, 1);
+    assert.equal(fx.ports().length, 1);
+  });
+});
+
+describe("weka prune with dev containers", () => {
+  it("lists containers with --dry-run, asks once, and removes them", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    fx.ok("new", "b");
+    const planned = [
+      `    2 containers (2 running)\n    network ${fx.project("a")}_default\n    volume ${fx.project("a")}_data\n`,
+      `    volume ${fx.project("b")}_data\n`,
+      "can't be recovered",
+    ];
+    const dry = fx.ok("prune", "--all", "--dry-run");
+    const declined = fx.weka(["prune", "--all"], { input: "n\n" });
+    assert.equal(declined.status, 1);
+    for (const text of planned) {
+      assert.ok(dry.stdout.includes(text), dry.stdout);
+      assert.ok(declined.stderr.includes(text), declined.stderr);
+    }
+    assert.deepEqual(changes(fx.fake), []);
+
+    const pruned = fx.ok("prune", "--all", "--yes");
+    assert.match(pruned.stdout, /Pruned 2 of 2 worktrees/);
+    assert.deepEqual(fx.fake.state().containers, []);
+    assert.deepEqual(fx.volumes(), ["shared-data"]);
+    assert.deepEqual(fx.ports(), []);
+  });
+
+  it("carries on with the others when one container can't be checked or removed", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    git(fx.primary, ["worktree", "add", "-q", "-b", "plain", fx.path("plain")]);
+
+    const dry = fx.weka(["prune", "--all", "--dry-run"], { fake: DOWN });
+    assert.equal(dry.status, 0);
+    assert.doesNotMatch(dry.stdout, / a \(/);
+    assert.match(dry.stderr, /can't remove a: .*couldn't be checked/);
+
+    const failed = fx.weka(["prune", "--all", "--yes"], { fake: DOWN });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /can't remove a: .*couldn't be checked/);
+    assert.match(failed.stdout, /Pruned 1 of 2 worktrees/);
+    assert.ok(existsSync(fx.path("a")));
+    assert.ok(!existsSync(fx.path("plain")));
+
+    fx.ok("new", "c");
+    const broken = fx.weka(["prune", "--all", "--yes"], {
+      fake: { WEKA_FAKE_FAIL: "docker:rm" },
+    });
+    assert.equal(broken.status, 1);
+    assert.match(broken.stdout, /Pruned 0 of 2 worktrees/);
+    assert.ok(existsSync(fx.path("a")) && existsSync(fx.path("c")));
+
+    const forced = fx.weka(["prune", "--all", "--yes", "--force"], {
+      fake: DOWN,
+    });
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.match(forced.stderr, /may be left behind/);
+    assert.deepEqual(fx.ports(), []);
+  });
+
+  it("releases nothing that belongs to another repository", () => {
+    const fx = fixture();
+    fx.ok("new", "a");
+    const other = {
+      repo: canonicalPath(fx.dir),
+      worktree: "a",
+      name: "web",
+      hostPort: 31999,
+    };
+    writeRegistry(registryPath(fx.stateDir), [...fx.ports(), other]);
+    fx.ok("prune", "--all", "--yes");
+    assert.deepEqual(fx.ports(), [other]);
+  });
+});

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -211,6 +212,24 @@ describe("exec", () => {
       );
       for (const text of live) assert.ok(outside.stderr.includes(text), output);
     }
+  });
+
+  it("hands over stdin, stdout and stderr with inherit", () => {
+    const inner =
+      'process.stdout.write(require("node:fs").readFileSync(0)); process.stderr.write("ERR"); process.exitCode = 7;';
+    const outer = [
+      `import { exec } from ${JSON.stringify(new URL("../src/exec.mts", import.meta.url).href)};`,
+      `const result = exec(process.execPath, ["-e", ${JSON.stringify(inner)}], { output: "inherit" });`,
+      "process.exitCode = result.status;",
+    ].join("\n");
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", outer],
+      { input: "IN", encoding: "utf8" },
+    );
+    assert.equal(result.status, 7, result.stderr);
+    assert.equal(result.stdout, "IN");
+    assert.match(result.stderr, /ERR/);
   });
 
   it("runs the program on PATH, not one with its name in the current folder", () => {

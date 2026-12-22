@@ -267,7 +267,6 @@ describe("minimum version", () => {
       assert.match(result.stderr, /99\.0\.0/);
       assert.match(result.stderr, /weka\.json/);
       assert.ok(result.stderr.includes(UPGRADE_COMMAND), result.stderr);
-      assert.doesNotMatch(result.stderr, /isn't implemented yet/);
     });
   }
 

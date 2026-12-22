@@ -1,0 +1,339 @@
+/** `weka shell`, `weka exec` and `weka code`, against the fake tools. */
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, rmSync, symlinkSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+
+import { composeProjectName } from "../../src/devcontainer-config.mts";
+import { canonicalPath } from "../../src/paths.mts";
+import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
+import { drawCommandArgument } from "../support/generators.mts";
+import { isolatedGitEnv } from "../support/git-env.mts";
+import { PRINT_WORDS, findSh, printedWords } from "../support/posix-sh.mts";
+import {
+  createRepoTemplate,
+  type RepoTemplate,
+} from "../support/repo-template.mts";
+import {
+  FIXTURE_REPO,
+  ensureBuilt,
+  makeTempDir,
+  removeDir,
+  runCli,
+  writeText,
+  type CliResult,
+} from "./helpers.mts";
+
+const WINDOWS = process.platform === "win32";
+const CONFIG = {
+  minimumVersion: "0.1.0",
+  devcontainer: { image: "mcr.microsoft.com/devcontainers/base:ubuntu" },
+};
+
+let template: RepoTemplate;
+const fakes: FakeDocker[] = [];
+const temporary: string[] = [];
+
+before(() => {
+  ensureBuilt();
+  template = createRepoTemplate({ fixture: FIXTURE_REPO });
+});
+
+after(() => {
+  template.dispose();
+  for (const fake of fakes) fake.remove();
+  for (const dir of temporary) removeDir(dir);
+});
+
+function tempDir(): string {
+  const dir = makeTempDir();
+  temporary.push(dir);
+  return dir;
+}
+
+interface RunOptions {
+  cwd?: string;
+  /** WEKA_FAKE_* variables. */
+  fake?: Record<string, string>;
+  input?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** A repository with one worktree, `feat/one`, and fake tools of its own. */
+function fixture() {
+  const dir = tempDir();
+  const { clone: primary } = template.cloneTemplate(dir);
+  const worktree = join(`${primary}.worktrees`, "feat-one");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "feat/one", worktree], {
+    cwd: primary,
+    env: isolatedGitEnv(),
+    stdio: "ignore",
+  });
+  writeText(join(worktree, "weka.json"), JSON.stringify(CONFIG));
+  const fake = makeFakeDocker();
+  fakes.push(fake);
+  const environment = (
+    overrides: Record<string, string> = {},
+  ): NodeJS.ProcessEnv =>
+    fake.env(
+      { ...isolatedGitEnv(), WEKA_STATE_DIR: join(dir, "state") },
+      overrides,
+    );
+
+  const weka = (args: readonly string[], options: RunOptions = {}): CliResult =>
+    runCli(
+      options.cwd ?? worktree,
+      args,
+      options.env ?? environment(options.fake),
+      options.input ?? "",
+    );
+
+  /** Runs weka and fails the test unless it succeeds. */
+  const ok = (args: readonly string[], options: RunOptions = {}): CliResult => {
+    const result = weka(args, options);
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    return result;
+  };
+
+  /** The arguments of each call of `tool`, without the version checks. */
+  const calls = (tool: string): string[][] =>
+    fake
+      .calls()
+      .filter((call) => call.tool === tool && call.args[0] !== "--version")
+      .map((call) => call.args);
+
+  /** What the last `devcontainer exec` was told to run. */
+  const lastCommand = (): string[] => {
+    const args = calls("devcontainer").findLast((call) => call[0] === "exec");
+    assert.ok(args, "devcontainer exec was called");
+    return args.slice(args.indexOf("--") + 1);
+  };
+
+  return { primary, worktree, fake, environment, weka, ok, calls, lastCommand };
+}
+
+/** The value of WEKA_FAKE_EXEC. */
+const behaviour = (value: {
+  status?: number;
+  stdout?: string;
+  stderr?: string;
+  stdin?: boolean;
+}): Record<string, string> => ({ WEKA_FAKE_EXEC: JSON.stringify(value) });
+
+describe("weka exec and shell", () => {
+  it("run in the worktree's own container, by name or by current folder", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const id = fx.fake.state().containers[0]!.id;
+    for (const [args, cwd] of [
+      [["exec", "--", "pwd"], fx.worktree],
+      [["exec", "feat/one", "--", "pwd"], fx.primary],
+      [["shell"], fx.worktree],
+      [["shell", "feat-one"], fx.primary],
+    ] as const) {
+      fx.ok(args, { cwd });
+      const call = fx.fake
+        .calls()
+        .findLast((c) => c.tool === "devcontainer" && c.args[0] === "exec");
+      assert.deepEqual(call?.args.slice(0, 6), [
+        "exec",
+        "--container-id",
+        id,
+        "--workspace-folder",
+        ".",
+        "--",
+      ]);
+      assert.equal(canonicalPath(call.cwd), canonicalPath(fx.worktree));
+    }
+    const [sh, flag, script] = fx.lastCommand();
+    assert.deepEqual([sh, flag], ["sh", "-c"]);
+    assert.match(script ?? "", /\/etc\/passwd/);
+  });
+
+  it("pass on the exit code, and keep the streams apart and untouched", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    for (const args of [["exec", "--", "x"], ["shell"]]) {
+      for (const status of [0, 42, 255]) {
+        const result = fx.weka(args, {
+          fake: behaviour({ status, stdout: " out\n\n", stderr: "err" }),
+        });
+        assert.deepEqual(result, { status, stdout: " out\n\n", stderr: "err" });
+      }
+    }
+  });
+
+  it("pass on stdin", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    for (const args of [["exec", "--", "cat"], ["shell"]]) {
+      const input = "line one\nline two";
+      const result = fx.ok(args, { fake: behaviour({ stdin: true }), input });
+      assert.equal(result.stdout, input);
+    }
+  });
+
+  it("say so when there is no running container", () => {
+    const fx = fixture();
+    const refused = (pattern: RegExp, fake = {}): void => {
+      for (const args of [["exec", "--", "x"], ["shell"]]) {
+        const result = fx.weka(args, { fake });
+        assert.equal(result.status, 1);
+        assert.equal(result.stdout, "");
+        assert.ok(result.stderr.startsWith(`weka ${args[0]}: `));
+        assert.match(result.stderr, pattern);
+      }
+    };
+    refused(/feat\/one has no dev container.*'weka up feat\/one'/);
+    fx.ok(["up"]);
+    fx.ok(["down"]);
+    refused(/feat\/one isn't running.*'weka up feat\/one'/);
+    refused(/container engine isn't running/, { WEKA_FAKE_DOCKER_DOWN: "1" });
+    assert.ok(!fx.calls("devcontainer").some((args) => args[0] === "exec"));
+  });
+
+  it("exec passes everything after -- to the container unchanged", (t) => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const sh = findSh();
+    if (WINDOWS && sh === undefined) {
+      t.diagnostic("no POSIX sh, so arguments with line breaks aren't checked");
+    }
+    const check = (args: string[]): void => {
+      const command = [...PRINT_WORDS, ...args];
+      fx.ok(["exec", "--", ...command]);
+      const received = fx.lastCommand();
+      if (!WINDOWS || !args.some((arg) => /[\r\n]/.test(arg))) {
+        assert.deepEqual(received, command);
+      } else if (sh !== undefined) {
+        assert.deepEqual(received.slice(0, 2), ["sh", "-c"]);
+        assert.deepEqual(printedWords(sh, received[2] ?? ""), args);
+      }
+    };
+    // Known hard ones, so they run every time.
+    check(["", "a b", 'a"&b', "%PATH%", "^", "$HOME", "x\\", "é 😀"]);
+    check(["--", "-h", "--help", "--container-id", "007", "1e3", "help"]);
+    check(["one\ntwo\n", "\r\n", "'"]);
+    hegel.test(
+      (tc) => {
+        const count = tc.draw(gs.integers({ minValue: 1, maxValue: 4 }));
+        check(Array.from({ length: count }, () => drawCommandArgument(tc)));
+      },
+      { testCases: 10, suppressHealthCheck: [hegel.HealthCheck.TooSlow] },
+    );
+  });
+});
+
+/** The URI for the worktree `feat-one` at this path. */
+const uriOf = (worktree: string): string =>
+  `vscode-remote://dev-container+${Buffer.from(worktree).toString("hex")}/workspaces/feat-one`;
+
+describe("weka code", () => {
+  it("opens a running container without starting it again", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const ups = (): number =>
+      fx.calls("devcontainer").filter((args) => args[0] === "up").length;
+    const upsBefore = ups();
+    for (const [args, cwd] of [
+      [["code"], fx.worktree],
+      [["code", "feat/one"], fx.primary],
+    ] as const) {
+      const result = fx.ok(args, { cwd });
+      assert.equal(result.stdout, "Opened feat/one in VS Code.\n");
+      assert.equal(result.stderr, "");
+    }
+    assert.equal(ups(), upsBefore);
+    const opened = fx.calls("code");
+    assert.equal(opened.length, 2);
+    for (const [flag, uri] of opened) {
+      assert.equal(flag, "--folder-uri");
+      const hex = /\+([0-9a-f]+)\//.exec(uri ?? "")?.[1] ?? "";
+      const host = Buffer.from(hex, "hex").toString("utf8");
+      assert.equal(canonicalPath(host), canonicalPath(fx.worktree));
+      assert.equal(uri, uriOf(host));
+    }
+    // Else VS Code could look for the container in another Compose project.
+    const project = composeProjectName(canonicalPath(fx.primary), "feat-one");
+    const launches = fx.fake
+      .calls()
+      .filter((c) => c.tool === "code" && c.args[0] !== "--version");
+    for (const call of launches) assert.equal(call.project, project);
+  });
+
+  it("says so and starts the container when it isn't running", () => {
+    const fx = fixture();
+    const created = fx.ok(["code"]);
+    assert.match(
+      created.stderr,
+      /feat\/one isn't running, so weka is starting/,
+    );
+    assert.match(created.stdout, /^Created .*\n(.*\n)*Opened feat\/one/);
+    fx.ok(["down"]);
+    assert.match(
+      fx.ok(["code"]).stdout,
+      /^Started .*\n(.*\n)*Opened feat\/one/,
+    );
+    assert.equal(fx.fake.state().containers[0]?.running, true);
+    assert.equal(fx.calls("code").length, 2);
+  });
+
+  it("doesn't open VS Code when the container can't start", () => {
+    const fx = fixture();
+    const refused = (fake: Record<string, string>, pattern: RegExp): void => {
+      const result = fx.weka(["code"], { fake });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, pattern);
+      assert.deepEqual(fx.calls("code"), []);
+    };
+    refused(
+      { WEKA_FAKE_FAIL: "devcontainer:up" },
+      /weka code: devcontainer up/,
+    );
+    refused({ WEKA_FAKE_DOCKER_DOWN: "1" }, /container engine isn't running/);
+  });
+
+  it("explains a missing code command, a failing one and a missing config", () => {
+    const fx = fixture();
+    // A PATH with git and the fake Docker tools, and nothing else.
+    const bin = tempDir();
+    for (const tool of ["docker", "devcontainer"]) {
+      const name = WINDOWS ? `${tool}.cmd` : tool;
+      copyFileSync(join(fx.fake.binDir, name), join(bin, name));
+      if (!WINDOWS) chmodSync(join(bin, name), 0o755);
+    }
+    const found = spawnSync(WINDOWS ? "where.exe" : "which", ["git"], {
+      encoding: "utf8",
+    }).stdout.split(/\r?\n/)[0]!;
+    if (!WINDOWS) symlinkSync(found, join(bin, "git"));
+    const path = WINDOWS ? `${bin}${delimiter}${dirname(found)}` : bin;
+    const others = Object.entries(fx.environment()).filter(
+      ([key]) => key.toUpperCase() !== "PATH",
+    );
+    const missing = fx.weka(["code"], {
+      env: { ...Object.fromEntries(others), PATH: path },
+    });
+    assert.equal(missing.status, 1);
+    assert.match(
+      missing.stderr,
+      /weka code: VS Code's 'code' command isn't on/,
+    );
+    assert.deepEqual(fx.fake.state().containers, [], "nothing was started");
+
+    fx.ok(["up"]);
+    const failed = fx.weka(["code"], {
+      fake: { WEKA_FAKE_FAIL: "code:--folder-uri" },
+    });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /weka code: code failed: exit code 1/);
+
+    rmSync(join(fx.worktree, ".devcontainer", "devcontainer.json"));
+    const unreadable = fx.weka(["code"]);
+    assert.equal(unreadable.status, 1);
+    assert.match(unreadable.stderr, /can't read .*devcontainer\.json/);
+  });
+});

@@ -10,7 +10,10 @@ const CallSchema: z.ZodType<FakeCall> = z.object({
   tool: z.string(),
   args: z.array(z.string()),
   cwd: z.string(),
+  project: z.string().optional(),
 });
+
+const ResourceSchema = z.object({ labels: z.record(z.string(), z.string()) });
 
 const StateSchema: z.ZodType<FakeState> = z.object({
   containers: z.array(
@@ -22,8 +25,11 @@ const StateSchema: z.ZodType<FakeState> = z.object({
       image: z.string(),
       ports: z.array(z.number()),
       config: z.record(z.string(), z.unknown()),
+      mounts: z.array(z.string()).optional(),
     }),
   ),
+  volumes: z.record(z.string(), ResourceSchema).default({}),
+  networks: z.record(z.string(), ResourceSchema).default({}),
   images: z.record(
     z.string(),
     z.object({
@@ -43,6 +49,8 @@ export interface FakeCall {
   tool: string;
   args: string[];
   cwd: string;
+  /** COMPOSE_PROJECT_NAME. Only for `code`. */
+  project?: string | undefined;
 }
 
 export interface FakeContainer {
@@ -56,6 +64,12 @@ export interface FakeContainer {
   ports: number[];
   /** devcontainer.json as it was when the container was created. */
   config: Record<string, unknown>;
+  /** The names of the volumes it mounts. Only for a Compose service. */
+  mounts?: string[] | undefined;
+}
+
+export interface FakeResource {
+  labels: Record<string, string>;
 }
 
 export interface FakeImage {
@@ -69,10 +83,13 @@ export interface FakeState {
   containers: FakeContainer[];
   /** Keyed by the reference each image was pulled or built as. */
   images: Record<string, FakeImage>;
+  /** Keyed by name. */
+  volumes: Record<string, FakeResource>;
+  networks: Record<string, FakeResource>;
 }
 
 export interface FakeDocker {
-  /** Holds the `docker` and `devcontainer` launchers. Put it first on PATH. */
+  /** Holds the `docker`, `devcontainer` and `code` launchers. Put it first on PATH. */
   binDir: string;
   /** Holds calls.jsonl and state.json. */
   dataDir: string;
@@ -92,7 +109,7 @@ export interface FakeDocker {
   remove(): void;
 }
 
-/** Writes a `docker` or `devcontainer` launcher for the fake CLI into binDir. */
+/** Writes a launcher called `tool` for the fake CLI into binDir. */
 function writeLauncher(binDir: string, tool: string): void {
   if (process.platform === "win32") {
     writeText(
@@ -110,7 +127,7 @@ function writeLauncher(binDir: string, tool: string): void {
 }
 
 /**
- * A fake `docker` and `devcontainer` for the end-to-end tests. Each call is
+ * A fake `docker`, `devcontainer` and `code` for the end-to-end tests. Each call is
  * recorded, and containers persist between calls in dataDir. Remove it with
  * remove() when the test finishes.
  */
@@ -119,6 +136,8 @@ export function makeFakeDocker(): FakeDocker {
   const dataDir = makeTempDir("weka-fake-data-");
   writeLauncher(binDir, "docker");
   writeLauncher(binDir, "devcontainer");
+  // Always there, so that no test opens the developer's VS Code.
+  writeLauncher(binDir, "code");
 
   return {
     binDir,
@@ -151,7 +170,9 @@ export function makeFakeDocker(): FakeDocker {
     },
     state() {
       const path = join(dataDir, "state.json");
-      if (!existsSync(path)) return { containers: [], images: {} };
+      if (!existsSync(path)) {
+        return { containers: [], images: {}, volumes: {}, networks: {} };
+      }
       return StateSchema.parse(JSON.parse(readFileSync(path, "utf8")));
     },
     remove() {

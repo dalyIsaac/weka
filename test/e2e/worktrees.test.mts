@@ -168,10 +168,7 @@ describe("weka new", () => {
 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /created from main/);
-    assert.match(
-      result.stdout,
-      /Dev container: not created yet\. Start it with 'weka up /,
-    );
+    assert.match(result.stdout, /Created the dev container for feat\/one\./);
     const path = join(fx.worktrees, "feat-one");
     assert.ok(exists(path), "the folder is feat-one");
     assert.equal(
@@ -711,7 +708,7 @@ function developRepo(defaultBranch: string): Fixture {
   git(fx.primary, ["switch", "-q", "-c", "develop"]);
   writeFileSync(
     join(fx.primary, "weka.json"),
-    `${JSON.stringify({ minimumVersion: "0.1.0", defaultBranch }, null, 2)}\n`,
+    `${JSON.stringify({ minimumVersion: "0.1.0", defaultBranch, devcontainer: { image: "base" } }, null, 2)}\n`,
   );
   commitIn(fx.primary, "develop");
   git(fx.primary, ["push", "-q", "-u", "origin", "develop"]);

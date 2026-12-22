@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -15,6 +15,7 @@ import {
   type AddWorktreeMode,
   type BranchState,
 } from "./git.mts";
+import { exec } from "./exec.mts";
 import { resolveName, shortHash, slugify } from "./names.mts";
 
 /** The longest folder name, matching the limit in names.mts. */
@@ -199,6 +200,54 @@ export function decideRemoval(
   if (state.unpushed) reasons.push("unpushed commits");
   if (state.unmerged) reasons.push("unmerged commits");
   return { allowed: options.force || reasons.length === 0, reasons };
+}
+
+/**
+ * Why `git worktree remove` would refuse a worktree that decideRemoval allows,
+ * or undefined. Checked first, because its container and data go before it does.
+ */
+export function removalBlocker(
+  repo: string,
+  entry: Entry,
+  options: { force: boolean },
+): string | undefined {
+  if (listWorktrees(repo).some((w) => w.path === entry.path && w.locked)) {
+    return `it is locked. Unlock it with 'git worktree unlock ${entry.path}'`;
+  }
+  // git removes a worktree whose folder is missing without any other check.
+  if (!existsSync(entry.path)) return undefined;
+  const gitfile = statSync(join(entry.path, ".git"), { throwIfNoEntry: false });
+  const gitDir = git(entry.path, ["rev-parse", "--absolute-git-dir"]);
+  if (gitfile?.isFile() !== true || !gitDir.ok) {
+    return `its .git file is missing or broken, so git can't remove it. Run 'git worktree repair' in ${repo} and try again`;
+  }
+  if (options.force) return undefined;
+  if (hasSubmodules(entry.path, gitDir.stdout)) {
+    return "it has submodules, and git removes such a worktree only with --force";
+  }
+  // Again, although decideRemoval has the answer: that reads output too large
+  // for git(), and a git status that fails, as no changes.
+  const status = exec("git", ["status", "--porcelain"], { cwd: entry.path });
+  if (!status.ok) return `git status failed: ${status.stderr}`;
+  return status.stdout === "" ? undefined : "it has uncommitted changes";
+}
+
+/** Whether git counts the worktree at `path` as one with submodules. */
+function hasSubmodules(path: string, gitDir: string): boolean {
+  // Kept after the branch that had the submodule is no longer checked out.
+  if (folderNames(join(gitDir, "modules")).length > 0) return true;
+  // exec, because its output can be larger than git() allows.
+  const index = exec("git", ["ls-files", "--stage", "-z"], { cwd: path });
+  const links = index.stdout
+    .split("\0")
+    .filter((line) => line.startsWith("160000 "))
+    .map((line) => line.slice(line.indexOf("\t") + 1));
+  // Without .gitmodules, only a repository nested in the worktree counts.
+  return (
+    links.length > 0 &&
+    (existsSync(join(path, ".gitmodules")) ||
+      links.some((link) => existsSync(join(path, link, ".git"))))
+  );
 }
 
 /**

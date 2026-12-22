@@ -591,3 +591,57 @@ export function unsafeName(): gs.PrintableGenerator<string> {
     return parts.join(separator);
   });
 }
+
+/** Pieces of an argument that a shell, cmd.exe or an option parser could change. */
+const HARD_ARGUMENTS = [
+  "",
+  " ",
+  "\n",
+  "\r",
+  "\r\n",
+  "\t",
+  '"',
+  "'",
+  "\\",
+  '\\"',
+  "%PATH%",
+  "%1",
+  "%s",
+  "^",
+  "&",
+  "|",
+  "<",
+  ">",
+  "!",
+  "*",
+  ";",
+  "$HOME",
+  "$1",
+  "${1%.}",
+  "$(id)",
+  "`id`",
+  "-",
+  "--",
+  "-h",
+  "--help",
+  "--container-id",
+  "007",
+  "1e3",
+  "help",
+  "é",
+  "日本",
+  "😀",
+];
+
+/** Any argument of a command: no NUL and no lone surrogates, which none can have. */
+export function drawCommandArgument(tc: TestCase): string {
+  const piece = gs.oneOf(
+    gs.sampledFrom(HARD_ARGUMENTS),
+    gs.text({
+      maxSize: 4,
+      excludeCategories: ["Cs"],
+      excludeCharacters: "\0",
+    }),
+  );
+  return tc.draw(gs.arrays(piece, { maxSize: 4 })).join("");
+}

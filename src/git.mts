@@ -16,6 +16,8 @@ export interface WorktreeInfo {
   branch: string | undefined;
   bare: boolean;
   prunable: boolean;
+  /** Locked with `git worktree lock`, so git won't remove it. */
+  locked: boolean;
 }
 
 export interface BranchState {
@@ -102,6 +104,7 @@ export function listWorktrees(repo: string): WorktreeInfo[] {
         branch: undefined,
         bare: false,
         prunable: false,
+        locked: false,
       };
       worktrees.push(current);
     } else if (current === undefined) {
@@ -116,6 +119,8 @@ export function listWorktrees(repo: string): WorktreeInfo[] {
       current.bare = true;
     } else if (line.startsWith("prunable")) {
       current.prunable = true;
+    } else if (/^locked( |$)/.test(line)) {
+      current.locked = true;
     }
   }
   return worktrees;

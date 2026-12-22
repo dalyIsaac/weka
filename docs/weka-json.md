@@ -99,7 +99,7 @@ The name is upper-cased and hyphens become underscores:
 | `api-server` | `WEKA_PORT_API_SERVER`      | The container port (`8080`)   |
 | `api-server` | `WEKA_HOST_PORT_API_SERVER` | The host port reserved for it |
 
-`weka ls` doesn't show forwarded ports yet ([#29](https://github.com/dalyIsaac/weka/issues/29)).
+[`weka ls`](commands.md#ls) shows each worktree's ports.
 
 ### Default branch
 

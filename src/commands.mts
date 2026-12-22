@@ -47,6 +47,8 @@ export interface Parsed {
   positionals: string[];
   /** The command's own options that were given, such as `--laser`. */
   flags: string[];
+  /** The values of the command's options that take one, by option, such as `--from`. */
+  values?: Record<string, string>;
   /** Everything after `--`, for commands that pass it on. */
   rest: string[];
 }
@@ -61,6 +63,8 @@ export interface Command {
   maxPositionals: number;
   /** Options the command accepts besides `-h` and `--help`, with what each does. */
   flags: Record<string, string>;
+  /** Options that take a value, given as `--from x` or `--from=x`. */
+  valueFlags?: Record<string, { value: string; summary: string }>;
   /** Whether `-- <command>` is required. */
   passthrough: boolean;
   /** Whether the command refreshes the schema copy before doing anything. */
@@ -93,6 +97,13 @@ export const COMMANDS: readonly Command[] = [
       "Create a worktree from a branch, or from the default branch, and start its dev container",
     maxPositionals: 1,
     flags: {},
+    valueFlags: {
+      "--from": {
+        value: "<branch>",
+        summary:
+          "Create the branch from this one, instead of from the default branch",
+      },
+    },
     passthrough: false,
     refreshesSchema: true,
     handler: newWorktree,
@@ -294,6 +305,11 @@ function commandHelp(command: Command): string {
   }
   const options: Record<string, string> = {
     ...command.flags,
+    ...Object.fromEntries(
+      Object.entries(command.valueFlags ?? {}).map(
+        ([flag, { value, summary }]) => [`${flag} ${value}`, summary],
+      ),
+    ),
     "-h, --help": "Show this help",
   };
   const width = Math.max(...Object.keys(options).map((o) => o.length));
@@ -323,8 +339,19 @@ export function parseArguments(
   }
   const positionals: string[] = [];
   const flags: string[] = [];
+  const values: Record<string, string> = {};
   let rest: string[] = [];
+  /** The option whose value comes next. */
+  let pending: string | undefined;
+  const missing = (flag: string): string =>
+    `${flag} needs a value: ${flag} ${command.valueFlags?.[flag]?.value}`;
   for (const [i, arg] of args.entries()) {
+    if (pending !== undefined) {
+      if (arg === "" || arg.startsWith("-")) return missing(pending);
+      values[pending] = arg;
+      pending = undefined;
+      continue;
+    }
     if (arg === "--") {
       if (!command.passthrough) return `unexpected argument '--'`;
       rest = args.slice(i + 1);
@@ -334,16 +361,28 @@ export function parseArguments(
       flags.push(arg);
       continue;
     }
+    const [name = "", ...parts] = arg.split("=");
+    if (Object.hasOwn(command.valueFlags ?? {}, name)) {
+      if (parts.length === 0) {
+        pending = name;
+        continue;
+      }
+      const value = parts.join("=");
+      if (value === "") return missing(name);
+      values[name] = value;
+      continue;
+    }
     if (arg.startsWith("-") && arg !== "-") return `unknown option '${arg}'`;
     positionals.push(arg);
   }
+  if (pending !== undefined) return missing(pending);
   if (positionals.length > command.maxPositionals) {
     return `unexpected argument '${positionals[command.maxPositionals]}'`;
   }
   if (command.passthrough && rest.length === 0) {
     return "missing command; pass it after `--`";
   }
-  return { positionals, flags, rest };
+  return { positionals, flags, values, rest };
 }
 
 export async function runCommand(

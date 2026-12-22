@@ -33,6 +33,8 @@ const VOCABULARY: string[] = [
   "-",
   "--nope",
   "--laser",
+  "--from",
+  "--from=main",
   "",
 ];
 

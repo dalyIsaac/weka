@@ -16,6 +16,8 @@ weka
 │
 ├── Manage worktrees
 │   ├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
+│   │   └── --from <branch>                 Create the branch from this one, instead of from the default branch
+│   │
 │   ├── ls                                  List worktrees, with their dev containers and ports (alias list)
 │   ├── rm <branch or name>                 Remove a worktree and its dev container (alias remove)
 │   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes, or when its container can't be removed
@@ -52,6 +54,16 @@ The argument is required.
 - An existing local branch is checked out.
 - An existing branch on `origin` is tracked.
 - Otherwise a new branch is created from the default branch, preferring `origin`'s copy of it.
+
+Pass `--from <branch>` to create the new branch from another branch, for example to build on work that isn't merged yet:
+
+```sh
+weka new my-fix --from big-feature
+```
+
+It uses your local branch if there is one, or else `origin`'s.
+`--from origin/big-feature` always uses `origin`'s.
+If the new branch already exists, `weka new --from` fails and changes nothing.
 
 The default branch is `defaultBranch` in `weka.json` when it is set.
 Otherwise it is `origin/HEAD` when it is set.

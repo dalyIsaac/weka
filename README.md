@@ -29,22 +29,25 @@ This creates `weka.json` and a local copy of its schema, and sets up editors to 
 
 ## Commands
 
-| Command                    | What it does                                                      |
-| -------------------------- | ----------------------------------------------------------------- |
-| `init`                     | Create `weka.json` and the schema copy                            |
-| `about`                    | Print the logo, version and install location                      |
-| `setup`                    | Clone or adopt the primary clone and create its worktrees folder  |
-| `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees and their dev containers |
-| `up`, `down`               | Start and stop a worktree's dev container                         |
-| `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container   |
-| `completion`               | Print a script that adds tab completion to your shell             |
+| Command                    | What it does                                                        |
+| -------------------------- | ------------------------------------------------------------------- |
+| `init`                     | Create `weka.json` and the schema copy                              |
+| `about`                    | Print the logo, version and install location                        |
+| `setup`                    | Clone or adopt the primary clone and create its worktrees folder    |
+| `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees and their dev containers   |
+| `cd`, `path`               | Change to a worktree's folder, or print it                          |
+| `up`, `down`               | Start and stop a worktree's dev container                           |
+| `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container     |
+| `completion`               | Print a script that adds tab completion and `weka cd` to your shell |
 
 `weka new` and `weka rm` need a branch or worktree name.
 `weka up`, `weka down`, `weka shell`, `weka exec` and `weka code` default to the current worktree.
+`weka cd` and `weka path` default to the primary clone.
 `weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
 
 See [docs/commands.md](docs/commands.md) for arguments and aliases, or run `weka --help`.
 weka has [tab completion](docs/commands.md#weka-completion-shell) for bash, zsh, fish and PowerShell.
+The same script makes [`weka cd`](docs/commands.md#weka-cd-branch-or-name) work.
 
 ## Documentation
 

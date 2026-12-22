@@ -2,26 +2,30 @@ import { readFileSync } from "node:fs";
 
 import type { Parsed, RunResult } from "./commands.mts";
 
-/** The script for each shell, in the package's completions folder. */
-const SCRIPTS: Readonly<Record<string, string>> = {
-  bash: "weka.bash",
-  zsh: "weka.zsh",
-  fish: "weka.fish",
-  powershell: "weka.ps1",
+/** The scripts for each shell. PowerShell's function is apart, because `weka setup` installs it too. */
+const SCRIPTS: Readonly<Record<string, readonly string[]>> = {
+  bash: ["completions/weka.bash"],
+  zsh: ["completions/weka.zsh"],
+  fish: ["completions/weka.fish"],
+  powershell: ["completions/weka.ps1", "powershell/weka.ps1"],
 };
 
 export const SHELLS: readonly string[] = Object.keys(SCRIPTS);
 
-/** `weka completion <shell>`: prints the script that adds tab completion to a shell. */
+/** `weka completion <shell>`: prints the script that adds tab completion and `weka cd` to a shell. */
 export function completionCommand(parsed: Parsed): RunResult {
   const shell = parsed.positionals[0];
-  const file =
+  const files =
     shell !== undefined && Object.hasOwn(SCRIPTS, shell)
       ? SCRIPTS[shell]
       : undefined;
-  if (file !== undefined) {
-    const url = new URL(`../completions/${file}`, import.meta.url);
-    return { exitCode: 0, stdout: readFileSync(url, "utf8"), stderr: "" };
+  if (files !== undefined) {
+    const stdout = files
+      .map((file) =>
+        readFileSync(new URL(`../${file}`, import.meta.url), "utf8"),
+      )
+      .join("\n");
+    return { exitCode: 0, stdout, stderr: "" };
   }
   const problem =
     shell === undefined

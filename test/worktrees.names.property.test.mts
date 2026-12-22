@@ -7,6 +7,7 @@ import { after, before, describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
+import { pathCommand } from "../src/folder-commands.mts";
 import {
   createWorktree,
   resolveEntry,
@@ -133,6 +134,24 @@ describe("every command accepts the name and the slug", () => {
                 `${orderLabel}: no entry for slug ${entry.slug}`,
               );
               assert.equal(real(bySlug.path), real(entry.path), orderLabel);
+            }
+
+            // From any worktree, and without a weka.json.
+            const inputs = slugIsShadowed(entry, entries)
+              ? [entry.name]
+              : [entry.name, entry.slug];
+            for (const input of inputs) {
+              const printed = pathCommand(
+                { positionals: [input], flags: [], rest: [] },
+                { cwd: entry.path, version: "0.0.0", color: false },
+              );
+              assert.equal(printed.stderr, "", orderLabel);
+              assert.match(printed.stdout, /^[^\n]+\n$/);
+              assert.equal(
+                real(printed.stdout.slice(0, -1)),
+                real(entry.path),
+                orderLabel,
+              );
             }
           }
         });

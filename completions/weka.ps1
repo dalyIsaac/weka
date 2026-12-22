@@ -1,4 +1,4 @@
-# PowerShell completion for weka.
+# PowerShell completion for weka, and the function that "weka cd" needs.
 #
 # To install it, add this line to your profile (the path in $PROFILE):
 #
@@ -55,14 +55,19 @@ Register-ArgumentCompleter -Native -CommandName 'weka', 'weka.cmd', 'weka.ps1' -
     $name = [string]$commandAst.GetCommandName()
     $command = Get-Command -Name $name -ErrorAction Ignore | Select-Object -First 1
     if ($command -is [System.Management.Automation.AliasInfo]) { $command = $command.ResolvedCommand }
-    # The function that 'weka setup' adds runs the first of these.
-    if ($command -is [System.Management.Automation.FunctionInfo]) {
+    # The function at the end of this script runs the first of these.
+    $isFunction = $command -is [System.Management.Automation.FunctionInfo]
+    if ($isFunction) {
         $command = Get-Command -Name $command.Name -CommandType ExternalScript, Application -ErrorAction Ignore | Select-Object -First 1
     }
     if ($command) { $name = $command.Name }
     if ($name -match '\.(cmd|bat)$') { $unsafe = '[&|<>^%"!]' }
+    # For 'weka cd', the function passes the name on in base64.
+    if ($isFunction -and $words[0] -ceq 'cd') { $unsafe = '[^\s\S]' }
 
-    # Returning nothing makes PowerShell complete file names.
+    # Returning nothing makes PowerShell complete file names. $null doesn't, and
+    # a file name wouldn't be a worktree.
+    if ($text -eq '' -and $words.Count -gt 1 -and $words[0] -cin 'cd', 'path') { return $null }
     foreach ($candidate in $text.Split([char]10)) {
         if ($candidate -eq '' -or $candidate -match $unsafe) { continue }
         $quoted = $candidate

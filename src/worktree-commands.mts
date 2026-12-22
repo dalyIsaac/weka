@@ -67,6 +67,7 @@ function table(rows: readonly (readonly string[])[]): string {
 function nextCommands(entry: Pick<Entry, "name" | "slug">): string {
   const name = /^[\w.][\w./+-]*$/.test(entry.name) ? entry.name : entry.slug;
   const rows = [
+    [`weka cd ${name}`, "Go to its folder"],
     [`weka shell ${name}`, "Open a shell in the dev container"],
     [`weka exec ${name} -- <command>`, "Run a command in it"],
     [`weka code ${name}`, "Open it in VS Code"],

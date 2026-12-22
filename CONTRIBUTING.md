@@ -223,10 +223,12 @@ They remove the containers, networks, volumes and images that they create, but k
 
 `weka completion <shell>` prints a script from `completions/`.
 The scripts call the hidden `weka __complete <words...>`, which prints one candidate per line.
+They also define the `weka` function for `weka cd`, which gets the folder from the hidden `weka __cd [<name>]`.
+PowerShell's function is in `powershell/weka.ps1`, because `weka setup` installs it too.
 A branch name can hold shell syntax such as `$(command)`, so a script must never evaluate a candidate or a typed word.
 
 Tests in `test/shells/` run each shell in a terminal, in a Docker container, with weka installed from its package.
-They type a line, press Tab and Enter, and check the arguments that weka gets.
+They type a line, press Tab and Enter, and check the arguments that weka gets, or the folder that `weka cd` leads to.
 They cover bash 5.2 and 3.2, zsh, fish 4 and 3, and PowerShell 7.
 `test/e2e/completion.test.mts` also tries the shells installed on your machine, including Windows PowerShell 5.1.
 

@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 
 import { confirmFromStdin } from "./confirm.mts";
-import { COMPLETE_COMMAND, completeOutput } from "./completion.mts";
+import {
+  COMPLETE_COMMAND,
+  completeOutput,
+  wordsFromShell,
+} from "./completion.mts";
 import {
   COMMANDS,
   findCommand,
@@ -9,6 +13,7 @@ import {
   runCommand,
   type RunResult,
 } from "./commands.mts";
+import { CD_COMMAND } from "./folder-commands.mts";
 
 export type { RunResult } from "./commands.mts";
 
@@ -70,21 +75,28 @@ export async function run(
     };
   }
 
-  const command = Object.hasOwn(Object.prototype, first)
+  const shellFunction = first === CD_COMMAND;
+  const name = shellFunction ? "cd" : first;
+  const command = Object.hasOwn(Object.prototype, name)
     ? undefined
-    : findCommand(first);
+    : findCommand(name);
   if (command === undefined) {
     return unknownCommand(first);
   }
 
-  return runCommand(command, rest, {
+  const { words, encode } = shellFunction
+    ? wordsFromShell(rest)
+    : { words: rest, encode: (text: string) => text };
+  const result = await runCommand(command, words, {
     cwd: options.cwd ?? process.cwd(),
     version: options.version ?? getVersion(),
     color:
       options.color ??
       (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
+    shellFunction,
     confirm: confirmFromStdin,
     // Questions are written to stderr, so that has to be visible too.
     interactive: process.stdin.isTTY && process.stderr.isTTY,
   });
+  return { ...result, stdout: encode(result.stdout) };
 }

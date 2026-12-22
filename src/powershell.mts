@@ -138,7 +138,7 @@ function install(profiles: readonly Profile[]): string {
 }
 
 /**
- * Offers to make an unquoted `--` work in PowerShell, by loading
+ * Offers to make `weka cd` and an unquoted `--` work in PowerShell, by loading
  * powershell/weka.ps1 from the user's profiles. Asks before it adds its block
  * to a profile, so it does nothing without a terminal. Where the block already
  * is, it brings the block and the script up to date without asking.
@@ -162,7 +162,7 @@ export function setUpPowerShell(context: Context): {
     }
     const missing = profiles.filter((p) => p.block === "absent");
     const ask = context.confirm ?? confirmFromStdin;
-    const question = `PowerShell drops the -- of 'weka exec -- <command>', unless it is quoted.\n${missing.map((p) => `  ${p.path}\n`).join("")}Add a block to your PowerShell profile, listed above, to fix that?`;
+    const question = `PowerShell drops the -- of 'weka exec -- <command>', unless it is quoted, and 'weka cd' needs a function.\n${missing.map((p) => `  ${p.path}\n`).join("")}Add a block to your PowerShell profile, listed above, for both?`;
     const add = missing.length > 0 && ask(question);
     const chosen = profiles.filter(
       (p) => p.block !== "broken" && (add || p.block !== "absent"),

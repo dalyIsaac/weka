@@ -239,8 +239,13 @@ A config that uses Compose also needs:
   compat_api_enforce_docker_hub = false
   ```
 
+For the dev container's service in a Compose config, Weka turns off SELinux labels, as the dev container CLI does for other containers.
+Without root, it also sets `userns_mode: keep-id`, so that the container's user can write to the worktree.
+It does so only when `remoteUser` or `containerUser` in `weka.json` names a user other than root, and the service has no `userns_mode` of its own.
+
 Known limits:
 
+- Podman 5.5 and later fetch a newer base image whenever they build a Dockerfile, not only with `weka up --rebuild`.
 - Losing the build cache can count as a changed image, so that `weka up` asks to recreate the container.
 - Images need their full name, such as `docker.io/library/debian`, unless Podman has a short name or a search registry for them.
 

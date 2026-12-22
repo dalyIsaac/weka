@@ -666,7 +666,10 @@ describe(
         const marker = (id: string): string => fx.inside(id, "cat /opt/marker");
         assert.match((await fx.ok("up")).stdout, /^Created/);
         const first = fx.container();
-        assert.equal(marker(first), "old");
+        // Podman 5.5 and later always fetch it (see docs/commands.md).
+        if (!/podman version 5\./i.test(docker("--version"))) {
+          assert.equal(marker(first), "old");
+        }
         assert.match((await fx.ok("up")).stdout, /already running/);
         assert.equal(fx.container(), first);
 

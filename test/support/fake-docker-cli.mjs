@@ -26,7 +26,8 @@
 //   WEKA_FAKE_PODMAN       "1" prints what Podman does where weka reads something
 //                          that differs: the keys of `network inspect`, and
 //                          localhost/ before the names of built images. It
-//                          also has no containerd image store.
+//                          also has no containerd image store, and `--version`
+//                          names Podman.
 //   WEKA_FAKE_EXEC         What the command given to `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
@@ -370,13 +371,14 @@ function parseOverride(text) {
   for (const line of text.split(/\r?\n/)) {
     let match;
     if (line === "" || line === "services:") continue;
-    if ((match = /^name: (".*")$/.exec(line))) {
-      model.name = JSON.parse(match[1]);
+    if ((match = /^(?:| {4})(name|userns_mode): (".*")$/.exec(line))) {
+      const owner = { name: model, userns_mode: service }[match[1]];
+      owner[match[1]] = JSON.parse(match[2]);
     } else if ((match = /^ {2}(".*"):$/.exec(line))) {
       service = model.services[JSON.parse(match[1])] = {};
     } else if (
       service &&
-      (match = /^ {4}(labels|ports|volumes):$/.exec(line))
+      (match = /^ {4}(labels|ports|volumes|security_opt):$/.exec(line))
     ) {
       section = match[1];
       service[section] = section === "labels" ? {} : [];
@@ -770,7 +772,7 @@ function info(format) {
 function docker(sub, rest) {
   switch (sub) {
     case "--version":
-      console.log("Docker version 0.0.0-fake");
+      console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
       return 0;
     case "info":
       return info(flagValue(rest, "--format"));

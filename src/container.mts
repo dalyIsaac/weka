@@ -93,6 +93,7 @@ const composeModelSchema = z.object({
         image: z.string().optional(),
         build: buildSchema.optional(),
         ports: z.array(z.unknown()).nullish(),
+        userns_mode: z.string().optional(),
       }),
     )
     .default({}),
@@ -458,6 +459,11 @@ export function composeBuildContents(
   // If this fails, `weka rm` still removes them.
   exec("docker", ["image", "rm", ...refs], { cwd });
   return contents;
+}
+
+/** Whether `docker` runs Podman. */
+export function isPodman(cwd: string): boolean {
+  return /podman/i.test(exec("docker", ["--version"], { cwd }).stdout);
 }
 
 /** `compose` followed by a `-f` for each file. */

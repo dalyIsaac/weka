@@ -33,10 +33,10 @@ export interface RunOptions {
   color?: boolean;
 }
 
-export function run(
+export async function run(
   args: readonly string[],
   options: RunOptions = {},
-): RunResult {
+): Promise<RunResult> {
   const [first, ...rest] = args;
 
   if (first === undefined || first === "-h" || first === "--help") {

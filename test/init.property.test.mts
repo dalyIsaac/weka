@@ -16,7 +16,7 @@ import { parse, type ParseError } from "jsonc-parser";
 import { parseConfigText, stripBom } from "../src/config.mts";
 import { run } from "../src/index.mts";
 import { objectOrEmpty } from "./support/json.mts";
-import { withTempDir } from "./support/temp.mts";
+import { withTempDirAsync } from "./support/temp.mts";
 
 /** A directory weka treats as a repository root, without the cost of `git init`. */
 function fakeRepo(dir: string): void {
@@ -65,16 +65,16 @@ function drawSettings(tc: hegel.TestCase): string {
 }
 
 describe("weka init properties", () => {
-  it("never throws on any settings.json, and never loses what was there", () =>
-    hegel.test(
-      (tc) => {
+  it("never throws on any settings.json, and never loses what was there", async () =>
+    hegel.testAsync(
+      async (tc) => {
         const content = tc.draw(gs.composite(drawSettings));
-        withTempDir((dir) => {
+        await withTempDirAsync(async (dir) => {
           fakeRepo(dir);
           mkdirSync(join(dir, ".vscode"));
           const path = join(dir, ".vscode", "settings.json");
           writeFileSync(path, content);
-          const result = run(["init"], { cwd: dir });
+          const result = await run(["init"], { cwd: dir });
           assert.equal(result.exitCode, 0, result.stderr);
           assert.equal(existsSync(join(dir, "weka.json")), true);
 
@@ -119,9 +119,9 @@ describe("weka init properties", () => {
       { testCases: 80 },
     ));
 
-  it("keeps CRLF line endings in .gitattributes and stays idempotent", () =>
-    hegel.test(
-      (tc) => {
+  it("keeps CRLF line endings in .gitattributes and stays idempotent", async () =>
+    hegel.testAsync(
+      async (tc) => {
         const style = tc.draw(gs.sampledFrom(["\n", "\r\n"]));
         const lines = tc.draw(unrelatedLines());
         const finalNewline = tc.draw(gs.booleans());
@@ -129,11 +129,11 @@ describe("weka init properties", () => {
           lines.join(style) + (finalNewline && lines.length > 0 ? style : "");
         // A file with no line break yet has no style to follow, so it gets "\n".
         const eol = original.includes("\r\n") ? "\r\n" : "\n";
-        withTempDir((dir) => {
+        await withTempDirAsync(async (dir) => {
           fakeRepo(dir);
           const path = join(dir, ".gitattributes");
           writeFileSync(path, original);
-          assert.equal(run(["init"], { cwd: dir }).exitCode, 0);
+          assert.equal((await run(["init"], { cwd: dir })).exitCode, 0);
           const first = readFileSync(path, "utf8");
           assert.equal(first.startsWith(original), true);
           assert.equal(first.endsWith(`${GIT_ATTRIBUTE}${eol}`), true);
@@ -145,21 +145,21 @@ describe("weka init properties", () => {
           );
 
           rmSync(join(dir, "weka.json"));
-          assert.equal(run(["init"], { cwd: dir }).exitCode, 0);
+          assert.equal((await run(["init"], { cwd: dir })).exitCode, 0);
           assert.equal(readFileSync(path, "utf8"), first);
         });
       },
       { testCases: 60 },
     ));
 
-  it("keeps existing settings and attributes, and adds each association once", () =>
-    hegel.test((tc) => {
+  it("keeps existing settings and attributes, and adds each association once", async () =>
+    hegel.testAsync(async (tc) => {
       const key = tc.draw(
         gs.fromRegex("[a-z]{1,8}\\.[a-z]{1,8}", { fullmatch: true }),
       );
       const value = tc.draw(gs.integers({ minValue: 0, maxValue: 1000 }));
       const lines = tc.draw(unrelatedLines());
-      withTempDir((dir) => {
+      await withTempDirAsync(async (dir) => {
         fakeRepo(dir);
         mkdirSync(join(dir, ".vscode"));
         writeFileSync(
@@ -168,7 +168,7 @@ describe("weka init properties", () => {
         );
         writeFileSync(join(dir, ".gitattributes"), `${lines.join("\n")}\n`);
 
-        const result = run(["init"], { cwd: dir });
+        const result = await run(["init"], { cwd: dir });
         assert.equal(result.exitCode, 0, result.stderr);
 
         const settingsText = readFileSync(
@@ -197,8 +197,8 @@ describe("weka init properties", () => {
       });
     }));
 
-  it("writes a config that parses and has the running version", () =>
-    hegel.test((tc) => {
+  it("writes a config that parses and has the running version", async () =>
+    hegel.testAsync(async (tc) => {
       const version = tc.draw(
         gs.fromRegex(
           "(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})",
@@ -207,9 +207,9 @@ describe("weka init properties", () => {
           },
         ),
       );
-      withTempDir((dir) => {
+      await withTempDirAsync(async (dir) => {
         fakeRepo(dir);
-        const result = run(["init"], { cwd: dir, version });
+        const result = await run(["init"], { cwd: dir, version });
         assert.equal(result.exitCode, 0, result.stderr);
         const parsed = parseConfigText(
           readFileSync(join(dir, "weka.json"), "utf8"),

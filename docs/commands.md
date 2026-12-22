@@ -124,14 +124,16 @@ Before it removes anything, `weka rm` lists what it will remove and asks for con
 
 In a terminal, it asks up to three questions after the list, each of which starts with `Remove`:
 
-1. Whether to remove the branch. Enter keeps it.
-2. Whether to remove the images that were built for the worktree. Enter removes them.
-3. Whether to remove the worktree, with what you chose. Enter aborts.
+1. Whether to remove the worktree, with its containers, networks and volumes. Enter aborts, and nothing else is asked.
+2. Whether to remove the branch. Enter keeps it.
+3. Whether to remove the images that were built for the worktree. Enter removes them.
 
+Nothing is removed until you have answered them all, so you can still press `Ctrl+C`.
 `--delete-branch` and `--keep-images` skip their own question.
-Without a terminal on both stdin and stderr, only the last question is asked, and its answer is read from stdin.
+Without a terminal on both stdin and stderr, only the first question is asked, and its answer is read from stdin.
+It then names everything that goes.
 
-`--yes` asks nothing, and does what Enter does for the first two questions and `y` for the last:
+`--yes` asks nothing, and does what `y` does for the first question and Enter for the others:
 
 - it removes the worktree, its containers and its networks;
 - it **deletes the volumes of its Compose project, with the data in them**;

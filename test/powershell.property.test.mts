@@ -14,16 +14,16 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
 import { profileBlock, setUpPowerShell } from "../src/powershell.mts";
-import { withTempDir } from "./support/temp.mts";
+import { withTempDir, withTempDirAsync } from "./support/temp.mts";
 
 const SCRIPT = join(import.meta.dirname, "..", "powershell", "weka.ps1");
 
 /** Runs `fn` with weka's state folder in `dir`. */
-function withState<T>(dir: string, fn: () => T): T {
+async function withState<T>(dir: string, fn: () => Promise<T>): Promise<T> {
   const before = process.env["WEKA_STATE_DIR"];
   process.env["WEKA_STATE_DIR"] = dir;
   try {
-    return fn();
+    return await fn();
   } finally {
     if (before === undefined) delete process.env["WEKA_STATE_DIR"];
     else process.env["WEKA_STATE_DIR"] = before;
@@ -31,11 +31,11 @@ function withState<T>(dir: string, fn: () => T): T {
 }
 
 describe("setting up a PowerShell profile", () => {
-  it("only adds one block, after a yes, and keeps what was there", () => {
-    withTempDir((root) => {
+  it("only adds one block, after a yes, and keeps what was there", async () => {
+    await withTempDirAsync(async (root) => {
       let run = 0;
-      hegel.test(
-        (tc) => {
+      await hegel.testAsync(
+        async (tc) => {
           const dir = join(root, String(run++));
           const state = join(dir, "state");
           const profile = join(dir, "Documents", "profile.ps1");
@@ -65,7 +65,7 @@ describe("setting up a PowerShell profile", () => {
               }),
             );
 
-          assert.equal(setUp(yes).stderr, "");
+          assert.equal((await setUp(yes)).stderr, "");
           assert.equal(asked, 1);
           if (!yes) {
             assert.equal(existsSync(state), false);
@@ -89,7 +89,7 @@ describe("setting up a PowerShell profile", () => {
 
           // Again: no question and no second block, but a fresh script.
           writeFileSync(join(state, "weka.ps1"), "old");
-          assert.deepEqual(setUp(true), { stdout: "", stderr: "" });
+          assert.deepEqual(await setUp(true), { stdout: "", stderr: "" });
           assert.equal(asked, 1);
           assert.deepEqual(readFileSync(profile), added);
 
@@ -109,7 +109,7 @@ describe("setting up a PowerShell profile", () => {
           ]);
           const edited = block.replace("if (", "# mine\r\nif (0 -and ");
           writeFileSync(profile, Buffer.concat([head, as(edited), tail]));
-          assert.match(setUp(true).stdout, /^Updated weka's block in /);
+          assert.match((await setUp(true)).stdout, /^Updated weka's block in /);
           assert.equal(asked, 1);
           assert.deepEqual(
             readFileSync(profile),
@@ -133,7 +133,10 @@ describe("setting up a PowerShell profile", () => {
           );
           const damaged = Buffer.concat([kept, as("\n"), broken]);
           writeFileSync(profile, damaged);
-          assert.match(setUp(true).stderr, /^warning: left .* don't pair up/);
+          assert.match(
+            (await setUp(true)).stderr,
+            /^warning: left .* don't pair up/,
+          );
           assert.equal(asked, 1);
           assert.deepEqual(readFileSync(profile), damaged);
           assert.deepEqual(

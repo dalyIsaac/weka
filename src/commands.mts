@@ -44,13 +44,13 @@ export interface Context {
   /** Whether output may use ANSI colours. */
   color: boolean;
   /**
-   * Asks a yes/no question before a destructive step. Defaults to reading stdin.
+   * Asks a yes/no question before a destructive step. Defaults to prompts in a terminal, or else to reading stdin.
    * An answer that is neither gives `fallback`, which is false by default.
    */
   confirm?: (question: string, fallback?: boolean) => boolean;
   /** Whether a person can answer, so that optional questions are worth asking. */
   interactive?: boolean;
-  /** Whether stdin and stdout are both terminals, so that weka can ask for an argument that was left out. */
+  /** Whether stdin and stdout are both terminals, so that weka can show prompts. */
   terminal?: boolean;
   /** Asks for arguments that were left out. Defaults to prompts in the terminal. */
   prompter?: Prompter;

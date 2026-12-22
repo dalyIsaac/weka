@@ -159,7 +159,10 @@ function clone(url: string, target: string): string | undefined {
  * repository name) or, with no arguments, adopts the clone containing the
  * current folder. Safe to run again.
  */
-export function setup(parsed: Parsed, context: Context): RunResult {
+export async function setup(
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
   const [url, dirArgument] = parsed.positionals;
 
   const problems = checkPrerequisites();
@@ -267,7 +270,7 @@ export function setup(parsed: Parsed, context: Context): RunResult {
   if (loaded.status === "none") {
     stderr += `warning: ${root} has no ${CONFIG_FILE}; run 'weka init' in it.\n`;
   }
-  const powerShell = setUpPowerShell(context);
+  const powerShell = await setUpPowerShell(context);
   stdout += powerShell.stdout;
   stderr += powerShell.stderr;
   return { exitCode: 0, stdout, stderr };

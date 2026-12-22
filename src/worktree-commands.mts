@@ -5,7 +5,7 @@ import { containerStates, type ContainerState } from "./container-state.mts";
 import { up } from "./container-commands.mts";
 import { loadConfig } from "./config.mts";
 import { fetchPrune, listWorktrees } from "./git.mts";
-import { confirmFromStdin } from "./confirm.mts";
+import { askWhatElse, askYesNo, type Extra } from "./confirm.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, releasePorts } from "./ports.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
@@ -487,34 +487,47 @@ function removalWords(removable: readonly Removable[]): {
  * branches and images are asked about only when someone can answer. Otherwise
  * the first question names those that go.
  */
-function askToRemove(
+async function askToRemove(
   context: Context,
   options: RemovalOptions,
   removable: readonly Removable[],
-  extra: { before: string; after: string; branchDecided: boolean },
-): RemovalOptions | undefined {
-  const ask = context.confirm ?? confirmFromStdin;
+  given: { before: string; after: string; branchDecided: boolean },
+): Promise<RemovalOptions | undefined> {
   const words = removalWords(removable);
   const interactive = context.interactive === true;
-  const askBranches =
-    interactive && words.branches !== undefined && !extra.branchDecided;
-  const askImages = interactive && words.images !== undefined;
+  const extras: Extra<"branches" | "images">[] = [];
+  if (interactive && words.branches !== undefined && !given.branchDecided) {
+    extras.push({
+      value: "branches",
+      what: words.branches,
+      checked: options.deleteBranch,
+    });
+  }
+  if (interactive && words.images !== undefined) {
+    extras.push({ value: "images", what: words.images, checked: true });
+  }
+  const isAsked = (value: "branches" | "images"): boolean =>
+    extras.some((extra) => extra.value === value);
 
   const things = [
     words.worktrees,
-    options.deleteBranch && !askBranches ? words.branches : undefined,
-    askImages ? undefined : words.images,
+    options.deleteBranch && !isAsked("branches") ? words.branches : undefined,
+    isAsked("images") ? undefined : words.images,
   ].filter((thing) => thing !== undefined);
-  const list = `${extra.before}Worktree${removable.length === 1 ? "" : "s"} to remove:\n${plannedLines(removable)}${extra.after}`;
-  if (!ask(`${list}Remove ${listed(things)}?`)) return undefined;
+  const list = `${given.before}Worktree${removable.length === 1 ? "" : "s"} to remove:\n${plannedLines(removable)}${given.after}`;
+  if (!(await askYesNo(context, list, `Remove ${listed(things)}?`))) {
+    return undefined;
+  }
+  const chosen = await askWhatElse(context, extras);
+  if (chosen === undefined) return undefined;
 
   return {
     ...options,
-    deleteBranch: askBranches
-      ? ask(`Remove ${words.branches}?`, options.deleteBranch)
+    deleteBranch: isAsked("branches")
+      ? chosen.includes("branches")
       : options.deleteBranch,
-    keepImages: askImages
-      ? !ask(`Remove ${words.images}?`, true)
+    keepImages: isAsked("images")
+      ? !chosen.includes("images")
       : options.keepImages,
   };
 }
@@ -572,7 +585,7 @@ export async function removeWorktreeCommand(
     }
 
     if (!yes) {
-      const answers = askToRemove(context, options, [{ entry, plan }], {
+      const answers = await askToRemove(context, options, [{ entry, plan }], {
         before: warningLines(plan.warnings),
         after: "",
         branchDecided: options.deleteBranch,
@@ -718,7 +731,7 @@ export async function pruneWorktrees(
     if (yes) {
       stderr += `${blockedLines}${planWarnings}`;
     } else {
-      const answers = askToRemove(context, options, removable, {
+      const answers = await askToRemove(context, options, removable, {
         before: `${planWarnings}${blockedLines}`,
         after: skippedNote,
         branchDecided: false,

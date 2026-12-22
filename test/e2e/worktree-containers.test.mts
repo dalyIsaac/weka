@@ -907,8 +907,8 @@ describe("asking what to remove", () => {
         ["", fallback],
       ] as const) {
         const script = `
-          import { confirmFromStdin } from ${source("confirm.mts")};
-          process.stdout.write(String(confirmFromStdin("Remove it?", ${fallback})));`;
+          import { askYesNo } from ${source("confirm.mts")};
+          process.stdout.write(String(await askYesNo({}, "", "Remove it?", ${fallback})));`;
         const result = spawnSync(
           process.execPath,
           ["--input-type=module", "-e", script],

@@ -17,6 +17,7 @@ import {
   makeTempDir,
   removeDir,
   runCli,
+  writeText,
 } from "./helpers.mts";
 
 const fake = makeFakeDocker();
@@ -50,6 +51,49 @@ function repoWith(...names: string[]): Fixture {
 
 const open = (cwd: string, ...args: string[]): Terminal =>
   openTerminal(cwd, args, env());
+
+const branches = (cwd: string): string =>
+  execFileSync("git", ["branch", "--format=%(refname:short)"], {
+    cwd,
+    env: env(),
+    encoding: "utf8",
+  });
+const hasImage = (slug: string): boolean =>
+  Object.keys(fake.state().images).some((name) => name.includes(`${slug}-`));
+
+/** A repository whose worktrees `one-<id>` and `two-<id>` each have an image that was built for them. */
+function repoWithImages(id: string): Fixture & { names: string[] } {
+  const fx = repoWith();
+  const run = (...args: string[]): void => {
+    execFileSync("git", args, { cwd: fx.primary, env: env(), stdio: "pipe" });
+  };
+  writeText(
+    join(fx.primary, "weka.json"),
+    JSON.stringify({
+      minimumVersion: "0.1.0",
+      devcontainer: {
+        dockerComposeFile: "../compose.json",
+        service: "app",
+        workspaceFolder: "/workspace",
+      },
+    }),
+  );
+  writeText(
+    join(fx.primary, "compose.json"),
+    JSON.stringify({ services: { app: { build: { context: "." } } } }),
+  );
+  writeText(join(fx.primary, "Dockerfile"), "FROM base:1\n");
+  run("add", "-A");
+  run("commit", "-q", "-m", "Add a Dockerfile");
+  run("push", "-q", "origin", "main");
+  const names = [`one-${id}`, `two-${id}`];
+  for (const name of names) {
+    const result = runCli(fx.primary, ["new", name], env());
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(hasImage(name), name);
+  }
+  return { ...fx, names };
+}
 
 before(() => {
   ensureBuilt();
@@ -128,11 +172,13 @@ describe("a missing <branch or name> in a terminal", () => {
     rm.type("two");
     await rm.waitFor(/1 match/);
     rm.type(KEYS.enter);
-    await rm.waitFor(/Remove .*\? \[y\/N\]/);
+    await rm.waitFor(/Remove the worktree\?/);
+    await rm.waitFor(/○ Yes \/ ● No/);
     assert.ok(existsSync(fx.path("feat/two")));
-    rm.type(`y${KEYS.enter}`);
-    await rm.waitFor(/Remove its branch\?/);
-    rm.type(`n${KEYS.enter}`);
+    rm.type("y");
+    await rm.waitFor(/What else should be removed\?/);
+    await rm.waitFor(/◻ Its branch/);
+    rm.type(KEYS.enter);
 
     const result = await rm.exit();
     assert.equal(result.status, 0, result.output);
@@ -178,8 +224,8 @@ describe("a missing <branch or name> in a terminal", () => {
     // git sorts worktrees by path, so the detached one comes first.
     await rm.waitFor(/to search/);
     rm.type(KEYS.enter);
-    await rm.waitFor(/Remove .*\? \[y\/N\]/);
-    rm.type(`y${KEYS.enter}`);
+    await rm.waitFor(/○ Yes \/ ● No/);
+    rm.type("y");
     const result = await rm.exit();
     assert.equal(result.status, 0, result.output);
     assert.ok(!existsSync(fx.path("feat/one")));
@@ -217,5 +263,92 @@ describe("a missing <branch or name> in a terminal", () => {
     assert.match(named.output, /feat\/one has no dev container/);
     const completed = await open(fx.primary, "__complete", "rm", "").exit();
     assert.equal(completed.output.trim(), "feat/one");
+  });
+});
+
+describe("questions in a terminal", () => {
+  it("weka rm keeps everything on Enter, and on Ctrl+C at the checkboxes", async () => {
+    const fx = repoWithImages("keep");
+    const [name = ""] = fx.names;
+
+    const enter = open(fx.primary, "rm", name);
+    // What goes is listed before the question.
+    await enter.waitFor(/Worktree to remove:/);
+    await enter.waitFor(/○ Yes \/ ● No/);
+    enter.type(KEYS.enter);
+    const declined = await enter.exit();
+    assert.equal(declined.status, 1);
+    assert.match(declined.output, /Aborted/);
+
+    const cancel = open(fx.primary, "rm", name);
+    await cancel.waitFor(/○ Yes \/ ● No/);
+    cancel.type("y");
+    await cancel.waitFor(/◼ Its image/);
+    cancel.type(KEYS.ctrlC);
+    const cancelled = await cancel.exit();
+    assert.equal(cancelled.status, 1);
+    assert.match(cancelled.output, /Aborted/);
+    assert.ok(existsSync(fx.path(name)));
+    assert.ok(hasImage(name));
+  });
+
+  it("weka rm removes what is checked", async () => {
+    const fx = repoWithImages("rm");
+    const [name = ""] = fx.names;
+    const rm = open(fx.primary, "rm", name);
+    await rm.waitFor(/○ Yes \/ ● No/);
+    rm.type("y");
+    // The branch starts unchecked and the image checked. Swap them.
+    await rm.waitFor(/◻ Its branch/);
+    await rm.waitFor(/◼ Its image/);
+    // Windows may redraw only the box itself.
+    rm.type(" ");
+    await rm.waitFor(/◼/);
+    rm.type(KEYS.down);
+    rm.type(" ");
+    await rm.waitFor(/◻/);
+    rm.type(KEYS.enter);
+    const result = await rm.exit();
+    assert.equal(result.status, 0, result.output);
+    assert.ok(!existsSync(fx.path(name)));
+    assert.ok(!branches(fx.primary).includes(name));
+    assert.ok(hasImage(name));
+  });
+
+  it("weka prune asks once for all the worktrees, with everything checked", async () => {
+    const fx = repoWithImages("prune");
+    const prune = open(fx.primary, "prune", "--all");
+    await prune.waitFor(/Remove 2 worktrees\?/);
+    await prune.waitFor(/○ Yes \/ ● No/);
+    prune.type("y");
+    await prune.waitFor(/◼ Their branches/);
+    await prune.waitFor(/◼ Their images/);
+    prune.type(KEYS.enter);
+    const result = await prune.exit();
+    assert.equal(result.status, 0, result.output);
+    for (const name of fx.names) {
+      assert.ok(!existsSync(fx.path(name)));
+      assert.ok(!branches(fx.primary).includes(name));
+      assert.ok(!hasImage(name));
+    }
+  });
+
+  it("weka up asks before it recreates a running container", async () => {
+    const fx = repoWith("feat/again");
+    const first = runCli(fx.primary, ["up", "feat/again"], env());
+    assert.equal(first.status, 0, first.stderr);
+
+    const no = open(fx.primary, "up", "feat/again", "--rebuild");
+    await no.waitFor(/Recreate the dev container for feat\/again/);
+    await no.waitFor(/○ Yes \/ ● No/);
+    no.type(KEYS.enter);
+    assert.match((await no.exit()).output, /was left running/);
+
+    const yes = open(fx.primary, "up", "feat/again", "--rebuild");
+    await yes.waitFor(/○ Yes \/ ● No/);
+    yes.type("y");
+    const result = await yes.exit();
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /Recreated/);
   });
 });

@@ -8,7 +8,7 @@ import {
 import { dirname, join } from "node:path";
 
 import type { Context } from "./commands.mts";
-import { confirmFromStdin } from "./confirm.mts";
+import { askYesNo } from "./confirm.mts";
 import { exec } from "./exec.mts";
 import { stateDir } from "./ports.mts";
 
@@ -143,10 +143,9 @@ function install(profiles: readonly Profile[]): string {
  * to a profile, so it does nothing without a terminal. Where the block already
  * is, it brings the block and the script up to date without asking.
  */
-export function setUpPowerShell(context: Context): {
-  stdout: string;
-  stderr: string;
-} {
+export async function setUpPowerShell(
+  context: Context,
+): Promise<{ stdout: string; stderr: string }> {
   const canAsk = process.platform === "win32" && process.stdin.isTTY;
   if (context.powerShellProfiles === undefined && !canAsk) {
     return { stdout: "", stderr: "" };
@@ -161,9 +160,14 @@ export function setUpPowerShell(context: Context): {
       stderr += `warning: left ${path} alone, because its '${BEGIN}' and '${END}' lines don't pair up. Remove them and run 'weka setup' again.\n`;
     }
     const missing = profiles.filter((p) => p.block === "absent");
-    const ask = context.confirm ?? confirmFromStdin;
-    const question = `PowerShell drops the -- of 'weka exec -- <command>', unless it is quoted.\n${missing.map((p) => `  ${p.path}\n`).join("")}Add a block to your PowerShell profile, listed above, to fix that?`;
-    const add = missing.length > 0 && ask(question);
+    const details = `PowerShell drops the -- of 'weka exec -- <command>', unless it is quoted.\n${missing.map((p) => `  ${p.path}\n`).join("")}`;
+    const add =
+      missing.length > 0 &&
+      (await askYesNo(
+        context,
+        details,
+        "Add a block to your PowerShell profile, listed above, to fix that?",
+      ));
     const chosen = profiles.filter(
       (p) => p.block !== "broken" && (add || p.block !== "absent"),
     );

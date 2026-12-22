@@ -29,7 +29,7 @@ import {
   outdatedMessage,
   type LoadedConfig,
 } from "./config.mts";
-import { confirmFromStdin } from "./confirm.mts";
+import { askYesNo } from "./confirm.mts";
 import {
   COMPOSE_OVERRIDE_FILE,
   LABEL_CONFIG,
@@ -632,8 +632,10 @@ export async function up(
         ? "Everything running in it will stop."
         : "Everything running in it will stop, and Compose recreates the other services whose configuration or image changed.";
     const question = `Recreate the dev container for ${entry.name} because ${decision.reason}? ${effect}`;
-    const ask = context.confirm ?? confirmFromStdin;
-    if (!parsed.flags.includes("--yes") && !ask(question)) {
+    if (
+      !parsed.flags.includes("--yes") &&
+      !(await askYesNo(context, "", question))
+    ) {
       const outOfDate =
         decideUp({ ...current!, unfinished: false }, label, false).action ===
         "recreate";

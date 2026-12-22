@@ -63,6 +63,13 @@ The command then prints `Aborted` and exits with 1.
 
 When stdin or stdout isn't a terminal, as in a script or a pipe, the command fails and says that the name is missing.
 
+Before Weka removes a worktree or recreates a running container, it asks yes or no.
+"No" is selected, so pressing Enter changes nothing.
+After a yes, `weka rm` and `weka prune` show checkboxes for the branches and images to remove as well.
+Use the arrow keys to move, Space to check or uncheck, and Enter to confirm.
+
+Without a terminal, these questions are plain text that a script can answer with `y` or `n` on stdin.
+
 ## `weka init`
 
 `weka init` creates `weka.json` with the required keys, and the [other main keys](weka-json.md#keys) commented out.

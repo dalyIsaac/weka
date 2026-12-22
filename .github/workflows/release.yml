@@ -62,6 +62,7 @@ jobs:
       - run: npm run lint
       - run: npm run schema:check
       - run: npm run pins:check
+      - run: npm run fallow
       - run: npm test
       - name: Publish
         env:

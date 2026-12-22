@@ -25,7 +25,7 @@ import { z } from "zod";
  * below Linux's default ephemeral range (32768-60999), so the kernel doesn't
  * hand these ports to outgoing connections there. Other systems use other ranges.
  */
-export const HOST_PORT_RANGE = { min: 20000, max: 32000 } as const;
+const HOST_PORT_RANGE = { min: 20000, max: 32000 } as const;
 
 export interface PortRange {
   min: number;

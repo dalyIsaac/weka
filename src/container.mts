@@ -10,7 +10,7 @@ import { shortHash } from "./names.mts";
 import type { WorktreeKey } from "./ports.mts";
 
 /** The label Compose puts on every container of a project. */
-export const LABEL_COMPOSE_PROJECT = "com.docker.compose.project";
+const LABEL_COMPOSE_PROJECT = "com.docker.compose.project";
 
 export interface Container {
   id: string;

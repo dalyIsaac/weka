@@ -117,8 +117,19 @@ function table(rows: readonly (readonly string[])[]): string {
 }
 
 /** The primary clone's entry, as git lists it first. */
-export function primaryInfo(primary: string): WorktreeInfo | undefined {
+function primaryInfo(primary: string): WorktreeInfo | undefined {
   return listWorktrees(primary)[0];
+}
+
+/** The primary clone's entry, when `input` is its branch or folder name. */
+export function primaryNamed(
+  primary: string,
+  input: string,
+): WorktreeInfo | undefined {
+  const info = primaryInfo(primary);
+  if (info === undefined) return undefined;
+  const named = info.branch === input || basename(info.path) === input;
+  return named ? info : undefined;
 }
 
 export function newWorktree(parsed: Parsed, context: Context): RunResult {
@@ -210,11 +221,7 @@ export async function removeWorktreeCommand(
     // A managed worktree wins, even when its name matches the primary clone's.
     const entry = resolveEntry(repo.primary, input);
     if (entry === undefined) {
-      const primary = primaryInfo(repo.primary);
-      if (
-        primary !== undefined &&
-        (primary.branch === input || basename(primary.path) === input)
-      ) {
+      if (primaryNamed(repo.primary, input) !== undefined) {
         return fail(
           `weka rm: ${input} is the primary clone, which weka won't remove`,
         );

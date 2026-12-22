@@ -1,0 +1,124 @@
+// Settings for fallow, which `npm run fallow` runs. See CONTRIBUTING.md.
+{
+  "$schema": "./node_modules/fallow/schema.json",
+  // fallow finds src/cli.mts and src/index.mts itself, through package.json.
+  "entry": ["scripts/*.mts", "test/**/*.test.mts"],
+  // test/support/fake-docker.mts starts it as a separate process.
+  "dynamicallyLoaded": ["test/support/fake-docker-cli.mjs"],
+  "ignoreExports": [
+    // Used by shell completion (#16). Remove this when it lands.
+    { "file": "src/commands.mts", "exports": ["parseArguments"] },
+    // Used by weka shell, exec and code (#29). Remove these when they land.
+    { "file": "src/container.mts", "exports": ["findContainers"] },
+    { "file": "src/prerequisites.mts", "exports": ["defaultRunner"] },
+  ],
+  "rules": {
+    // It needs measured coverage. Without it, fallow guesses from imports, and
+    // most tests run the CLI as a separate process, so the guesses are wrong.
+    "complexity-crap": "off",
+  },
+  "health": {
+    // Fails when an entry below is no longer needed.
+    "failOnStaleThresholdOverride": "stale",
+    // Functions that were over the limits (20 cyclomatic, 15 cognitive) when
+    // fallow was added. Each ceiling is the function's current value, so it
+    // can't get worse. Lower or remove an entry when you simplify its function.
+    "thresholdOverrides": [
+      {
+        "files": ["src/container-commands.mts"],
+        "functions": ["up"],
+        "maxCyclomatic": 38,
+        "maxCognitive": 45,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/setup.mts"],
+        "functions": ["setup"],
+        "maxCyclomatic": 30,
+        "maxCognitive": 45,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["test/up.property.test.mts"],
+        "functions": ["<arrow>"],
+        "maxCyclomatic": 25,
+        "maxCognitive": 44,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/worktree-commands.mts"],
+        "functions": ["pruneWorktrees"],
+        "maxCyclomatic": 22,
+        "maxCognitive": 33,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/worktree-commands.mts"],
+        "functions": ["removeWorktreeCommand"],
+        "maxCyclomatic": 21,
+        "maxCognitive": 24,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["test/support/fake-docker-cli.mjs"],
+        "functions": ["docker"],
+        "maxCognitive": 20,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/dockerfile.mts"],
+        "functions": ["baseImages"],
+        "maxCognitive": 40,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/commands.mts"],
+        "functions": ["runCommand"],
+        "maxCognitive": 23,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/devcontainer-config.mts"],
+        "functions": ["generateDevcontainer"],
+        "maxCognitive": 22,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/container-commands.mts"],
+        "functions": ["initialize"],
+        "maxCognitive": 19,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/editor.mts"],
+        "functions": ["associateJsonc"],
+        "maxCognitive": 17,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["test/support/semver.mts"],
+        "functions": ["referenceIsOlder"],
+        "maxCognitive": 21,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["test/support/fake-docker-cli.mjs"],
+        "functions": ["parseOverride"],
+        "maxCognitive": 17,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["test/support/fake-docker-cli.mjs"],
+        "functions": ["composeUp"],
+        "maxCognitive": 18,
+        "reason": "Over the limit when fallow was added",
+      },
+      {
+        "files": ["src/confirm.mts"],
+        "functions": ["confirmFromStdin"],
+        "maxCognitive": 18,
+        "reason": "Over the limit when fallow was added",
+      },
+    ],
+  },
+}

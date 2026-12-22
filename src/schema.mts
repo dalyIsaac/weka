@@ -91,6 +91,17 @@ export function buildSchema(version: string, devcontainerSchema: Json): Json {
   };
 }
 
+/** The `properties` object of each definition that has one. */
+function* definitionProperties(definitions: object): Generator<object> {
+  for (const definition of Object.values(definitions)) {
+    const properties: unknown =
+      typeof definition === "object" && definition !== null
+        ? Reflect.get(definition, "properties")
+        : undefined;
+    if (typeof properties === "object" && properties !== null) yield properties;
+  }
+}
+
 /**
  * Removes the properties weka doesn't support, so editors flag them too.
  * Throws when one isn't found, so a schema update that moves it is noticed.
@@ -101,12 +112,7 @@ function removeUnsupported(definitions: unknown): unknown {
     throw new TypeError("the devcontainer schema has no definitions");
   }
   const removed = new Set<string>();
-  for (const definition of Object.values(copy)) {
-    const properties: unknown =
-      typeof definition === "object" && definition !== null
-        ? Reflect.get(definition, "properties")
-        : undefined;
-    if (typeof properties !== "object" || properties === null) continue;
+  for (const properties of definitionProperties(copy)) {
     for (const key of Object.keys(UNSUPPORTED_DEVCONTAINER_PROPERTIES)) {
       if (Object.hasOwn(properties, key)) {
         Reflect.deleteProperty(properties, key);
@@ -142,12 +148,7 @@ function constrainOwnedFields(definitions: unknown): unknown {
   };
   let runArgsFound = false;
   let containerEnvFound = false;
-  for (const definition of Object.values(copy)) {
-    const properties: unknown =
-      typeof definition === "object" && definition !== null
-        ? Reflect.get(definition, "properties")
-        : undefined;
-    if (typeof properties !== "object" || properties === null) continue;
+  for (const properties of definitionProperties(copy)) {
     const runArgs: unknown = Reflect.get(properties, "runArgs");
     const items: unknown =
       typeof runArgs === "object" && runArgs !== null
@@ -178,7 +179,7 @@ function constrainOwnedFields(definitions: unknown): unknown {
   return copy;
 }
 
-export function packagedSchemaPath(): URL {
+function packagedSchemaPath(): URL {
   return new URL("../schema.json", import.meta.url);
 }
 

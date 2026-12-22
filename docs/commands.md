@@ -241,7 +241,7 @@ A config that uses Compose also needs:
 
 Known limits:
 
-- Losing the build cache counts as a changed image, so `weka up` asks to recreate the container.
+- Losing the build cache can count as a changed image, so that `weka up` asks to recreate the container.
 - Images need their full name, such as `docker.io/library/debian`, unless Podman has a short name or a search registry for them.
 
 ## `weka completion <shell>`

@@ -556,7 +556,8 @@ describe(
       );
       assert.equal(removed.status, 0, removed.stderr);
       assert.equal(removed.stderr, "");
-      assert.ok(removed.stdout.includes(`  image ${fx.project}\n`));
+      const image = `${isPodman() ? "localhost/" : ""}${fx.project}`;
+      assert.ok(removed.stdout.includes(`  image ${image}\n`), removed.stdout);
       const names = lines(docker("images", "--format", "{{.Repository}}"));
       assert.deepEqual(
         names.filter((name) => name.includes(fx.slug)),

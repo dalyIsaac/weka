@@ -133,11 +133,67 @@ function folderNames(dir: string): string[] {
   }
 }
 
+/** How to add a worktree for `branch`, by where the branch already is. */
+function addMode(repo: string, branch: string): AddWorktreeMode {
+  const location = branchExists(repo, branch);
+  if (location === "local") return "existing-local";
+  return location === "remote" ? "existing-remote" : "new";
+}
+
+/** The ref to create `branch` from, or undefined when `from` isn't given. */
+function startPoint(
+  repo: string,
+  branch: string,
+  mode: AddWorktreeMode,
+  from: string | undefined,
+): { ok: true; ref: string | undefined } | { ok: false; error: string } {
+  if (from === undefined) return { ok: true, ref: undefined };
+  if (mode !== "new") {
+    return {
+      ok: false,
+      error: `the branch ${branch} already exists, so it can't be created from ${from}. Leave out --from to use it as it is.`,
+    };
+  }
+  const ref = branchRef(repo, from);
+  if (ref === undefined) {
+    return {
+      ok: false,
+      error: `there is no branch ${from} to create ${branch} from. If it is new on origin, run 'git fetch' first.`,
+    };
+  }
+  return { ok: true, ref };
+}
+
+/**
+ * Why a new worktree's folder can't be called `name`, or undefined. A name that
+ * was asked for is refused rather than changed, unlike one from pickSlug.
+ */
+function folderNameProblem(
+  name: string,
+  existing: readonly Entry[],
+  taken: readonly string[],
+): string | undefined {
+  const slug = slugify(name);
+  if (slug !== name) {
+    return `${name} can't be used as a folder and container name. Try --name ${slug}`;
+  }
+  // resolveEntry looks at branches first, so the name would mean that worktree.
+  const owner = existing.find((entry) => entry.name === name);
+  if (owner !== undefined) {
+    return `the name ${name} is taken by the worktree ${owner.path}`;
+  }
+  const key = nameKey(name);
+  return taken.some((other) => nameKey(other) === key)
+    ? `the name ${name} is already taken`
+    : undefined;
+}
+
 /**
  * Creates a worktree for `input`. An existing local branch is checked out,
  * an existing remote branch is tracked, and otherwise a new branch is made
  * from `base` (default: defaultBranch(repo)). With `from`, the branch must be
- * new, and is made from that branch.
+ * new, and is made from that branch. `name` is the folder name to use instead
+ * of one made from `input`.
  */
 export function createWorktree(
   repo: string,
@@ -145,6 +201,7 @@ export function createWorktree(
   input: string,
   base?: string,
   from?: string,
+  name?: string,
 ): CreateResult {
   // Only an exact name is a clash. A slug equal to `input` is not: the new
   // worktree gets a hashed folder name instead (see pickSlug).
@@ -159,32 +216,16 @@ export function createWorktree(
     // A worktree that was moved still has a container with its old name.
     ...readClaims(repo).flatMap((claim) => claim.names),
   ];
-
-  const location = branchExists(repo, input);
-  const mode: AddWorktreeMode =
-    location === "local"
-      ? "existing-local"
-      : location === "remote"
-        ? "existing-remote"
-        : "new";
-  let start: string | undefined;
-  if (from !== undefined) {
-    if (mode !== "new") {
-      return {
-        ok: false,
-        error: `the branch ${input} already exists, so it can't be created from ${from}. Leave out --from to use it as it is.`,
-      };
-    }
-    start = branchRef(repo, from);
-    if (start === undefined) {
-      return {
-        ok: false,
-        error: `there is no branch ${from} to create ${input} from. If it is new on origin, run 'git fetch' first.`,
-      };
-    }
+  if (name !== undefined) {
+    const problem = folderNameProblem(name, existing, taken);
+    if (problem !== undefined) return { ok: false, error: problem };
   }
+
+  const mode = addMode(repo, input);
+  const start = startPoint(repo, input, mode, from);
+  if (!start.ok) return start;
   const branch = input;
-  const path = join(worktreesDir, pickSlug(input, taken));
+  const path = join(worktreesDir, name ?? pickSlug(input, taken));
 
   try {
     mkdirSync(worktreesDir, { recursive: true });
@@ -193,7 +234,7 @@ export function createWorktree(
     return { ok: false, error: `can't create ${worktreesDir}: ${reason}` };
   }
 
-  const added = addWorktree(repo, path, branch, mode, base, start);
+  const added = addWorktree(repo, path, branch, mode, base, start.ref);
   if (!added.ok) {
     return { ok: false, error: added.stderr || "git worktree add failed" };
   }

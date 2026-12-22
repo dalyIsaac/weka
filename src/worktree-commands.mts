@@ -93,6 +93,7 @@ export async function newWorktree(
       input,
       repo.base,
       from,
+      parsed.values?.["--name"],
     );
     if (!created.ok) return fail(`weka new: ${created.error}`);
 

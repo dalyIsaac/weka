@@ -19,7 +19,7 @@ export function gitInit(dir: string): void {
 }
 
 /** True when `dir` or one of its parents has a `.git` entry (a repository or worktree). */
-export function insideGitRepo(dir: string): boolean {
+function insideGitRepo(dir: string): boolean {
   let current = resolve(dir);
   for (;;) {
     if (existsSync(join(current, ".git"))) return true;

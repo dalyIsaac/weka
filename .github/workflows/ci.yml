@@ -22,6 +22,7 @@ jobs:
       - run: npm run lint
       - run: npm run schema:check
       - run: npm run pins:check
+      - run: npm run fallow
 
   test:
     name: test (node ${{ matrix.node }}, ${{ matrix.os }})

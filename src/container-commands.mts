@@ -5,7 +5,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   composeArgs,
@@ -54,7 +54,7 @@ import { substituteVariables, type LocalVariables } from "./variables.mts";
 import {
   containing,
   locate,
-  primaryInfo,
+  primaryNamed,
   type Repo,
 } from "./worktree-commands.mts";
 import {
@@ -149,13 +149,8 @@ function findTarget(context: Context, input: string | undefined): Target {
   } else {
     entry = resolveEntry(repo.primary, input);
     if (entry === undefined) {
-      const primary = primaryInfo(repo.primary);
-      if (
-        primary !== undefined &&
-        (primary.branch === input || basename(primary.path) === input)
-      ) {
-        throw primaryRefusal(primary.path);
-      }
+      const primary = primaryNamed(repo.primary, input);
+      if (primary !== undefined) throw primaryRefusal(primary.path);
       throw new Error(`no worktree named ${input}`);
     }
   }

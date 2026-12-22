@@ -38,7 +38,7 @@ function compareIdentifiers(a: string, b: string): number {
 }
 
 /** Compares two versions by semver precedence: negative, zero or positive. */
-export function compareVersions(a: Version, b: Version): number {
+function compareVersions(a: Version, b: Version): number {
   // The numeric parts are bigints, so versions beyond Number.MAX_SAFE_INTEGER compare exactly.
   for (const key of ["major", "minor", "patch"] as const) {
     if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1;

@@ -31,12 +31,13 @@ The `erasableSyntaxOnly` compiler option enforces this.
 | `npm run typecheck`     | Type-check with `tsc`                                                   |
 | `npm run lint`          | Lint with oxlint and check formatting with oxfmt                        |
 | `npm run format`        | Format all files with oxfmt                                             |
+| `npm run fallow`        | Fail on dead code, import cycles, duplicate code and complex functions  |
 | `npm run build`         | Compile to `dist/` (runs automatically on pack)                         |
 | `npm run schema`        | Regenerate `schema.json` from `src/config.mts` and `schemas/`           |
 | `npm run schema:check`  | Fail if `schema.json` is out of date                                    |
 | `npm run pins:check`    | Fail if a dependency in `package.json` has no exact version             |
 
-CI runs the type check, the linter, the schema check, the pin check and the tests on every pull request.
+CI runs the type check, the linter, the schema check, the pin check, fallow and the tests on every pull request.
 A separate job runs the tests with coverage, shows the table in the job summary and uploads `coverage/lcov.info` as an artifact.
 The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current LTS.
 
@@ -58,6 +59,20 @@ Security updates don't wait, and get their own pull requests.
 
 CI runs on Dependabot's pull requests with a read-only token and no secrets, so they can't publish.
 Merging one doesn't release weka either, because the Release workflow only publishes when the version in `package.json` changes.
+
+## Dead code and complexity
+
+[fallow](https://fallow.tools/docs/) (`npm run fallow`) fails on:
+
+- unused files, exports and dependencies
+- import cycles
+- duplicate code outside the tests
+- functions with a cyclomatic complexity above 20 or a cognitive complexity above 15
+
+Fix a finding when you can.
+Otherwise, add an exception with a reason to `.fallowrc.jsonc`.
+Functions that were already too complex are listed there with their current values as limits, so they can't get worse.
+fallow also lists large functions, but they don't fail the check.
 
 ## Testing
 
@@ -182,7 +197,7 @@ They remove the containers, networks, volumes and images that they create, but k
 
 - Keep each pull request focused on a single change.
 - Add or update tests for any change in behaviour.
-- Make sure `npm run typecheck`, `npm run lint`, `npm run schema:check`, `npm run pins:check` and `npm test` pass.
+- Make sure `npm run typecheck`, `npm run lint`, `npm run schema:check`, `npm run pins:check`, `npm run fallow` and `npm test` pass.
 
 ## Releasing
 

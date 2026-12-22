@@ -7,7 +7,7 @@ import {
   LOCAL_SCHEMA_PATH,
   findRepoRoot,
   loadConfig,
-  outdatedMessage,
+  configProblem,
   type Config,
 } from "./config.mts";
 import { downWorktree, upWorktree } from "./container-commands.mts";
@@ -267,7 +267,7 @@ Run 'weka <command> --help' for more about a command.
 `;
 }
 
-export function commandHelp(command: Command): string {
+function commandHelp(command: Command): string {
   const sections = [`Usage: ${usageLine(command)}\n\n${command.summary}.`];
   if (command.aliases.length > 0) {
     sections.push(`Aliases: ${command.aliases.join(", ")}`);
@@ -368,16 +368,8 @@ export async function runCommand(
   let updateWarnings: string[] = [];
   if (!standalone) {
     const loaded = loadConfig(context.cwd, context.version);
-    if (loaded.status === "outdated") {
-      return failure(
-        outdatedMessage(context.version, loaded.file, loaded.minimumVersion),
-      );
-    }
-    if (loaded.status === "invalid") {
-      return failure(
-        `weka: ${loaded.file} is invalid:\n${loaded.errors.map((e) => `  ${e}`).join("\n")}\n`,
-      );
-    }
+    const problem = configProblem(loaded, context.version);
+    if (problem !== undefined) return failure(problem);
     if (loaded.status === "ok" && command.refreshesSchema) {
       try {
         installSchema(loaded.root);

@@ -5,7 +5,7 @@ import { findCommand } from "../../src/commands.mts";
 import { objectOrEmpty } from "./json.mts";
 
 /** Port names as weka.json accepts them: lowercase kebab-case. */
-export const PORT_NAME_REGEX = "[a-z][a-z0-9]{0,5}(-[a-z0-9]{1,5}){0,2}";
+const PORT_NAME_REGEX = "[a-z][a-z0-9]{0,5}(-[a-z0-9]{1,5}){0,2}";
 
 const PRERELEASE_WORDS = ["alpha", "beta", "rc", "x", "a-b", "0a", "pre-1"];
 
@@ -17,7 +17,7 @@ function drawPrereleaseIdentifier(tc: TestCase): string {
 }
 
 /** Draws a semver version, sometimes with a prerelease. */
-export function drawVersion(tc: TestCase): string {
+function drawVersion(tc: TestCase): string {
   const major = tc.draw(gs.integers({ minValue: 0, maxValue: 20 }));
   const minor = tc.draw(gs.integers({ minValue: 0, maxValue: 20 }));
   const patch = tc.draw(gs.integers({ minValue: 0, maxValue: 20 }));
@@ -252,7 +252,7 @@ function drawBigPart(tc: TestCase): string {
 }
 
 /** Draws a release version whose parts may exceed Number.MAX_SAFE_INTEGER. */
-export function drawBigVersion(tc: TestCase): string {
+function drawBigVersion(tc: TestCase): string {
   return [drawBigPart(tc), drawBigPart(tc), drawBigPart(tc)].join(".");
 }
 
@@ -398,7 +398,7 @@ const BAD_DEFAULT_BRANCHES: unknown[] = [
  * Applies one structure-aware edit to a valid config, so the result is often
  * still valid and often just barely invalid. Returns a new object.
  */
-export function drawConfigEdit(
+function drawConfigEdit(
   tc: TestCase,
   config: Record<string, unknown>,
 ): Record<string, unknown> {

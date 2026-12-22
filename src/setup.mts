@@ -7,7 +7,7 @@ import {
   CONFIG_FILE,
   findRepoRoot,
   loadConfig,
-  outdatedMessage,
+  configProblem,
 } from "./config.mts";
 import { canonicalPath } from "./paths.mts";
 import { checkPrerequisites, prerequisiteError } from "./prerequisites.mts";
@@ -20,7 +20,7 @@ function failure(stderr: string): RunResult {
 }
 
 /** The folder name `git clone` would use for a URL or path, or undefined when there is none. */
-export function repoNameFromUrl(url: string): string | undefined {
+function repoNameFromUrl(url: string): string | undefined {
   const trimmed = url.trim().replace(/[/\\]+$/, "");
   const last = trimmed.split(/[/\\:]/).at(-1) ?? "";
   const name = last.replace(/\.git$/, "");
@@ -236,16 +236,8 @@ export function setup(parsed: Parsed, context: Context): RunResult {
 
   // Read the config after cloning, so its minimum version applies to what was cloned.
   const loaded = loadConfig(root, context.version);
-  if (loaded.status === "outdated") {
-    return failure(
-      outdatedMessage(context.version, loaded.file, loaded.minimumVersion),
-    );
-  }
-  if (loaded.status === "invalid") {
-    return failure(
-      `weka: ${loaded.file} is invalid:\n${loaded.errors.map((e) => `  ${e}`).join("\n")}\n`,
-    );
-  }
+  const problem = configProblem(loaded, context.version);
+  if (problem !== undefined) return failure(problem);
 
   const worktrees = worktreesPath(
     root,

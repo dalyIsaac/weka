@@ -175,11 +175,11 @@ function checkPorts(ports: Record<string, number>, ctx: z.RefinementCtx): void {
  * checked by hasControlCharacter, because a regular expression can't name them
  * without tripping the linter.
  */
-export const BRANCH_NAME_PATTERN =
+const BRANCH_NAME_PATTERN =
   /^(?!-)(?!\/)(?!\.)(?!HEAD$)(?!.*\s)(?!.*(\.\.|@\{|\/\/|\/\.|\.lock(\/|$)))(?!.*[~^:?*[\\])(?!.*[/.]$).+$/;
 
 /** Whether `name` has a control character (U+0000 to U+001F, or U+007F), which git rejects in branch names. */
-export function hasControlCharacter(name: string): boolean {
+function hasControlCharacter(name: string): boolean {
   for (const character of name) {
     const code = character.codePointAt(0) ?? 0;
     if (code < 0x20 || code === 0x7f) return true;
@@ -403,6 +403,20 @@ export function loadConfig(from: string, wekaVersion?: string): LoadResult {
 export const UPGRADE_COMMAND = "npm install --global @dalyisaac/weka@latest";
 
 /** The message shown when this weka is older than a weka.json requires. */
+/** Why the config can't be used, or undefined when it is fine or missing. */
+export function configProblem(
+  loaded: LoadResult,
+  wekaVersion: string,
+): string | undefined {
+  if (loaded.status === "outdated") {
+    return outdatedMessage(wekaVersion, loaded.file, loaded.minimumVersion);
+  }
+  if (loaded.status === "invalid") {
+    return `weka: ${loaded.file} is invalid:\n${loaded.errors.map((e) => `  ${e}`).join("\n")}\n`;
+  }
+  return undefined;
+}
+
 export function outdatedMessage(
   wekaVersion: string,
   file: string,

@@ -319,11 +319,14 @@ export function pruneCandidates(
 /** Resolves `p` and, on Windows, lowercases it so that comparisons ignore case. */
 function normaliseForComparison(p: string): string {
   const resolved = resolve(p);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const caseInsensitive =
+    process.platform === "win32" || process.platform === "darwin";
+  return caseInsensitive ? resolved.toLowerCase() : resolved;
 }
 
 /**
- * Whether `path` is `dir` or inside it. On Windows the comparison ignores case.
+ * Whether `path` is `dir` or inside it. On Windows and macOS the comparison
+ * ignores case.
  */
 export function isInside(path: string, dir: string): boolean {
   const rel = relative(

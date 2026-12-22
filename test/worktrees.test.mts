@@ -421,4 +421,12 @@ describe("isInside", () => {
     assert.equal(isInside(`${dir}-other`, dir), false);
     assert.equal(isInside(join(dir, "..", "clone"), dir), false);
   });
+
+  it("ignores case on Windows and macOS only", () => {
+    const dir = join("Some", "Worktrees");
+    assert.equal(
+      isInside(join(dir, "feature-x"), dir.toLowerCase()),
+      process.platform === "win32" || process.platform === "darwin",
+    );
+  });
 });

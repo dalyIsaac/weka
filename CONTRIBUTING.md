@@ -34,10 +34,30 @@ The `erasableSyntaxOnly` compiler option enforces this.
 | `npm run build`         | Compile to `dist/` (runs automatically on pack)                         |
 | `npm run schema`        | Regenerate `schema.json` from `src/config.mts` and `schemas/`           |
 | `npm run schema:check`  | Fail if `schema.json` is out of date                                    |
+| `npm run pins:check`    | Fail if a dependency in `package.json` has no exact version             |
 
-CI runs the type check, the linter, the schema check and the tests on every pull request.
+CI runs the type check, the linter, the schema check, the pin check and the tests on every pull request.
 A separate job runs the tests with coverage, shows the table in the job summary and uploads `coverage/lcov.info` as an artifact.
 The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current LTS.
+
+## Dependencies
+
+Every dependency in `package.json` is pinned to an exact version, and `package-lock.json` is committed.
+`npm install <package>` saves the exact version, because `.npmrc` sets `save-exact`.
+`npm run pins:check` fails when a version is a range, a tag or a URL.
+
+`.npmrc` also sets `min-release-age`, so npm 11.10 or later only picks releases that are at least 7 days old.
+Older npm versions ignore the setting, so check the release date yourself.
+
+GitHub Actions are pinned to a full commit SHA, with the version in a comment.
+
+Dependabot opens one pull request a week for npm packages and one for GitHub Actions, major versions included.
+It also waits until a release is 7 days old.
+Security updates don't wait, and get their own pull requests.
+`@types/node` stays on the major version of the oldest Node.js that weka supports, so update it by hand when that changes.
+
+CI runs on Dependabot's pull requests with a read-only token and no secrets, so they can't publish.
+Merging one doesn't release weka either, because the Release workflow only publishes when the version in `package.json` changes.
 
 ## Testing
 
@@ -162,7 +182,7 @@ They remove the containers, networks, volumes and images that they create, but k
 
 - Keep each pull request focused on a single change.
 - Add or update tests for any change in behaviour.
-- Make sure `npm run typecheck`, `npm run lint` and `npm test` pass.
+- Make sure `npm run typecheck`, `npm run lint`, `npm run schema:check`, `npm run pins:check` and `npm test` pass.
 
 ## Releasing
 

@@ -23,7 +23,7 @@ jobs:
     outputs:
       changed: ${{ steps.compare.outputs.changed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - id: compare
@@ -51,8 +51,8 @@ jobs:
       contents: write # push the tag and create the GitHub release
       id-token: write # npm trusted publishing (OIDC) and provenance
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           registry-url: https://registry.npmjs.org
@@ -61,6 +61,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run schema:check
+      - run: npm run pins:check
       - run: npm test
       - name: Publish
         env:

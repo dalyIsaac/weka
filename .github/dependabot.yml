@@ -1,0 +1,29 @@
+# One grouped pull request a week for each ecosystem, including major versions.
+# Releases must be 7 days old, as in .npmrc. Security updates don't wait.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # Keeps the pins exact: the new version replaces the old one.
+    versioning-strategy: increase
+    groups:
+      npm:
+        patterns: ["*"]
+    ignore:
+      # Stays on the major version of the oldest Node.js that weka supports.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]

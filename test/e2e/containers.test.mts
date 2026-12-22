@@ -243,6 +243,43 @@ function listen(port: number): Promise<Server> {
   });
 }
 
+/** Runs `weka up` before and after losing the build cache, then with a changed file. */
+const checkLostCache = async (
+  devcontainer: Record<string, unknown>,
+  fake: Record<string, string>,
+  recreates: boolean,
+): Promise<void> => {
+  const fx = fixture();
+  const folder = join(fx.worktree, ".devcontainer");
+  writeText(join(folder, "Dockerfile"), "FROM base:1\nCOPY src /src\n");
+  writeText(
+    join(folder, "compose.json"),
+    JSON.stringify({
+      services: {
+        app: {
+          build: { context: "..", dockerfile: ".devcontainer/Dockerfile" },
+        },
+      },
+    }),
+  );
+  fx.config({ ...CONFIG, devcontainer });
+  const up = async (time: string): Promise<string> =>
+    (
+      await fx.ok(["up", "--yes"], {
+        fake: { ...fake, WEKA_FAKE_BUILD_TIME: time },
+      })
+    ).stdout;
+
+  await up("1");
+  assert.match(await up("1"), /already running/);
+  assert.match(
+    await up("2"),
+    recreates ? /because the image changed/ : /already running/,
+  );
+  writeText(join(fx.worktree, "src", "hello.txt"), "changed\n");
+  assert.match(await up("2"), /because the image changed/);
+};
+
 describe("weka up and down", { concurrency: 4 }, () => {
   it("creates, leaves alone, stops and starts a container", async () => {
     const fx = fixture();
@@ -504,6 +541,20 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.match(upFailed.stderr, /weka up: devcontainer up failed/);
     assert.match(upFailed.stderr, /partly set up.*run 'weka up' again/);
     assert.equal(fx.registry().length, 1);
+  });
+
+  it("keeps the container when a lost build cache makes the same image again", async () => {
+    const single = { build: { dockerfile: "Dockerfile", context: ".." } };
+    const compose = { dockerComposeFile: "compose.json", service: "app" };
+    const classic = { WEKA_FAKE_CLASSIC_STORE: "1" };
+    await Promise.all([
+      checkLostCache(single, {}, false),
+      checkLostCache(compose, {}, false),
+      // Without support for fixed times, weka still works.
+      checkLostCache(single, classic, true),
+      checkLostCache(compose, classic, true),
+      checkLostCache(compose, { WEKA_FAKE_FAIL: "docker:buildx bake" }, true),
+    ]);
   });
 
   it("recreates a container whose setup didn't finish", async () => {

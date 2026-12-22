@@ -133,6 +133,9 @@ Move the contents into the `devcontainer` section of `weka.json`, run `git rm --
 It reuses the existing container, unless the image or config has changed or the last setup didn't finish.
 In those cases, it recreates the container and tells you why.
 
+Losing the build cache doesn't count as a change, as long as the build gives the same files.
+This needs Docker with Buildx and the containerd image store, and for a Compose config, a Docker Compose with `docker compose build --print`.
+
 Recreating the container:
 
 - loses anything you installed in it by hand

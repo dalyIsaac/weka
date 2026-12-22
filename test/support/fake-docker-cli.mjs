@@ -18,6 +18,11 @@
 //                          "fake failure" and exits 1.
 //   WEKA_FAKE_IMAGE_VERSION  The version a pull fetches. Default "1". It is part
 //                          of the pulled image's layers.
+//   WEKA_FAKE_BUILD_TIME   When a build's steps run. It is part of the last layer
+//                          that a build makes, unless the build fixes its times.
+//                          A new value stands for a lost build cache.
+//   WEKA_FAKE_CLASSIC_STORE  "1" makes the engine one without the containerd
+//                          image store, which can't fix the times.
 //   WEKA_FAKE_EXEC         What the command given to `docker exec` or `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
@@ -29,6 +34,7 @@
 //                          Prints names, or one JSON object per line.
 //   docker exec -u <user> <id> <cmd>...
 //                          As `devcontainer exec`, below.
+//   docker buildx version | bake -f -
 //   docker inspect | container inspect <name or id>...
 //   docker image inspect <ref or id>...
 //   docker pull <ref>
@@ -143,7 +149,9 @@ function failureKeys() {
   if (tool === "docker") {
     if (args[0] === "compose") {
       keys.push(`docker:compose ${parseCompose(args.slice(1)).sub}`);
-    } else if (["image", "container", "volume", "network"].includes(args[0])) {
+    } else if (
+      ["image", "container", "volume", "network", "buildx"].includes(args[0])
+    ) {
       keys.push(`docker:${args[0]} ${args[1]}`);
     }
   }
@@ -322,7 +330,7 @@ function buildImage(
   ref,
   context,
   dockerfile,
-  { pull = false, inline } = {},
+  { pull = false, inline, fixedTimes = false } = {},
 ) {
   const content =
     inline === undefined
@@ -331,7 +339,8 @@ function buildImage(
   const layers = baseImages(content.toString("utf8")).flatMap(
     (base) => (pull ? fetchImage(base) : ensureImage(state, base)).layers,
   );
-  layers.push(sha256(content, ...contextParts(context)));
+  const time = fixedTimes ? "" : (process.env.WEKA_FAKE_BUILD_TIME ?? "");
+  layers.push(sha256(content, time, ...contextParts(context)));
   tagBuilt(state, ref, layers);
 }
 
@@ -504,6 +513,51 @@ function buildService(state, model, key, ref, options) {
   buildImage(state, ref, context, dockerfile, { ...options, inline });
 }
 
+/** Whether a build with this `--output` value fixes the times in its layers. */
+function fixesTimes(output) {
+  return (
+    process.env.SOURCE_DATE_EPOCH !== undefined &&
+    (output ?? "").includes("rewrite-timestamp=true")
+  );
+}
+
+/** The bake file for a Compose project's builds. */
+function printBake(model) {
+  const target = {};
+  for (const [key, service] of Object.entries(model.services)) {
+    if (!service.build) continue;
+    const { context, dockerfile, dockerfile_inline: inline } = service.build;
+    target[key] = {
+      context,
+      dockerfile,
+      ...(inline !== undefined && { "dockerfile-inline": inline }),
+      tags: [serviceImage(model, key)],
+      output: ["type=docker"],
+    };
+  }
+  console.log(JSON.stringify({ target }, null, 2));
+  return 0;
+}
+
+function buildx([sub]) {
+  if (sub === "version") {
+    console.log("github.com/docker/buildx v0.0.0-fake");
+  }
+  if (sub !== "bake") return 0;
+  const bake = JSON.parse(readFileSync(0, "utf8"));
+  const state = loadState();
+  for (const target of Object.values(bake.target)) {
+    for (const tag of target.tags) {
+      buildImage(state, tag, target.context, target.dockerfile, {
+        inline: target["dockerfile-inline"],
+        fixedTimes: fixesTimes(target.output[0]),
+      });
+    }
+  }
+  saveState(state);
+  return 0;
+}
+
 function compose(list) {
   const { options, sub, rest } = parseCompose(list);
   if (sub !== "config" && sub !== "build" && sub !== "pull") return 0;
@@ -512,6 +566,7 @@ function compose(list) {
     console.log(JSON.stringify(model, null, 2));
     return 0;
   }
+  if (rest.includes("--print")) return printBake(model);
   const wanted = rest.filter((arg) => !arg.startsWith("-"));
   const state = loadState();
   for (const [key, service] of Object.entries(model.services)) {
@@ -711,14 +766,24 @@ function resource(kind, [sub, ...rest]) {
   return status;
 }
 
+function info(format) {
+  if (format?.includes("DriverStatus")) {
+    console.log(
+      process.env.WEKA_FAKE_CLASSIC_STORE === "1"
+        ? '[["Backing Filesystem","extfs"]]'
+        : '[["driver-type","io.containerd.snapshotter.v1"]]',
+    );
+  } else if (format !== undefined) console.log("linux 0.0.0-fake");
+  return 0;
+}
+
 function docker(sub, rest) {
   switch (sub) {
     case "--version":
       console.log("Docker version 0.0.0-fake");
       return 0;
     case "info":
-      if (rest.includes("--format")) console.log("linux 0.0.0-fake");
-      return 0;
+      return info(flagValue(rest, "--format"));
     case "ps":
       return ps(rest);
     case "exec":
@@ -739,6 +804,8 @@ function docker(sub, rest) {
       saveState(state);
       return 0;
     }
+    case "buildx":
+      return buildx(rest);
     case "compose":
       return compose(rest);
     case "volume":
@@ -839,7 +906,7 @@ function dockerfileBuild({ configDir, config }) {
 }
 
 /** Builds, or tags, the image a devcontainer.json describes as `ref`. */
-function buildWorkspace(state, workspace, ref) {
+function buildWorkspace(state, workspace, ref, options) {
   const { config } = workspace;
   if (config.dockerComposeFile) {
     const model = workspaceCompose(workspace);
@@ -852,8 +919,9 @@ function buildWorkspace(state, workspace, ref) {
     return;
   }
   const files = dockerfileBuild(workspace);
-  if (files) buildImage(state, ref, files.context, files.dockerfile);
-  else if (config.image) {
+  if (files) {
+    buildImage(state, ref, files.context, files.dockerfile, options);
+  } else if (config.image) {
     tagBuilt(state, ref, ensureImage(state, config.image).layers);
   } else tagBuilt(state, ref, []);
 }
@@ -868,7 +936,8 @@ function build(rest) {
   const names = flagValues(rest, "--image-name");
   if (names.length === 0) names.push(defaultImageName(workspace.folder));
   const state = loadState();
-  for (const name of names) buildWorkspace(state, workspace, name);
+  const options = { fixedTimes: fixesTimes(flagValue(rest, "--output")) };
+  for (const name of names) buildWorkspace(state, workspace, name, options);
   saveState(state);
   console.log(JSON.stringify({ outcome: "success", imageName: names }));
   return 0;

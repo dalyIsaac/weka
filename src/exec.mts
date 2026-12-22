@@ -85,7 +85,7 @@ function findOnWindowsPath(
 
 /**
  * Runs a program and waits for it, with no stdin unless `output` is `inherit`. cross-spawn quotes the
- * arguments for Windows `.cmd` shims such as devcontainer.cmd, which can't take
+ * arguments for Windows `.cmd` shims such as code.cmd, which can't take
  * arguments with line breaks. On every platform only PATH is searched, never the
  * current folder. Never throws: a failure to start the program, or
  * a timeout, is reported as `ok: false` with the error message in `stderr`.

@@ -688,13 +688,13 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.deepEqual(fx.registry(), []);
   });
 
-  it("reports missing tools and a stopped engine", async () => {
+  it("reports a missing docker and a stopped engine", async () => {
     const fx = fixture();
-    /** An environment whose PATH has git and only the named fake tool. */
-    const only = (tool: "docker" | "devcontainer"): NodeJS.ProcessEnv => {
+    /** An environment whose PATH has git, and the fake docker when asked. */
+    const only = (docker: boolean): NodeJS.ProcessEnv => {
       const bin = tempDir();
-      const name = process.platform === "win32" ? `${tool}.cmd` : tool;
-      copyFileSync(join(fx.fake.binDir, name), join(bin, name));
+      const name = process.platform === "win32" ? "docker.cmd" : "docker";
+      if (docker) copyFileSync(join(fx.fake.binDir, name), join(bin, name));
       const found = spawnSync(
         process.platform === "win32" ? "where.exe" : "which",
         ["git"],
@@ -704,7 +704,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
       if (process.platform === "win32") {
         path += `${delimiter}${dirname(found)}`;
       } else {
-        chmodSync(join(bin, name), 0o755);
+        if (docker) chmodSync(join(bin, name), 0o755);
         symlinkSync(found, join(bin, "git"));
       }
       const env = fx.environment();
@@ -714,18 +714,15 @@ describe("weka up and down", { concurrency: 4 }, () => {
       return { ...env, PATH: path };
     };
 
-    const noDocker = await fx.weka(["up"], { env: only("devcontainer") });
+    const noDocker = await fx.weka(["up"], { env: only(false) });
     assert.equal(noDocker.status, 1);
     assert.match(
       noDocker.stderr,
       /weka up: missing prerequisites:\n {2}- docker/,
     );
-    const noCli = await fx.weka(["up"], { env: only("docker") });
-    assert.equal(noCli.status, 1);
-    assert.match(noCli.stderr, /devcontainer isn't installed/);
-    // down needs only Docker.
-    const down = await fx.weka(["down"], { env: only("docker") });
-    assert.equal(down.status, 0, down.stderr);
+    // No dev container CLI on PATH, because weka brings its own.
+    const up = await fx.weka(["up"], { env: only(true) });
+    assert.equal(up.status, 0, up.stderr);
 
     for (const command of ["up", "down"]) {
       // oxlint-disable-next-line no-await-in-loop
@@ -896,7 +893,6 @@ console.log("initialising");
       "docker:pull",
       "docker:stop",
       "docker:rm",
-      "devcontainer:--version",
       "devcontainer:up",
     ];
     await hegel.testAsync(

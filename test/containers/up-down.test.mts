@@ -38,7 +38,7 @@ import {
 
 const ENABLED = process.env["WEKA_REAL_CONTAINERS"] === "1";
 const SKIP_REASON =
-  "needs a real container engine and dev container CLI; set WEKA_REAL_CONTAINERS=1 to run";
+  "needs a real container engine; set WEKA_REAL_CONTAINERS=1 to run";
 
 const IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
 /** The port every dev container here listens on. weka picks the host port. */
@@ -373,10 +373,8 @@ describe(
   },
   () => {
     before(() => {
-      // A missing tool or engine fails the tests here; it never skips them.
+      // A missing engine fails the tests here; it never skips them.
       docker("info", "--format", "{{.ServerVersion}}");
-      const cli = exec("devcontainer", ["--version"]);
-      assert.ok(cli.ok, `devcontainer --version: ${cli.stderr}`);
       // Fetched once, rather than by several tests at once.
       if (!exec("docker", ["image", "inspect", IMAGE]).ok) {
         docker("pull", "-q", IMAGE);

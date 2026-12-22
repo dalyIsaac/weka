@@ -319,9 +319,9 @@ describe("weka rm with a dev container", () => {
     fx.ok("new", "a");
     const failures: Record<string, string>[] = [
       DOWN,
-      ...["ps", "volume ls", "network ls", "stop", "rm", "network rm"].map(
-        (command) => ({ WEKA_FAKE_FAIL: `docker:${command}` }),
-      ),
+      ...["ps", "volume ls", "network ls", "stop", "rm"].map((command) => ({
+        WEKA_FAKE_FAIL: `docker:${command}`,
+      })),
       { WEKA_FAKE_FAIL: "docker:volume rm" },
     ];
     for (const fake of failures) {
@@ -364,27 +364,35 @@ describe("weka rm with a dev container", () => {
     assert.equal(result.stderr, "");
   });
 
-  it("removes a worktree with submodules only with --force", () => {
+  it("removes a worktree with initialised submodules only with --force", () => {
     const fx = fixture();
     fx.ok("new", "a");
-    const path = fx.path("a");
-    writeText(
-      join(path, ".gitmodules"),
-      '[submodule "sub"]\n\tpath = sub\n\turl = ../sub\n',
-    );
-    // As git leaves a submodule that isn't initialised.
-    mkdirSync(join(path, "sub"));
-    const head = git(path, ["rev-parse", "HEAD"]);
-    git(path, ["add", ".gitmodules"]);
-    git(path, ["update-index", "--add", "--cacheinfo", `160000,${head},sub`]);
-    git(path, ["commit", "-q", "-m", "Add a submodule"]);
-    git(path, ["push", "-q", "origin", "HEAD:main"]);
+    fx.ok("new", "b");
+    for (const name of ["a", "b"]) {
+      const path = fx.path(name);
+      writeText(
+        join(path, ".gitmodules"),
+        '[submodule "sub"]\n\tpath = sub\n\turl = ../sub\n',
+      );
+      // As git leaves a submodule that isn't initialised.
+      mkdirSync(join(path, "sub"));
+      const head = git(path, ["rev-parse", "HEAD"]);
+      git(path, ["add", ".gitmodules"]);
+      git(path, ["update-index", "--add", "--cacheinfo", `160000,${head},sub`]);
+      git(path, ["commit", "-q", "-m", "Add a submodule"]);
+    }
+    git(fx.path("a"), ["push", "-q", "origin", "HEAD:main"]);
+    git(fx.path("b"), ["reset", "-q", "--hard", "a"]);
+    // git refuses even an empty modules folder.
+    const gitDir = git(fx.path("a"), ["rev-parse", "--absolute-git-dir"]);
+    mkdirSync(join(gitDir, "modules"));
 
     const refused = fx.weka(["rm", "a", "--yes"]);
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /can't remove a: it has submodules/);
     assert.deepEqual(changes(fx.fake), []);
     fx.ok("rm", "a", "--yes", "--force");
+    fx.ok("rm", "b", "--yes");
     assert.deepEqual(fx.fake.state().containers, []);
   });
 
@@ -454,37 +462,92 @@ describe("weka rm with a dev container", () => {
     fx.ok("rm", "a", "--yes");
   });
 
-  it("keeps a container that was made for a worktree that has moved", () => {
+  it("finds a moved worktree's container, and keeps it from the worktree that took its folder", () => {
     const fx = composeFixture();
     fx.ok("new", "a");
     const kept = fx.volumes();
-    // Now the folder name `a` belongs to another worktree.
     git(fx.primary, ["worktree", "move", fx.path("a"), fx.path("moved")]);
-    const other = join(fx.dir, "elsewhere", "a");
-    git(fx.primary, ["worktree", "add", "-q", "-b", "other", other]);
+    // The same path that the container was made for.
+    git(fx.primary, ["worktree", "add", "-q", "-b", "other", fx.path("a")]);
+    assert.match(fx.row("other"), / unknown$/);
+    for (const args of [
+      ["up", "other"],
+      ["down", "other"],
+      ["shell", "other"],
+      ["code", "other"],
+      ["exec", "other", "--", "true"],
+    ]) {
+      const refused = fx.weka(args);
+      assert.equal(refused.status, 1, args.join(" "));
+      assert.match(refused.stderr, /belongs to .*moved/);
+    }
+    fx.ok("rm", "other", "--yes");
+    assert.ok(!existsSync(fx.path("a")));
+    assert.deepEqual(changes(fx.fake), []);
+    assert.deepEqual(fx.volumes(), kept);
+    assert.equal(fx.ports().length, 1);
 
-    const refused = fx.weka(["rm", "other", "--yes"]);
-    assert.equal(refused.status, 1);
-    assert.match(refused.stderr, /can't remove other: .* was made for /);
-    assert.ok(existsSync(other));
-    const forced = fx.ok("rm", "other", "--yes", "--force");
-    assert.match(forced.stderr, /^warning: keeping the dev container/);
-    assert.ok(!existsSync(other));
+    // The name is still taken, so a new worktree gets another one.
+    fx.ok("new", "A");
+    fx.ok("rm", "A", "--yes");
+    assert.deepEqual(fx.volumes(), kept);
+
+    fx.ok("rm", "a", "--yes");
+    assert.deepEqual(fx.fake.state().containers, []);
+    assert.deepEqual(fx.volumes(), ["shared-data"]);
+    assert.deepEqual(fx.ports(), []);
+  });
+
+  it("treats folder names that give one Compose project as the same", () => {
+    const fx = composeFixture();
+    fx.ok("new", "my-feature");
+    const kept = fx.volumes();
+    const twin = fx.path("my feature");
+    git(fx.primary, ["worktree", "add", "-q", "-b", "twin", twin]);
+    assert.match(fx.weka(["up", "twin"]).stderr, /same folder name/);
+    fx.ok("rm", "twin", "--yes");
     assert.deepEqual(changes(fx.fake), []);
     assert.deepEqual(fx.volumes(), kept);
   });
 
-  it("removes a moved worktree's container once weka up has taken it over", () => {
+  it("refuses containers that no worktree is known to have made", () => {
     const fx = composeFixture();
     fx.ok("new", "a");
-    mkdirSync(join(fx.dir, "elsewhere"));
-    const path = join(fx.dir, "elsewhere", "a");
-    git(fx.primary, ["worktree", "move", fx.path("a"), path]);
-    assert.equal(fx.weka(["rm", "a", "--yes"]).status, 1);
-    fx.ok("up", "a", "--yes");
+    const kept = fx.volumes();
+    // Without weka, so the containers stay.
+    git(fx.primary, ["worktree", "remove", "--force", fx.path("a")]);
+    git(fx.primary, ["worktree", "add", "-q", fx.path("a"), "a"]);
+    const refused = fx.weka(["rm", "a", "--yes"]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /can't tell whether they belong/);
+    const forced = fx.ok("rm", "a", "--yes", "--force");
+    assert.match(forced.stderr, /^warning: keeping the dev container/);
+    assert.deepEqual(changes(fx.fake), []);
+    assert.deepEqual(fx.volumes(), kept);
+  });
+
+  it("keeps track of other worktrees whose folder is missing", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    fx.ok("new", "b");
+    removeDir(fx.path("b"));
     fx.ok("rm", "a", "--yes");
+    fx.ok("rm", "b", "--yes", "--force");
     assert.deepEqual(fx.fake.state().containers, []);
     assert.deepEqual(fx.volumes(), ["shared-data"]);
+    assert.deepEqual(fx.ports(), []);
+  });
+
+  it("removes anonymous volumes even when a network can't be removed", () => {
+    const fx = composeFixture();
+    fx.ok("new", "a");
+    const failed = fx.weka(["rm", "a", "--yes"], {
+      fake: { WEKA_FAKE_FAIL: "docker:network rm" },
+    });
+    assert.equal(failed.status, 1);
+    assert.deepEqual(fx.volumes(), ["shared-data"]);
+    fx.ok("rm", "a", "--yes");
+    assert.ok(!existsSync(fx.path("a")));
   });
 
   it("checks again after asking, before it removes the container", () => {
@@ -544,7 +607,7 @@ describe("weka rm with a dev container", () => {
     git(fx.primary, ["worktree", "add", "-q", "-b", "twin", twin]);
     assert.match(fx.row("a"), / unknown$/);
     const kept = fx.ok("rm", "twin", "--yes");
-    assert.match(kept.stderr, /warning: keeping the dev container and volumes/);
+    assert.equal(kept.stderr, "");
     assert.deepEqual(changes(fx.fake), []);
     assert.equal(fx.fake.state().containers.length, 1);
     assert.equal(fx.ports().length, 1);

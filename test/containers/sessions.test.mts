@@ -22,14 +22,19 @@ import {
   writeText,
 } from "../e2e/helpers.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
-import { PRINT_WORDS } from "../support/posix-sh.mts";
 import { createRepoTemplate } from "../support/repo-template.mts";
 
 const ENABLED = process.env["WEKA_REAL_CONTAINERS"] === "1";
 const SKIP_REASON =
-  "needs a real container engine and dev container CLI; set WEKA_REAL_CONTAINERS=1 to run";
+  "needs a real container engine; set WEKA_REAL_CONTAINERS=1 to run";
 
 const IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
+
+/**
+ * A command that prints the arguments put after it, each followed by a NUL. It
+ * uses sh's own printf, because the uutils one drops a `--`.
+ */
+const PRINT_WORDS = ["sh", "-c", 'printf "%s\\0" "$@"', "sh"];
 
 /** Runs docker, fails when it does, and returns its output. */
 function docker(...args: string[]): string {
@@ -63,10 +68,8 @@ describe(
     };
 
     before(() => {
-      // A missing tool or engine fails the tests here; it never skips them.
+      // A missing engine fails the tests here; it never skips them.
       docker("info", "--format", "{{.ServerVersion}}");
-      const cli = exec("devcontainer", ["--version"]);
-      assert.ok(cli.ok, `devcontainer --version: ${cli.stderr}`);
       ensureBuilt();
       dir = makeTempDir("weka-real-");
       const template = createRepoTemplate({ fixture: FIXTURE_REPO });

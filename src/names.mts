@@ -37,6 +37,14 @@ export function slugify(name: string): string {
   return slug;
 }
 
+/**
+ * What the names of two worktrees' folders have in common when their containers
+ * and Compose projects would get the same name.
+ */
+export function nameKey(slug: string): string {
+  return slugify(slug).toLowerCase();
+}
+
 /** The first six hex characters of the SHA-256 hash of `name`. */
 export function shortHash(name: string): string {
   return createHash("sha256").update(name, "utf8").digest("hex").slice(0, 6);

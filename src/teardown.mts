@@ -1,8 +1,5 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-
+import { claimOf, otherClaimant, readClaims } from "./claims.mts";
 import {
-  LABEL_LOCAL_FOLDER,
   anonymousVolumes,
   composeProjectOf,
   projectResources,
@@ -13,10 +10,9 @@ import {
   type ComposeResource,
   type Container,
 } from "./container.mts";
-import { GITFILE_COPY, composeProjectName } from "./devcontainer-config.mts";
-import { git } from "./git.mts";
+import { composeProjectName } from "./devcontainer-config.mts";
 import { canonicalPath } from "./paths.mts";
-import { heldPorts, type WorktreeKey } from "./ports.mts";
+import type { WorktreeKey } from "./ports.mts";
 import { listEntries, slugClashes, type Entry } from "./worktrees.mts";
 
 /** What Docker holds for a worktree, all of which goes when the worktree does. */
@@ -32,14 +28,18 @@ export interface Resources {
   anonymous: string[];
 }
 
-export type Lookup =
+export type Lookup = {
+  /** The names whose ports go with the worktree. */
+  names: string[];
+} & (
   | { status: "found"; resources: Resources }
   /** Docker couldn't be read, for `reason`. */
   | { status: "failed"; reason: string }
-  /** The dev container was made for another folder, `path`, so its data may be another worktree's. */
-  | { status: "elsewhere"; path: string }
-  /** Another worktree has the same folder name, so they aren't this one's to remove. `path` is that worktree. */
-  | { status: "shared"; path: string; exists: boolean };
+  /** Docker has things under the worktree's name, but no worktree is known to have made them. */
+  | { status: "unclaimed" }
+  /** The worktree at `path` uses the same name, so they aren't only this one's to remove. */
+  | { status: "shared"; path: string }
+);
 
 const NOTHING: Resources = {
   containers: [],
@@ -54,114 +54,103 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * The worktree's git admin directory, or undefined when it can't be found.
- * Found through the repository when the worktree's folder is missing.
- */
-function adminDir(primary: string, entry: Entry): string | undefined {
-  if (existsSync(entry.path)) {
-    const found = git(entry.path, ["rev-parse", "--absolute-git-dir"]);
-    if (found.ok) return resolve(found.stdout);
-  }
-  const common = git(primary, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir",
-  ]);
-  if (!common.ok) return undefined;
-  const parent = join(resolve(common.stdout), "worktrees");
-  const wanted = canonicalPath(entry.path);
-  try {
-    return readdirSync(parent)
-      .map((name) => join(parent, name))
-      .find((dir) => {
-        const file = join(dir, "gitdir");
-        if (!existsSync(file)) return false;
-        // Relative to the admin directory with git's worktree.useRelativePaths.
-        const gitfile = resolve(dir, readFileSync(file, "utf8").trim());
-        return canonicalPath(dirname(gitfile)) === wanted;
-      });
-  } catch {
-    return undefined;
-  }
-}
-
-/** Whether `weka up` may have run for the worktree. True when that can't be told. */
-function hasTrace(primary: string, entry: Entry, key: WorktreeKey): boolean {
-  const dir = adminDir(primary, entry);
-  if (dir === undefined || existsSync(join(dir, GITFILE_COPY))) return true;
-  try {
-    return Object.keys(heldPorts(key)).length > 0;
-  } catch {
-    // An unreadable registry says nothing, and `up` writes the git file before
-    // it makes a container.
-    return false;
-  }
-}
-
-/**
- * The folder that one of `own` was made for, when that isn't the worktree's.
- * weka finds containers by folder name, so after `git worktree move` another
- * worktree with the old name would get the moved one's container.
- */
-function madeFor(own: readonly Container[], entry: Entry): string | undefined {
-  const path = canonicalPath(entry.path);
-  return own
-    .flatMap((c) => c.labels[LABEL_LOCAL_FOLDER] ?? [])
-    .find((folder) => canonicalPath(folder) !== path);
-}
-
-function read(
-  key: WorktreeKey,
-  cwd: string,
-): { own: Container[]; resources: Resources } {
+function read(key: WorktreeKey, cwd: string): Resources {
   const { own, all } = worktreeContainers(key, cwd);
   const project = composeProjectName(key.repo, key.worktree);
   const inProject = all.filter((c) => composeProjectOf(c) === project);
-  // Also without containers: an earlier removal may have failed half way.
-  const volumes = projectResources("volume", project, cwd);
-  const networks = projectResources("network", project, cwd);
-  const resources = {
+  return {
     containers: all,
     onlyDevContainer: all.length === 1 && own.length === 1,
     inProject: inProject.map((c) => c.id),
-    networks,
-    volumes,
+    // Also without containers: an earlier removal may have failed half way.
+    networks: projectResources("network", project, cwd),
+    volumes: projectResources("volume", project, cwd),
     anonymous: anonymousVolumes(
       inProject.flatMap((c) => c.volumes),
       cwd,
     ),
   };
-  return { own, resources };
 }
 
-/** Finds what Docker holds for a worktree. Changes nothing, and never throws. */
+function byId<T extends { id: string }>(items: readonly T[]): T[] {
+  return [...new Map(items.map((item) => [item.id, item])).values()];
+}
+
+/** Everything in `parts`, once each. */
+function merge(parts: readonly Resources[]): Resources {
+  const containers = byId(parts.flatMap((p) => p.containers));
+  return {
+    containers,
+    onlyDevContainer:
+      containers.length === 1 && parts.some((p) => p.onlyDevContainer),
+    inProject: [...new Set(parts.flatMap((p) => p.inProject))],
+    networks: byId(parts.flatMap((p) => p.networks)),
+    volumes: byId(parts.flatMap((p) => p.volumes)),
+    anonymous: [...new Set(parts.flatMap((p) => p.anonymous))],
+  };
+}
+
+/** The ids of everything in `resources`. */
+function ids(resources: Resources): string[] {
+  const { containers, networks, volumes, anonymous } = resources;
+  return [
+    ...[...containers, ...networks, ...volumes].map((item) => item.id),
+    ...anonymous,
+  ];
+}
+
+/** Whether `now` has anything that `before` hadn't. */
+export function hasMore(
+  now: Resources | undefined,
+  before: Resources | undefined,
+): boolean {
+  const known = new Set(ids(before ?? NOTHING));
+  return ids(now ?? NOTHING).some((id) => !known.has(id));
+}
+
+/**
+ * Finds what Docker holds for a worktree, under every name the worktree has
+ * had. Changes nothing, and never throws.
+ */
 export function lookUp(primary: string, entry: Entry): Lookup {
-  const key = { repo: canonicalPath(primary), worktree: entry.slug };
-  const [clash] = slugClashes(entry, listEntries(primary));
-  let own: Container[];
-  let resources: Resources;
+  const repo = canonicalPath(primary);
+  let names: string[] = [];
   try {
-    ({ own, resources } = read(key, primary));
-  } catch (error) {
-    if (clash !== undefined) {
-      return { status: "shared", path: clash.path, exists: false };
+    const claims = readClaims(primary);
+    const own = claimOf(claims, entry.path);
+    for (const name of own?.names ?? []) {
+      const other = otherClaimant(claims, entry.path, name);
+      if (other !== undefined) {
+        return { status: "shared", path: other.path, names: [] };
+      }
     }
-    return hasTrace(primary, entry, key)
-      ? { status: "failed", reason: errorMessage(error) }
-      : { status: "found", resources: NOTHING };
-  }
-  if (clash !== undefined) {
+    names = own?.names ?? [];
+    const isOthers =
+      otherClaimant(claims, entry.path, entry.slug) !== undefined ||
+      slugClashes(entry, listEntries(primary)).length > 0;
+    if (!names.includes(entry.slug) && !isOthers) {
+      let found: Resources;
+      try {
+        found = read({ repo, worktree: entry.slug }, primary);
+      } catch (error) {
+        // Without a claim, weka never made anything for a worktree git knows.
+        if (own === undefined || names.length > 0) throw error;
+        found = NOTHING;
+      }
+      if (ids(found).length > 0) return { status: "unclaimed", names };
+      names = [...names, entry.slug];
+    }
+    const claimed = own?.names ?? [];
     return {
-      status: "shared",
-      path: clash.path,
-      exists: describeResources(resources).length > 0,
+      status: "found",
+      resources: merge(
+        claimed.map((worktree) => read({ repo, worktree }, primary)),
+      ),
+      names,
     };
+  } catch (error) {
+    return { status: "failed", reason: errorMessage(error), names };
   }
-  const folder = madeFor(own, entry);
-  return folder === undefined
-    ? { status: "found", resources }
-    : { status: "elsewhere", path: folder };
 }
 
 /** One line for each thing that is removed, such as `dev container (running)`. Without `state`, it leaves out what was running. */
@@ -197,7 +186,7 @@ export function losesData(resources: Resources): boolean {
 }
 
 /**
- * Stops and removes the containers, then the networks and volumes that only
+ * Stops and removes the containers, then the volumes and networks that only
  * they used. Throws when Docker fails, with the rest left for another try.
  */
 export function tearDown(resources: Resources, cwd: string): void {
@@ -215,8 +204,19 @@ export function tearDown(resources: Resources, cwd: string): void {
     );
   }
   if (inProject.size > 0) {
-    removeContainers([...inProject], cwd, { anonymousVolumes: true });
+    // Only when the user was told of them.
+    removeContainers([...inProject], cwd, {
+      anonymousVolumes: resources.anonymous.length > 0,
+    });
   }
+  // Before the networks: once the containers are gone, another try can't find
+  // the anonymous ones. `rm -v` leaves one that Compose carried over from an
+  // older container.
+  const left = [
+    ...anonymousVolumes(resources.anonymous, cwd),
+    ...volumes.map((v) => v.id),
+  ];
+  if (left.length > 0) removeResources("volume", left, cwd);
   if (networks.length > 0) {
     removeResources(
       "network",
@@ -224,10 +224,4 @@ export function tearDown(resources: Resources, cwd: string): void {
       cwd,
     );
   }
-  // `rm -v` leaves an anonymous volume that Compose carried over from an older container.
-  const left = [
-    ...volumes.map((v) => v.id),
-    ...anonymousVolumes(resources.anonymous, cwd),
-  ];
-  if (left.length > 0) removeResources("volume", left, cwd);
 }

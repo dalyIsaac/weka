@@ -10,13 +10,13 @@ import {
   deleteBranch,
   git,
   listWorktrees,
-  pruneWorktreeMetadata,
   removeWorktree,
   type AddWorktreeMode,
   type BranchState,
 } from "./git.mts";
+import { readClaims } from "./claims.mts";
 import { exec } from "./exec.mts";
-import { resolveName, shortHash, slugify } from "./names.mts";
+import { nameKey, resolveName, shortHash, slugify } from "./names.mts";
 
 /** The longest folder name, matching the limit in names.mts. */
 const MAX_SLUG_LENGTH = 60;
@@ -42,7 +42,7 @@ export interface RemovalDecision {
 }
 
 export interface RemoveResult {
-  /** Whether everything was removed: the worktree, its branch when asked, and git's worktree data. */
+  /** Whether everything was removed: the worktree, and its branch when asked. */
   ok: boolean;
   /** Whether the worktree itself was removed. It can be true even when `ok` is false. */
   worktreeRemoved: boolean;
@@ -80,14 +80,14 @@ export function listEntries(repo: string): Entry[] {
 
 /**
  * The folder name for `name`. When it collides with an existing slug
- * (case-insensitively), a hash of `name` is appended.
+ * (see nameKey), a hash of `name` is appended.
  */
 export function pickSlug(
   name: string,
   existingSlugs: readonly string[],
 ): string {
   const base = slugify(name);
-  const taken = new Set(existingSlugs.map((slug) => slug.toLowerCase()));
+  const taken = new Set(existingSlugs.map(nameKey));
   if (!taken.has(base.toLowerCase())) return base;
 
   const suffix = `-${shortHash(name)}`;
@@ -102,15 +102,16 @@ export function pickSlug(
 
 /**
  * The other worktrees whose folder has the same name as `entry`'s, ignoring
- * case. weka knows a worktree's container and ports by that name.
+ * case and the characters that slugify replaces. weka knows a worktree's
+ * container, Compose project and ports by that name.
  */
 export function slugClashes<T extends Pick<Entry, "slug" | "path">>(
   entry: Pick<Entry, "slug" | "path">,
   entries: readonly T[],
 ): T[] {
-  const slug = entry.slug.toLowerCase();
+  const key = nameKey(entry.slug);
   return entries.filter(
-    (other) => other.path !== entry.path && other.slug.toLowerCase() === slug,
+    (other) => other.path !== entry.path && nameKey(other.slug) === key,
   );
 }
 
@@ -152,6 +153,8 @@ export function createWorktree(
   const taken = [
     ...existing.map((entry) => entry.slug),
     ...folderNames(worktreesDir),
+    // A worktree that was moved still has a container with its old name.
+    ...readClaims(repo).flatMap((claim) => claim.names),
   ];
 
   const location = branchExists(repo, input);
@@ -234,25 +237,23 @@ export function removalBlocker(
 
 /** Whether git counts the worktree at `path` as one with submodules. */
 function hasSubmodules(path: string, gitDir: string): boolean {
-  // Kept after the branch that had the submodule is no longer checked out.
-  if (folderNames(join(gitDir, "modules")).length > 0) return true;
+  // Kept after the branch that had the submodule is no longer checked out. An
+  // empty one counts too.
+  if (existsSync(join(gitDir, "modules"))) return true;
   // exec, because its output can be larger than git() allows.
   const index = exec("git", ["ls-files", "--stage", "-z"], { cwd: path });
-  const links = index.stdout
+  // A submodule that was never initialised is an empty folder, and git ignores it.
+  return index.stdout
     .split("\0")
     .filter((line) => line.startsWith("160000 "))
-    .map((line) => line.slice(line.indexOf("\t") + 1));
-  // Without .gitmodules, only a repository nested in the worktree counts.
-  return (
-    links.length > 0 &&
-    (existsSync(join(path, ".gitmodules")) ||
-      links.some((link) => existsSync(join(path, link, ".git"))))
-  );
+    .map((line) => line.slice(line.indexOf("\t") + 1))
+    .some((link) => existsSync(join(path, link, ".git")));
 }
 
 /**
- * Removes the worktree, then optionally its branch, then the worktree's
- * administrative data. The caller must have checked removal with decideRemoval
+ * Removes the worktree, then optionally its branch. It leaves git's data on
+ * other worktrees alone, even those whose folder is missing, because their
+ * containers and ports are found through it. The caller must have checked removal with decideRemoval
  * first: the branch is then deleted with `-D`, because git's `-d` compares
  * against the upstream or the primary clone's HEAD, not the default branch weka
  * used. A failure after the worktree is removed is reported with
@@ -281,11 +282,6 @@ export function removeEntry(
     if (!deleted.ok) {
       error = `couldn't delete branch ${entry.branch}: ${deleted.stderr}`;
     }
-  }
-
-  const pruned = pruneWorktreeMetadata(repo);
-  if (!pruned.ok && error === undefined) {
-    error = `couldn't clean up git's worktree data: ${pruned.stderr}`;
   }
 
   return error === undefined

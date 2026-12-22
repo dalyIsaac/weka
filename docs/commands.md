@@ -322,8 +322,8 @@ weka exec -- sh -c 'echo "$HOME" | wc -c'
 
 The command starts in the container's workspace folder, whichever subfolder you run `weka exec` from.
 
-In PowerShell, `weka setup` offers to add a line to your profile that makes `weka exec -- <command>` work as it is written here.
-Without that line, quote every `--`, as in `weka exec '--' npm test '--' --watch`.
+In PowerShell, `weka setup` offers to add a block to your profile that makes `weka exec -- <command>` work as it is written here.
+Without that block, quote every `--`, as in `weka exec '--' npm test '--' --watch`.
 PowerShell removes the first unquoted `--` that it passes to a script, and npm's launcher for weka is one.
 
 It uses weka's own input and output, so you can pipe to and from it.
@@ -365,13 +365,15 @@ polymath/            the primary clone
 polymath.worktrees/  the worktrees folder
 ```
 
-On Windows, it also offers to add a line to your PowerShell profiles, so that `weka exec -- <command>` works without quotes.
-The line loads `weka.ps1` from weka's folder in `%LOCALAPPDATA%`, which defines a `weka` function that puts the dropped `--` back.
+On Windows, it also offers to add a block to your PowerShell profiles, so that `weka exec -- <command>` works without quotes.
+The block is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`, and weka never changes anything outside it.
+It loads `weka.ps1` from weka's folder in `%LOCALAPPDATA%`, which defines a `weka` function that puts the dropped `--` back.
 It asks first, and only in a terminal.
-To undo it, remove the line that ends in `# Added by weka setup`.
+Running `weka setup` again updates the block and `weka.ps1` without asking, and replaces any changes you made to them.
+To undo it, remove the block.
 
 Running it again is safe.
-On a repository that is already set up it prints `already set up` and changes nothing, but offers the PowerShell line again if you don't have it.
+On a repository that is already set up it prints `already set up` and changes nothing, but offers the PowerShell block again if you don't have it.
 
 It exits with an error when:
 

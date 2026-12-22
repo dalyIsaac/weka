@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { profileLine, setUpPowerShell } from "../src/powershell.mts";
+import { profileBlock, setUpPowerShell } from "../src/powershell.mts";
 import { withTempDir } from "./support/temp.mts";
 
 const SCRIPT = join(import.meta.dirname, "..", "powershell", "weka.ps1");
@@ -31,7 +31,7 @@ function withState<T>(dir: string, fn: () => T): T {
 }
 
 describe("setting up a PowerShell profile", () => {
-  it("only adds one line, after a yes, and keeps what was there", () => {
+  it("only adds one block, after a yes, and keeps what was there", () => {
     withTempDir((root) => {
       let run = 0;
       hegel.test(
@@ -77,21 +77,65 @@ describe("setting up a PowerShell profile", () => {
           const added = readFileSync(profile);
           const kept = text === null ? Buffer.alloc(0) : old;
           assert.deepEqual(added.subarray(0, kept.length), kept);
-          const line = profileLine(join(state, "weka.ps1"));
+          const block = profileBlock(join(state, "weka.ps1"));
           const rest = added
             .subarray(kept.length)
             .toString(text === null ? "utf8" : encoding);
-          assert.equal(rest.trimStart(), `${line}\r\n`);
+          assert.equal(rest.trimStart(), `${block}\r\n`);
           assert.deepEqual(
             readFileSync(join(state, "weka.ps1")),
             readFileSync(SCRIPT),
           );
 
-          // Again: no question and no second line, but a fresh script.
+          // Again: no question and no second block, but a fresh script.
           writeFileSync(join(state, "weka.ps1"), "old");
           assert.deepEqual(setUp(true), { stdout: "", stderr: "" });
           assert.equal(asked, 1);
           assert.deepEqual(readFileSync(profile), added);
+
+          // An edited block, wherever it is, is put right in place. The bytes
+          // around it stay, even when they aren't valid text.
+          const wideNow = text !== null && wide;
+          const as = (value: string): Buffer =>
+            Buffer.from(value, wideNow ? "utf16le" : "utf8");
+          const head = Buffer.concat([
+            kept,
+            as("\n"),
+            Buffer.from([0xe9, 0xff]),
+          ]);
+          const tail = Buffer.concat([
+            as("\n"),
+            tc.draw(gs.binary({ maxSize: 10 })),
+          ]);
+          const edited = block.replace("if (", "# mine\r\nif (0 -and ");
+          writeFileSync(profile, Buffer.concat([head, as(edited), tail]));
+          assert.match(setUp(true).stdout, /^Updated weka's block in /);
+          assert.equal(asked, 1);
+          assert.deepEqual(
+            readFileSync(profile),
+            Buffer.concat([head, as(block), tail]),
+          );
+
+          // Markers that don't pair up: nothing is changed.
+          const [begin = "", end = ""] = [
+            block.split("\r\n").at(0),
+            block.split("\r\n").at(-1),
+          ];
+          const broken = as(
+            tc.draw(
+              gs.sampledFrom([
+                begin,
+                end,
+                `${end}\n${begin}`,
+                `${block}\n${block}`,
+              ]),
+            ),
+          );
+          const damaged = Buffer.concat([kept, as("\n"), broken]);
+          writeFileSync(profile, damaged);
+          assert.match(setUp(true).stderr, /^warning: left .* don't pair up/);
+          assert.equal(asked, 1);
+          assert.deepEqual(readFileSync(profile), damaged);
           assert.deepEqual(
             readFileSync(join(state, "weka.ps1")),
             readFileSync(SCRIPT),
@@ -149,7 +193,7 @@ describe("weka in PowerShell", () => {
               file,
               [
                 `$env:PATH = "$PSScriptRoot;$env:PATH"`,
-                profileLine(join(state, "weka.ps1")),
+                profileBlock(join(state, "weka.ps1")),
                 ...commands.map((args) => `${prefix}weka ${args.join(" ")}`),
               ].join("\n"),
             );

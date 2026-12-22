@@ -373,7 +373,7 @@ Running `weka setup` again updates the block and `weka.ps1` without asking, and 
 To undo it, remove the block.
 
 Running it again is safe.
-On a repository that is already set up it prints `already set up` and changes nothing, but offers the PowerShell block again if you don't have it.
+On a repository that is already set up it prints nothing and changes nothing, but offers the PowerShell block again if you don't have it.
 
 It exits with an error when:
 

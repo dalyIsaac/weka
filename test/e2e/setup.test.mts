@@ -205,7 +205,7 @@ describe("weka setup", () => {
   });
 
   describe("running again on a set-up repository", () => {
-    it("prints 'already set up' and changes nothing", () => {
+    it("prints nothing and changes nothing", () => {
       const remote = fixtureRemote();
       const dir = track(makeTempDir());
       const clone = join(dir, basename(remote));
@@ -221,11 +221,11 @@ describe("weka setup", () => {
 
       const withUrl = runSetup(dir, ["setup", remote]);
       assert.equal(withUrl.status, 0, withUrl.stderr);
-      assert.match(withUrl.stdout, /already set up/);
+      assert.equal(withUrl.stdout, "");
 
       const withoutUrl = runSetup(clone, ["setup"]);
       assert.equal(withoutUrl.status, 0, withoutUrl.stderr);
-      assert.match(withoutUrl.stdout, /already set up/);
+      assert.equal(withoutUrl.stdout, "");
 
       assert.deepEqual(cloneContents(clone), beforeRerun.contents);
       assert.deepEqual(hashTree(worktrees), beforeRerun.worktrees);
@@ -296,7 +296,7 @@ describe("weka setup", () => {
       ]);
 
       assert.equal(result.status, 0, result.stderr);
-      assert.match(result.stdout, /Adopted|already set up/);
+      assert.match(result.stdout, /^Adopted /);
     });
 
     it("refuses a clone of a different repository, and leaves it untouched", () => {
@@ -347,7 +347,7 @@ describe("weka setup", () => {
       const result = runSetup(dir, ["setup", `${remote}/`, "cosmetic"]);
 
       assert.equal(result.status, 0, result.stderr);
-      assert.match(result.stdout, /already set up|Adopted/);
+      assert.match(result.stdout, /^Adopted /);
     });
 
     it("refuses a target that exists, is not empty, and is not a git clone", () => {

@@ -45,8 +45,8 @@ const IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
 const PORT = 3000;
 /** The label the test Dockerfiles put on their images, so those can be found again. */
 const LABEL_TEST = "weka.test";
-/** A registry of the test's own, so that it can move a tag. */
-const REGISTRY_IMAGE = "registry:2";
+/** A registry of the test's own, so that it can move a tag. Podman needs the full name. */
+const REGISTRY_IMAGE = "docker.io/library/registry:2";
 
 /** Runs docker, fails when it does, and returns its output. */
 function docker(...args: string[]): string {

@@ -84,6 +84,23 @@ jobs:
         run: npm run test:containers
         env:
           WEKA_REAL_CONTAINERS: "1"
+      # For #47: shows which build ran a step again, and whether the cache was cleaned up.
+      - name: Show the build history
+        if: always()
+        run: |
+          df -h
+          docker version
+          docker buildx version
+          docker buildx inspect
+          docker system df
+          docker buildx history ls --no-trunc
+          docker buildx history ls --format '{{.Ref}}' | while read -r ref; do
+            echo "::group::$ref"
+            docker buildx history inspect "${ref##*/}" < /dev/null || true
+            docker buildx history logs "${ref##*/}" < /dev/null || true
+            echo "::endgroup::"
+          done
+          docker buildx du --verbose
 
   coverage:
     runs-on: ubuntu-latest

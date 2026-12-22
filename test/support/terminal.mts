@@ -1,9 +1,8 @@
-import { chmodSync, existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { fork } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { spawn } from "node-pty";
+import { z } from "zod";
 
 import { DIST_CLI, withStateDir } from "../e2e/helpers.mts";
 
@@ -15,21 +14,18 @@ export const KEYS = {
   ctrlC: "\u0003",
 } as const;
 
-/** node-pty 1.1.0 is published without the execute bit on the program it starts everything with on macOS. */
-function fixSpawnHelper(): void {
-  const root = dirname(
-    createRequire(import.meta.url).resolve("node-pty/package.json"),
-  );
-  const helper = join(
-    root,
-    "prebuilds",
-    `${process.platform}-${process.arch}`,
-    "spawn-helper",
-  );
-  if (process.platform !== "win32" && existsSync(helper)) {
-    chmodSync(helper, 0o755);
-  }
-}
+/** What terminal-host.mts sends: some output, or the exit code. */
+const MessageSchema = z.union([
+  z.object({ data: z.string() }),
+  z.object({ exitCode: z.number() }),
+]);
+
+const HOST = fileURLToPath(new URL("terminal-host.mts", import.meta.url));
+
+const ESC = "\u001B";
+const BEL = "\u0007";
+/** A window title, which Windows sets. Node 22.18 only strips part of it. */
+const TITLE = new RegExp(`${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)`, "g");
 
 export interface Terminal {
   /** Waits until `pattern` matches what was printed since the last match. */
@@ -45,11 +41,8 @@ export function openTerminal(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
 ): Terminal {
-  fixSpawnHelper();
-  const child = spawn(process.execPath, [DIST_CLI, ...args], {
+  const host = fork(HOST, [DIST_CLI, ...args], {
     cwd,
-    cols: 200,
-    rows: 50,
     env: { ...withStateDir(env), TERM: "xterm-256color" },
   });
   let raw = "";
@@ -59,15 +52,18 @@ export function openTerminal(
   const notify = (): void => {
     for (const watcher of watchers) watcher();
   };
-  child.onData((data) => {
-    raw += data;
+  host.on("message", (message) => {
+    const parsed = MessageSchema.parse(message);
+    if ("data" in parsed) raw += parsed.data;
+    else status = parsed.exitCode;
     notify();
   });
-  child.onExit(({ exitCode }) => {
-    status = exitCode;
+  // Only without an exit code when the host itself failed.
+  host.on("exit", () => {
+    status ??= 1;
     notify();
   });
-  const output = (): string => stripVTControlCharacters(raw);
+  const output = (): string => stripVTControlCharacters(raw.replace(TITLE, ""));
 
   /** Resolves once `ready` returns true, which is checked on each output and on exit. */
   const until = (what: string, ready: () => boolean): Promise<void> =>
@@ -85,7 +81,7 @@ export function openTerminal(
         }
       };
       const timer = setTimeout(() => {
-        child.kill();
+        host.kill();
         finish(new Error(`timed out waiting for ${what} in:\n${output()}`));
       }, TIMEOUT_MS);
       watchers.add(check);
@@ -101,7 +97,9 @@ export function openTerminal(
         seen += match.index + match[0].length;
         return true;
       }),
-    type: (keys) => child.write(keys),
+    type: (keys) => {
+      host.send(keys);
+    },
     async exit() {
       await until("weka to exit", () => status !== undefined);
       return { status: status ?? 1, output: output() };

@@ -257,7 +257,7 @@ export function setup(parsed: Parsed, context: Context): RunResult {
     action === "cloned"
       ? `Cloned into ${root}.\n`
       : hadWorktrees
-        ? `${root} is already set up.\n`
+        ? ""
         : `Adopted ${root}.\n`;
   if (!hadWorktrees) stdout += `Created the worktrees folder ${worktrees}.\n`;
   if (viaWorktree !== undefined) {

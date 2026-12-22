@@ -15,6 +15,7 @@ import {
 import {
   DIST_CLI,
   FIXTURE_REPO,
+  REPO_ROOT,
   ensureBuilt,
   envWithPathFirst,
   hashTree,
@@ -32,6 +33,8 @@ let root: string;
 let clone: string;
 /** Holds a `weka` that runs the built CLI, as npm would install it. */
 let bin: string;
+/** Holds only a `weka.cmd`. */
+let cmdBin: string;
 
 function git(cwd: string, args: readonly string[]): void {
   const result = exec("git", args, { cwd, env: isolatedGitEnv() });
@@ -64,6 +67,7 @@ before(() => {
   ]);
 
   bin = join(root, "bin");
+  cmdBin = join(root, "cmd-bin");
   // The parts of npm's shims that matter here.
   writeText(
     join(bin, "weka"),
@@ -71,10 +75,12 @@ before(() => {
   );
   chmodSync(join(bin, "weka"), 0o755);
   if (process.platform === "win32") {
-    writeText(
-      join(bin, "weka.cmd"),
-      `@"${process.execPath}" "${DIST_CLI}" %*\r\n`,
-    );
+    for (const dir of [bin, cmdBin]) {
+      writeText(
+        join(dir, "weka.cmd"),
+        `@"${process.execPath}" "${DIST_CLI}" %*\r\n`,
+      );
+    }
     writeText(
       join(bin, "weka.ps1"),
       `& "${process.execPath}" "${DIST_CLI}" $args\r\nexit $LASTEXITCODE\r\n`,
@@ -127,6 +133,39 @@ describe("weka __complete", () => {
       "local/only",
       "remote/only",
     ]);
+  });
+
+  it("lists every branch for new --from, in both forms", () => {
+    const branches = [
+      "feature/one",
+      HOSTILE,
+      "local/only",
+      "main",
+      "origin/main",
+      "origin/remote/only",
+      "remote/only",
+    ].toSorted();
+    assert.deepEqual(completions(clone, "new", "x", "--from", ""), branches);
+    assert.deepEqual(
+      completions(clone, "new", "x", "--from="),
+      branches.map((branch) => `--from=${branch}`),
+    );
+  });
+
+  it("completes the arguments of every command, and the value of every option", () => {
+    const nothing: string[] = [];
+    for (const { name, args, maxPositionals, valueFlags } of COMMANDS) {
+      if (maxPositionals > 0 && completions(clone, name, "").length === 0) {
+        nothing.push(`${name} ${args}`);
+      }
+      for (const option of Object.keys(valueFlags ?? {})) {
+        if (completions(clone, name, option, "").length === 0) {
+          nothing.push(`${name} ${option}`);
+        }
+      }
+    }
+    // weka can't know a URL. The shell completes the folder.
+    assert.deepEqual(nothing, ["setup [<url> [<dir>]]"]);
   });
 
   it("stays silent with a broken or too new weka.json, and outside a repository", () => {
@@ -329,6 +368,14 @@ Try-Complete ('weka rm ' + [char]0x2018 + 'host')
 # weka.cmd would run what follows the &.
 @((TabExpansion2 'weka.cmd rm host' 16).CompletionMatches).Count
 $LASTEXITCODE
+# With the function that weka setup adds.
+. '${join(REPO_ROOT, "powershell", "weka.ps1").replaceAll("'", "''")}'
+Try-Complete 'weka new x --from local'
+Try-Complete 'weka new x --from=local'
+Try-Complete 'weka rm host'
+# The function runs weka.cmd when it comes first on PATH.
+$env:PATH = '${cmdBin.replaceAll("'", "''")}' + [IO.Path]::PathSeparator + $env:PATH
+@((TabExpansion2 'weka rm host' 12).CompletionMatches).Count
 `,
       );
       const quoted = `'${HOSTILE.replaceAll("'", "''")}'`;
@@ -345,6 +392,10 @@ $LASTEXITCODE
         `weka rm ${quoted}`,
         "0",
         "7",
+        "weka new x --from local/only",
+        "weka new x --from=local/only",
+        `weka rm ${quoted}`,
+        process.platform === "win32" ? "0" : "1",
       ]);
     });
   }

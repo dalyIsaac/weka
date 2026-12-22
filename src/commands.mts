@@ -358,7 +358,7 @@ function failure(stderr: string): RunResult {
   return { exitCode: 1, stdout: "", stderr };
 }
 
-export function parseArguments(
+function parseArguments(
   command: Command,
   args: readonly string[],
 ): Parsed | string {

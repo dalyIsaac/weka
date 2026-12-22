@@ -29,8 +29,15 @@ const OPTIONS = [
   ...HELP,
   "-v",
   "--version",
-  ...COMMANDS.flatMap((c) => Object.keys(c.flags)),
+  ...COMMANDS.flatMap((c) => Object.keys({ ...c.flags, ...c.valueFlags })),
 ];
+
+const VALUE_OPTIONS = COMMANDS.flatMap((c) => Object.keys(c.valueFlags ?? {}));
+
+/** Each option that takes a value, joined with each of `values`, as in `--from=main`. */
+function joined(values: readonly string[]): string[] {
+  return VALUE_OPTIONS.flatMap((o) => values.map((value) => `${o}=${value}`));
+}
 
 /** Names as folders and hand-made refs can have them, not only sensible ones. */
 function anyName(): gs.PrintableGenerator<string> {
@@ -70,6 +77,7 @@ function drawWords(tc: hegel.TestCase, repo: Repo): string[] {
     ...OPTIONS,
     ...SHELLS,
     ...repo.branches,
+    ...joined(["", ...repo.branches]),
     ...repo.worktrees.flatMap((w) => [w.name, w.slug]),
     "--",
     "-",
@@ -102,6 +110,7 @@ describe("complete()", () => {
           ...OPTIONS,
           ...SHELLS,
           ...repo.branches,
+          ...joined(repo.branches),
           ...repo.worktrees.flatMap((w) => [w.name, w.slug]),
         ]);
         const candidates = complete(words, COMMANDS, namesOf(repo));
@@ -126,16 +135,20 @@ describe("complete()", () => {
     hegel.test(
       (tc) => {
         const command = tc.draw(gs.sampledFrom([...COMMANDS]));
-        const flags = Object.keys(command.flags);
-        const given = flags.filter(() => tc.draw(gs.booleans()));
+        const { flags, valueFlags = {} } = command;
+        const options = Object.keys({ ...flags, ...valueFlags });
+        const given = options.filter(() => tc.draw(gs.booleans()));
+        const words = given.map((o) =>
+          Object.hasOwn(valueFlags, o) ? `${o}=x` : o,
+        );
         const candidates = complete(
-          [command.name, ...given, "-"],
+          [command.name, ...words, "-"],
           COMMANDS,
           namesOf({ worktrees: [], branches: [] }),
         );
         assert.deepEqual(
           candidates,
-          [...flags.filter((f) => !given.includes(f)), ...HELP].toSorted(),
+          [...options.filter((o) => !given.includes(o)), ...HELP].toSorted(),
         );
       },
       { testCases: 100 },

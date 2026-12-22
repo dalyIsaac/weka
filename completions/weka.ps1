@@ -55,6 +55,10 @@ Register-ArgumentCompleter -Native -CommandName 'weka', 'weka.cmd', 'weka.ps1' -
     $name = [string]$commandAst.GetCommandName()
     $command = Get-Command -Name $name -ErrorAction Ignore | Select-Object -First 1
     if ($command -is [System.Management.Automation.AliasInfo]) { $command = $command.ResolvedCommand }
+    # The function that 'weka setup' adds runs the first of these.
+    if ($command -is [System.Management.Automation.FunctionInfo]) {
+        $command = Get-Command -Name $command.Name -CommandType ExternalScript, Application -ErrorAction Ignore | Select-Object -First 1
+    }
     if ($command) { $name = $command.Name }
     if ($name -match '\.(cmd|bat)$') { $unsafe = '[&|<>^%"!]' }
 

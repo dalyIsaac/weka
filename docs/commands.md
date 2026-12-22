@@ -229,6 +229,7 @@ Tab completes:
 - commands and their options;
 - worktree names, for commands that take a `<branch or name>`;
 - branches that don't have a worktree yet, local or on `origin`, for `weka new`;
+- every branch, local or on `origin`, for `weka new --from`;
 - file names, where weka has nothing to offer, such as after `--` in `weka exec`.
 
 A folder name is completed only when no branch matches what you typed.

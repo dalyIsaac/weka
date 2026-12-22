@@ -11,8 +11,6 @@
   ],
   "ignoreBinaries": ["tmux"],
   "ignoreExports": [
-    // Used by shell completion (#16). Remove this when it lands.
-    { "file": "src/commands.mts", "exports": ["parseArguments"] },
     // Used by weka shell, exec and code (#29). Remove these when they land.
     { "file": "src/container.mts", "exports": ["findContainers"] },
     { "file": "src/prerequisites.mts", "exports": ["defaultRunner"] },

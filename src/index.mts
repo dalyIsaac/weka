@@ -35,6 +35,15 @@ export interface RunOptions {
   color?: boolean;
 }
 
+function unknownCommand(name: string): RunResult {
+  const kind = name.startsWith("-") && name !== "-" ? "option" : "command";
+  return {
+    exitCode: 1,
+    stdout: "",
+    stderr: `weka: unknown ${kind} '${name}'\n\n${rootHelp()}`,
+  };
+}
+
 export async function run(
   args: readonly string[],
   options: RunOptions = {},
@@ -65,12 +74,7 @@ export async function run(
     ? undefined
     : findCommand(first);
   if (command === undefined) {
-    const kind = first.startsWith("-") && first !== "-" ? "option" : "command";
-    return {
-      exitCode: 1,
-      stdout: "",
-      stderr: `weka: unknown ${kind} '${first}'\n\n${rootHelp()}`,
-    };
+    return unknownCommand(first);
   }
 
   return runCommand(command, rest, {

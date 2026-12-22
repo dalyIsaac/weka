@@ -29,7 +29,7 @@ function stateFileFor(session: string): string {
   return join(tmpdir(), `weka-stop-checks-${session}.json`);
 }
 
-/** A git repository holding a stub package.json, one source file and one quick test, committed. */
+/** A git repository holding a stub package.json, one source file and one failing test, committed. The hook mustn't run the test. */
 function makeProject(): string {
   const dir = makeTempDir("weka-stop-hook-");
   created.push(dir);
@@ -49,8 +49,8 @@ function makeProject(): string {
   writeFileSync(join(dir, "src", "hello.mts"), "export const hello = 1;\n");
   mkdirSync(join(dir, "test"));
   writeFileSync(
-    join(dir, "test", "ok.test.mts"),
-    'import { it } from "node:test";\nit("passes", () => {});\n',
+    join(dir, "test", "broken.test.mts"),
+    'import { it } from "node:test";\nit("fails", () => {\n  throw new Error();\n});\n',
   );
   git(dir, ["init", "-q"]);
   git(dir, ["config", "user.name", "weka tests"]);

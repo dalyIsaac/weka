@@ -1,7 +1,7 @@
 # weka.json
 
 `weka.json` configures Weka for a repository.
-`weka init` creates it at the repository root.
+`weka init` creates it at the repository root, with the optional sections commented out for you to fill in.
 Commit it to git.
 Comments and trailing commas are allowed.
 

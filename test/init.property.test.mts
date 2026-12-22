@@ -218,4 +218,37 @@ describe("weka init properties", () => {
         assert.equal(parsed.config.minimumVersion, version);
       });
     }));
+
+  it("writes a template whose commented sections are valid, in any combination", async () =>
+    hegel.testAsync(async (tc) => {
+      await withTempDirAsync(async (dir) => {
+        fakeRepo(dir);
+        const result = await run(["init"], { cwd: dir, version: "0.2.0" });
+        assert.equal(result.exitCode, 0, result.stderr);
+        const lines = readFileSync(join(dir, "weka.json"), "utf8").split("\n");
+
+        // A section goes from `// "key"` to the line that closes it.
+        const expected = ["$schema", "minimumVersion"];
+        let uncommenting = false;
+        const edited = lines.map((line) => {
+          const key = /^ {2}\/\/ "(\w+)":/.exec(line)?.[1];
+          if (key !== undefined) {
+            uncommenting = tc.draw(gs.booleans());
+            if (uncommenting) expected.push(key);
+          } else if (!/^ {2}\/\/ ( |\})/.test(line)) {
+            uncommenting = false;
+          }
+          return uncommenting ? line.replace("// ", "") : line;
+        });
+
+        const parsed = parseConfigText(edited.join("\n"));
+        assert.ok(parsed.ok, JSON.stringify(parsed));
+        assert.deepEqual(
+          Object.keys(parsed.config).toSorted(),
+          expected.toSorted(),
+        );
+        const sections = lines.filter((line) => /^ {2}\/\/ "\w+":/.test(line));
+        assert.equal(sections.length, 4);
+      });
+    }));
 });

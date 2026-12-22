@@ -26,6 +26,7 @@ weka init
 ```
 
 This creates `weka.json` and a local copy of its schema, and sets up editors to read `weka.json` as JSON with comments.
+Uncomment the `devcontainer` section of `weka.json` to give each worktree a dev container.
 
 ## Commands
 
@@ -41,6 +42,7 @@ This creates `weka.json` and a local copy of its schema, and sets up editors to 
 
 `weka new` and `weka rm` need a branch or worktree name.
 `weka up`, `weka down`, `weka shell`, `weka exec` and `weka code` default to the current worktree.
+In a terminal, Weka [asks for a name](docs/commands.md#prompts) that is missing.
 `weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
 
 See [docs/commands.md](docs/commands.md) for arguments and aliases, or run `weka --help`.

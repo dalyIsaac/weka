@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import { makeFakeDocker } from "../support/fake-docker.mts";
+import { isolatedGitEnv } from "../support/git-env.mts";
+import {
+  createRepoTemplate,
+  type RepoTemplate,
+} from "../support/repo-template.mts";
+import { KEYS, openTerminal, type Terminal } from "../support/terminal.mts";
+import {
+  FIXTURE_REPO,
+  ensureBuilt,
+  makeTempDir,
+  removeDir,
+  runCli,
+} from "./helpers.mts";
+
+const fake = makeFakeDocker();
+const env = (): NodeJS.ProcessEnv => fake.env(isolatedGitEnv());
+
+const created: string[] = [];
+let template: RepoTemplate;
+
+interface Fixture {
+  primary: string;
+  /** The folder of the worktree called `name`. */
+  path(name: string): string;
+}
+
+/** A primary clone with a worktree for each of `names`. */
+function repoWith(...names: string[]): Fixture {
+  const dir = makeTempDir();
+  created.push(dir);
+  const { clone: primary } = template.cloneTemplate(dir);
+  const path = (name: string): string =>
+    join(`${primary}.worktrees`, name.replaceAll("/", "-"));
+  for (const name of names) {
+    execFileSync(
+      "git",
+      ["worktree", "add", "-q", "-b", name, path(name), "main"],
+      { cwd: primary, env: env(), stdio: "pipe" },
+    );
+  }
+  return { primary, path };
+}
+
+const open = (cwd: string, ...args: string[]): Terminal =>
+  openTerminal(cwd, args, env());
+
+before(() => {
+  ensureBuilt();
+  template = createRepoTemplate({ fixture: FIXTURE_REPO });
+});
+
+after(() => {
+  for (const dir of created) removeDir(dir);
+  template.dispose();
+  fake.remove();
+});
+
+describe("a missing <branch or name> without a terminal", () => {
+  it("fails and names the argument, for every command that needs it", () => {
+    const fx = repoWith("feat/one");
+    for (const args of [
+      ["new"],
+      ["rm"],
+      ["up"],
+      ["down"],
+      ["shell"],
+      ["exec", "--", "true"],
+      ["code"],
+    ]) {
+      const result = runCli(fx.primary, args, env());
+      assert.equal(result.status, 1, args[0]);
+      assert.equal(result.stdout, "");
+      assert.match(
+        result.stderr,
+        new RegExp(`^weka ${args[0]}.*branch or name`),
+      );
+    }
+    assert.ok(existsSync(fx.path("feat/one")));
+  });
+});
+
+describe("a missing <branch or name> in a terminal", () => {
+  it("weka up and weka down list the worktrees with their status, and use the chosen one", async () => {
+    const fx = repoWith("feat/one", "feat/two");
+    const started = runCli(fx.primary, ["up", "feat/two"], env());
+    assert.equal(started.status, 0, started.stderr);
+
+    const down = open(fx.primary, "down");
+    await down.waitFor(/Worktree for weka down/);
+    await down.waitFor(/feat\/one +no container/);
+    await down.waitFor(/feat\/two +running/);
+    down.type(KEYS.down);
+    down.type(KEYS.enter);
+    const stopped = await down.exit();
+    assert.equal(stopped.status, 0, stopped.output);
+    assert.match(stopped.output, /Stopped the dev container for feat\/two/);
+
+    const up = open(fx.primary, "up");
+    await up.waitFor(/feat\/two +stopped/);
+    up.type("ONE");
+    await up.waitFor(/1 match/);
+    up.type(KEYS.enter);
+    const result = await up.exit();
+    assert.equal(result.status, 0, result.output);
+    assert.ok(
+      existsSync(
+        join(fx.path("feat/one"), ".devcontainer", "devcontainer.json"),
+      ),
+    );
+  });
+
+  it("weka rm filters the list, then still asks before it removes the worktree", async () => {
+    const fx = repoWith("feat/one", "feat/two", "fix/three");
+    const rm = open(fx.primary, "rm");
+    await rm.waitFor(/fix\/three/);
+    rm.type("zzz");
+    await rm.waitFor(/No matches found/);
+    rm.type(KEYS.enter);
+    await rm.waitFor(/Choose a worktree/);
+    rm.type("\u007F\u007F\u007F");
+    rm.type("two");
+    await rm.waitFor(/1 match/);
+    rm.type(KEYS.enter);
+    await rm.waitFor(/Remove .*\? \[y\/N\]/);
+    assert.ok(existsSync(fx.path("feat/two")));
+    rm.type(`y${KEYS.enter}`);
+    await rm.waitFor(/Remove its branch\?/);
+    rm.type(`n${KEYS.enter}`);
+
+    const result = await rm.exit();
+    assert.equal(result.status, 0, result.output);
+    assert.ok(!existsSync(fx.path("feat/two")));
+    assert.ok(existsSync(fx.path("feat/one")));
+    assert.ok(existsSync(fx.path("fix/three")));
+  });
+
+  it("weka rm leaves out the worktree the current folder is in", async () => {
+    const fx = repoWith("feat/one", "feat/two");
+    const rm = open(fx.path("feat/one"), "rm");
+    await rm.waitFor(/feat\/two/);
+    rm.type(KEYS.ctrlC);
+    const result = await rm.exit();
+    assert.equal(result.status, 1);
+    assert.match(result.output, /Aborted/);
+    assert.doesNotMatch(result.output, /feat\/one +no container/);
+    assert.ok(existsSync(fx.path("feat/two")));
+  });
+
+  it("weka rm --yes asks nothing, so it fails", async () => {
+    const fx = repoWith("feat/one");
+    const result = await open(fx.primary, "rm", "--yes").exit();
+    assert.equal(result.status, 1);
+    assert.match(result.output, /weka rm needs a branch or name/);
+    assert.ok(existsSync(fx.path("feat/one")));
+  });
+
+  it("removes the chosen worktree, not another whose branch has its folder's name", async () => {
+    const fx = repoWith("feat/one");
+    execFileSync("git", ["checkout", "-q", "--detach"], {
+      cwd: fx.path("feat/one"),
+      env: env(),
+    });
+    const other = `${fx.path("feat/one")}-other`;
+    execFileSync("git", ["worktree", "add", "-q", "-b", "feat-one", other], {
+      cwd: fx.primary,
+      env: env(),
+      stdio: "pipe",
+    });
+    const rm = open(fx.primary, "rm");
+    await rm.waitFor(/feat-one \(detached\)/);
+    // git sorts worktrees by path, so the detached one comes first.
+    await rm.waitFor(/to search/);
+    rm.type(KEYS.enter);
+    await rm.waitFor(/Remove .*\? \[y\/N\]/);
+    rm.type(`y${KEYS.enter}`);
+    const result = await rm.exit();
+    assert.equal(result.status, 0, result.output);
+    assert.ok(!existsSync(fx.path("feat/one")));
+    assert.ok(existsSync(other));
+  });
+
+  it("weka new asks for a name until it is valid, then creates the worktree", async () => {
+    const fx = repoWith();
+    const prompt = open(fx.primary, "new");
+    await prompt.waitFor(/Branch or name for the new worktree/);
+    prompt.type(KEYS.enter);
+    await prompt.waitFor(/Type a branch or worktree name/);
+    prompt.type("a b");
+    prompt.type(KEYS.enter);
+    await prompt.waitFor(/isn't a valid git branch name/);
+    prompt.type("\u007F\u007F\u007F");
+    prompt.type("feat/typed");
+    prompt.type(KEYS.enter);
+    const result = await prompt.exit();
+    assert.equal(result.status, 0, result.output);
+    assert.ok(existsSync(fx.path("feat/typed")));
+  });
+
+  it("says so when there are no worktrees to choose from", async () => {
+    const result = await open(repoWith().primary, "up").exit();
+    assert.equal(result.status, 1);
+    assert.match(result.output, /weka up: there are no worktrees.*weka new/);
+  });
+
+  it("doesn't ask in a worktree, with a name, or for tab completion", async () => {
+    const fx = repoWith("feat/one");
+    const inside = await open(fx.path("feat/one"), "down").exit();
+    assert.match(inside.output, /feat\/one has no dev container/);
+    const named = await open(fx.primary, "down", "feat/one").exit();
+    assert.match(named.output, /feat\/one has no dev container/);
+    const completed = await open(fx.primary, "__complete", "rm", "").exit();
+    assert.equal(completed.output.trim(), "feat/one");
+  });
+});

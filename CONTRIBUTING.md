@@ -15,6 +15,9 @@ cd weka
 npm install
 ```
 
+On Linux, `npm install` compiles [node-pty](https://github.com/microsoft/node-pty), which the prompt tests use.
+That needs Python, `make` and a C++ compiler.
+
 ### In a dev container
 
 Weka has a dev container of its own, set up by `weka.json` and `.devcontainer/`.

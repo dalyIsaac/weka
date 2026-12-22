@@ -1,11 +1,9 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 
-import { otherClaimant, readClaims } from "./claims.mts";
-import { repoContainers, type Container } from "./container.mts";
+import { containerStates, type ContainerState } from "./container-state.mts";
 import { up } from "./container-commands.mts";
 import { loadConfig } from "./config.mts";
-import { LABEL_WORKTREE } from "./devcontainer-config.mts";
 import { fetchPrune, listWorktrees } from "./git.mts";
 import { confirmFromStdin } from "./confirm.mts";
 import { canonicalPath } from "./paths.mts";
@@ -30,7 +28,6 @@ import {
   removalBlocker,
   removeEntry,
   resolveEntry,
-  slugClashes,
   type Entry,
   type PruneCandidate,
 } from "./worktrees.mts";
@@ -133,8 +130,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export type ContainerState = "running" | "stopped" | "none" | "unknown";
-
 export interface PortRow {
   name: string;
   host: number;
@@ -168,9 +163,6 @@ export function renderWorktrees(rows: readonly WorktreeRow[]): string {
   ]);
 }
 
-/** How long `weka ls` waits for each Docker command. */
-const LS_TIMEOUT_MS = 10_000;
-
 /** The ports in a worktree's own weka.json. Empty when it can't be loaded. */
 function configuredPorts(
   path: string,
@@ -196,25 +188,12 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
     const current = containing(repo.cwd, infos);
     const repoPath = canonicalPath(repo.primary);
     const entries = listEntries(repo.primary);
-    const claims = readClaims(repo.primary);
 
     let stderr = "";
-    let containers: Container[] | undefined = [];
-    // The primary clone never has a container, so alone it needs no Docker.
-    if (entries.length > 0) {
-      try {
-        containers = repoContainers(repoPath, repo.primary, LS_TIMEOUT_MS);
-      } catch (error) {
-        containers = undefined;
-        stderr += `warning: couldn't read container state: ${errorMessage(error)}\n`;
-      }
+    const states = containerStates(repo.primary, entries);
+    if (states.error !== undefined) {
+      stderr += `warning: couldn't read container state: ${states.error}\n`;
     }
-    const stateOf = (slug: string): ContainerState => {
-      if (containers === undefined) return "unknown";
-      const own = containers.filter((c) => c.labels[LABEL_WORKTREE] === slug);
-      if (own.length === 0) return "none";
-      return own.some((c) => c.running) ? "running" : "stopped";
-    };
 
     let portsError: string | undefined;
     const portsOf = (slug: string, path: string): PortRow[] => {
@@ -239,17 +218,13 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
     const rows = infos.map((info, index): WorktreeRow => {
       const slug = basename(info.path);
       const primary = index === 0;
-      // weka can't tell which of them a container or port belongs to.
-      const shared =
-        !primary &&
-        (slugClashes({ slug, path: info.path }, entries).length > 0 ||
-          otherClaimant(claims, info.path, slug) !== undefined);
+      const shared = !primary && states.isShared({ slug, path: info.path });
       return {
         current: info === current,
         name: primary ? "(primary)" : (info.branch ?? slug),
         branch: info.branch ?? "(detached)",
         path: info.path,
-        container: primary ? "none" : shared ? "unknown" : stateOf(slug),
+        container: primary ? "none" : states.of({ slug, path: info.path }),
         ports: primary || shared ? [] : portsOf(slug, info.path),
       };
     });
@@ -561,7 +536,7 @@ export async function removeWorktreeCommand(
     if (typeof repo === "string") return fail(repo);
 
     // A managed worktree wins, even when its name matches the primary clone's.
-    const entry = resolveEntry(repo.primary, input);
+    const entry = resolveEntry(repo.primary, input, parsed.worktree);
     if (entry === undefined) {
       if (primaryNamed(repo.primary, input) !== undefined) {
         return fail(

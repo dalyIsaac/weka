@@ -3,8 +3,8 @@
 Run `weka --help` to list the commands, or `weka <command> --help` for one command's arguments and options.
 
 `<branch or name>` is a worktree's branch or folder name.
-`new` and `rm` require it.
 `up`, `down`, `shell`, `exec` and `code` default to the current worktree.
+Otherwise, Weka [asks for it](#prompts) when you leave it out.
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.
 
@@ -49,6 +49,24 @@ weka
 ├── completion <shell>                      Print a script that adds tab completion to bash, zsh, fish or PowerShell
 └── about [--laser]                         Print the weka logo, version and install location
 ```
+
+## Prompts
+
+In a terminal, Weka asks for a `<branch or name>` that you leave out and that has no default:
+
+- `weka new` asks you to type a name.
+- `weka up`, `weka down`, `weka shell`, `weka exec` and `weka code` list the worktrees with the status of their dev containers, when you aren't in a worktree. Type to filter the list by branch or folder name.
+- `weka rm` always shows that list, without the worktree you are in. With `--yes` it asks nothing, so it needs the name.
+
+Press Ctrl+C to cancel.
+The command then prints `Aborted` and exits with 1.
+
+When stdin or stdout isn't a terminal, as in a script or a pipe, the command fails and says that the name is missing.
+
+## `weka init`
+
+`weka init` creates `weka.json` with the required keys, and the [other main keys](weka-json.md#keys) commented out.
+Uncomment `devcontainer` and set it up before you run `weka new`, which needs it to start the dev container.
 
 ## `weka new <branch or name>`
 

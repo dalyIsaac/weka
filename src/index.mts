@@ -86,5 +86,6 @@ export async function run(
     confirm: confirmFromStdin,
     // Questions are written to stderr, so that has to be visible too.
     interactive: process.stdin.isTTY && process.stderr.isTTY,
+    terminal: process.stdin.isTTY && process.stdout.isTTY,
   });
 }

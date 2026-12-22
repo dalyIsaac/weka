@@ -374,7 +374,7 @@ describe(
   () => {
     before(() => {
       // A missing engine fails the tests here; it never skips them.
-      docker("info", "--format", "{{.ServerVersion}}");
+      docker("info");
       // Fetched once, rather than by several tests at once.
       if (!exec("docker", ["image", "inspect", IMAGE]).ok) {
         docker("pull", "-q", IMAGE);

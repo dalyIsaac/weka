@@ -32,8 +32,6 @@ export interface ComposeResource {
   name: string;
 }
 
-const psLineSchema = z.object({ ID: z.string() });
-
 const containersSchema = z.array(
   z.object({
     Id: z.string(),
@@ -49,13 +47,26 @@ const containersSchema = z.array(
 );
 
 /** `docker volume inspect` and `docker network inspect`. Volumes have no Id. */
-const resourcesSchema = z.array(
-  z.object({
-    Id: z.string().optional(),
-    Name: z.string(),
-    Labels: z.record(z.string(), z.string()).nullish(),
-  }),
-);
+const resourceSchema = z.object({
+  Id: z.string().optional(),
+  Name: z.string(),
+  Labels: z.record(z.string(), z.string()).nullish(),
+});
+
+/** Podman's networks have the same keys in lower case. */
+const podmanNetworkSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    labels: z.record(z.string(), z.string()).nullish(),
+  })
+  .transform(({ id, name, labels }) => ({
+    Id: id,
+    Name: name,
+    Labels: labels,
+  }));
+
+const resourcesSchema = z.array(z.union([resourceSchema, podmanNetworkSchema]));
 
 const imagesSchema = z.array(
   z.object({
@@ -108,6 +119,10 @@ function docker(
   return succeeded(exec("docker", args, { cwd, ...options }), what).stdout;
 }
 
+function outputLines(text: string): string[] {
+  return text.split(/\r?\n/).filter((line) => line.trim() !== "");
+}
+
 /**
  * The environment for `docker compose` and the dev container CLI. A
  * COMPOSE_PROJECT_NAME from the shell or a `.env` file beats the override's
@@ -130,15 +145,10 @@ function containersWithLabels(
   options: Pick<ExecOptions, "timeoutMs"> = {},
 ): Container[] {
   const filters = labels.flatMap((label) => ["--filter", `label=${label}`]);
-  const ids = docker(
-    cwd,
-    ["ps", "-a", ...filters, "--format", "{{json .}}"],
-    "docker ps",
-    options,
-  )
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== "")
-    .map((line) => psLineSchema.parse(JSON.parse(line)).ID);
+  // Not JSON, whose keys differ between Docker and Podman.
+  const ids = outputLines(
+    docker(cwd, ["ps", "-a", "-q", ...filters], "docker ps", options),
+  );
   if (ids.length === 0) return [];
   // ps joins labels with commas, so only inspect gives their exact values.
   const inspected = containersSchema.parse(
@@ -241,10 +251,6 @@ export function removeContainers(
 ): void {
   const flags = options.anonymousVolumes ? ["-f", "-v"] : ["-f"];
   docker(cwd, ["rm", ...flags, ...ids], "docker rm");
-}
-
-function outputLines(text: string): string[] {
-  return text.split(/\r?\n/).filter((line) => line.trim() !== "");
 }
 
 /**

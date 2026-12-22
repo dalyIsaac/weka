@@ -110,12 +110,13 @@ jobs:
           bin="$RUNNER_TEMP/podman-bin"
           mkdir -p "$bin"
           printf '#!/bin/sh\nexec podman "$@"\n' > "$bin/docker"
-          # `podman compose` runs the first docker-compose on PATH.
+          # `podman compose` runs this one, not the runner's own.
           curl -fsSL -o "$bin/docker-compose" \
             https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64
           echo "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  $bin/docker-compose" | sha256sum --check
           chmod +x "$bin/docker" "$bin/docker-compose"
           echo "$bin" >> "$GITHUB_PATH"
+          echo "PODMAN_COMPOSE_PROVIDER=$bin/docker-compose" >> "$GITHUB_ENV"
           # The --rebuild test runs a registry without TLS on a loopback address.
           mkdir -p ~/.config/containers/registries.conf.d
           printf '[[registry]]\nlocation = "127.0.0.1"\ninsecure = true\n' > ~/.config/containers/registries.conf.d/weka.conf

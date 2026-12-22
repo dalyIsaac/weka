@@ -10,8 +10,8 @@ import { join, resolve } from "node:path";
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
 import {
   FIXED_TIMES_OUTPUT,
-  buildComposeFixedTimes,
   composeArgs,
+  composeBuildContents,
   composeConfig,
   ensureImage,
   fixedTimesEnv,
@@ -407,8 +407,8 @@ function prepareImage(images: Images, image: string): void {
 }
 
 /**
- * Builds the project's images. Returns the names of the copies to compare them
- * by, or undefined to compare the images themselves.
+ * Builds the project's images. Returns what identifies their content, or
+ * undefined when only the images themselves can.
  */
 function buildCompose(
   files: readonly string[],
@@ -420,7 +420,7 @@ function buildCompose(
   const result = exec("docker", args, { cwd, env, output: "stream" });
   if (!result.ok) throw new Error("docker compose build failed");
   return supportsFixedTimes(cwd)
-    ? buildComposeFixedTimes(files, project, cwd, env)
+    ? composeBuildContents(files, project, cwd, env)
     : undefined;
 }
 
@@ -428,7 +428,7 @@ function composeImages(images: Images, files: readonly string[]): string[] {
   const dir = join(images.worktree, DEVCONTAINER_DIR);
   const model = composeConfig(files, dir, images.env);
   const refs: string[] = [];
-  let built: string[] = [];
+  const built: string[] = [];
   for (const [name, { image, build }] of Object.entries(model.services)) {
     if (build === undefined) {
       if (image === undefined) continue;
@@ -447,7 +447,10 @@ function composeImages(images: Images, files: readonly string[]): string[] {
     }
   }
   if (built.length > 0) {
-    built = buildCompose(files, model.name, dir, images.env) ?? built;
+    const contents = buildCompose(files, model.name, dir, images.env);
+    if (contents !== undefined) {
+      return [...imageContents(refs.toSorted(), dir), ...contents];
+    }
   }
   return imageContents([...refs, ...built].toSorted(), dir);
 }

@@ -377,8 +377,12 @@ export function imageContents(refs: readonly string[], cwd: string): string[] {
  * modified times of the folders that its step wrote to, so without this, a step
  * that runs again with the same input makes a layer with another digest. That
  * happens whenever the build cache is lost.
+ *
+ * Docker unpacks an image unless told not to, and older versions of BuildKit
+ * refuse to do both. The image is only inspected, so it needn't be unpacked.
  */
-export const FIXED_TIMES_OUTPUT = "type=docker,rewrite-timestamp=true";
+export const FIXED_TIMES_OUTPUT =
+  "type=docker,unpack=false,rewrite-timestamp=true";
 
 /** `env` with the time that FIXED_TIMES_OUTPUT sets. Buildx passes it on to the build. */
 export function fixedTimesEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -404,13 +408,13 @@ const bakeSchema = z.looseObject({
 });
 
 /**
- * Builds a Compose project's images again from the cache, with fixed times and
- * names of their own, and returns those names. Compose has no option for the
- * times, and its own images must stay as they are, or it would recreate the
- * services that use them. Returns undefined when it can't, such as with a
- * Compose that has no `--print`.
+ * What identifies the content of the images that a Compose project builds.
+ * Compose has no option for fixed times, and its own images must stay as they
+ * are, or it would recreate the services that use them. So this builds copies
+ * from the cache, and removes them again. Returns undefined when it can't, such
+ * as with a Compose that has no `--print`.
  */
-export function buildComposeFixedTimes(
+export function composeBuildContents(
   files: readonly string[],
   project: string,
   cwd: string,
@@ -442,7 +446,11 @@ export function buildComposeFixedTimes(
     ...options,
     input: JSON.stringify(bake),
   });
-  return built.ok ? refs : undefined;
+  if (!built.ok) return undefined;
+  const contents = imageContents(refs, cwd);
+  // If this fails, `weka rm` still removes them.
+  exec("docker", ["image", "rm", ...refs], { cwd });
+  return contents;
 }
 
 /** `compose` followed by a `-f` for each file. */

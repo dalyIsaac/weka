@@ -4,9 +4,12 @@
 //
 // Usage: node scripts/release.mts <major|minor|patch|premajor|preminor|prepatch|prerelease|x.y.z> [--dry-run]
 //
-// With --dry-run it runs the checks, bumps the version, regenerates schema.json,
-// packs the package with `npm publish --dry-run` and then restores package.json,
-// package-lock.json and schema.json. Nothing is committed or pushed.
+// The tests are left to CI, which runs them on the pull request.
+//
+// With --dry-run it runs the type check and the linter, bumps the version,
+// regenerates schema.json, packs the package with `npm publish --dry-run` and
+// then restores package.json, package-lock.json and schema.json. Nothing is
+// committed or pushed.
 import { exec, fail as failWith, quiet, readPackageField } from "./lib.mts";
 
 const BUMPS = new Set([
@@ -59,7 +62,6 @@ if (branch !== MAIN) {
 
 exec("npm", ["run", "typecheck"]);
 exec("npm", ["run", "lint"]);
-exec("npm", ["test"]);
 
 const previous = readPackageField("version");
 exec("npm", ["version", bump, "--no-git-tag-version"]);

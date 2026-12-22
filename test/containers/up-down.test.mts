@@ -55,8 +55,9 @@ function docker(...args: string[]): string {
   return result.stdout;
 }
 
-/** Whether `docker` runs Podman. */
-const isPodman = (): boolean => /podman/i.test(docker("--version"));
+/** Whether `docker` runs Podman, or only the given major version of it. */
+const isPodman = (major = ""): boolean =>
+  docker("--version").includes(`podman version ${major}`);
 
 const lines = (text: string): string[] =>
   text.split(/\r?\n/).filter((line) => line !== "");
@@ -666,12 +667,12 @@ describe(
         const marker = (id: string): string => fx.inside(id, "cat /opt/marker");
         assert.match((await fx.ok("up")).stdout, /^Created/);
         const first = fx.container();
-        // Podman 5.5 and later always fetch it (see docs/commands.md).
-        if (!/podman version 5\./i.test(docker("--version"))) {
+        // Podman 5.5 and later fetch it in any build (see docs/commands.md).
+        if (!isPodman("5.")) {
           assert.equal(marker(first), "old");
+          assert.match((await fx.ok("up")).stdout, /already running/);
+          assert.equal(fx.container(), first);
         }
-        assert.match((await fx.ok("up")).stdout, /already running/);
-        assert.equal(fx.container(), first);
 
         assert.match(
           (await fx.ok("up", "--rebuild", "--yes")).stdout,
@@ -879,8 +880,9 @@ describe(
       const second = fx.container("app");
       assert.notEqual(second, app);
       assert.equal(fx.inside(second, "printenv WEKA_IT_CHANGED"), "yes");
-      assert.equal(fx.container("side"), side);
-      assert.equal(kept(side), "kept");
+      // Compose recreates every service with Podman 4 (see docs/commands.md).
+      if (!isPodman("4.")) assert.equal(fx.container("side"), side);
+      assert.equal(kept(fx.container("side")), "kept");
 
       // The side service's own configuration changes.
       writeText(

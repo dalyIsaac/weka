@@ -14,8 +14,9 @@ import { stateDir } from "./ports.mts";
 
 const SCRIPT = "weka.ps1";
 
-/** Ends the line that weka adds to a profile, and is how weka finds it again. */
-const MARKER = "# Added by weka setup";
+/** Around what weka writes in a profile, as Ansible's blockinfile does. Everything between them is weka's. */
+const BEGIN = "# BEGIN WEKA MANAGED BLOCK";
+const END = "# END WEKA MANAGED BLOCK";
 
 /** Windows PowerShell and PowerShell 7 have separate profiles. */
 const PROGRAMS = ["powershell", "pwsh"];
@@ -40,11 +41,11 @@ function findProfiles(): string[] {
 }
 
 /**
- * The line for a profile, which loads the script at `script`. It does nothing
+ * The block for a profile, which loads the script at `script`. It does nothing
  * where the script is missing: profiles are often synced between machines, and
  * for the same reason it names the local app data folder by its variable.
  */
-export function profileLine(
+export function profileBlock(
   script: string,
   localAppData: string | undefined = process.env["LOCALAPPDATA"],
 ): string {
@@ -52,70 +53,126 @@ export function profileLine(
     localAppData !== undefined && script === join(localAppData, "weka", SCRIPT)
       ? `"$env:LOCALAPPDATA\\weka\\${SCRIPT}"`
       : `'${script.replaceAll(/['\u2018-\u201b]/g, "$&$&")}'`;
-  return `if (Test-Path -LiteralPath ${path}) { . ${path} } ${MARKER}`;
+  return [
+    BEGIN,
+    "# 'weka setup' replaces any changes in this block.",
+    `if (Test-Path -LiteralPath ${path}) { . ${path} }`,
+    END,
+  ].join("\r\n");
 }
 
 const UTF16LE_BOM = Buffer.from([0xff, 0xfe]);
 
-/** A profile's encoding. Windows PowerShell's own tools write UTF-16. */
-function encodingOf(content: Buffer): "utf16le" | "utf8" {
-  return content.subarray(0, 2).equals(UTF16LE_BOM) ? "utf16le" : "utf8";
+/**
+ * A profile as bytes, because its encoding may be one that Node can't read.
+ * weka's own text is found and replaced without decoding the rest.
+ */
+interface Profile {
+  path: string;
+  content: Buffer;
+  /** Windows PowerShell's own tools write UTF-16. */
+  encoding: "utf16le" | "utf8";
+  /** Where weka's block is, `absent`, or `broken` when its markers don't pair up. */
+  block: { start: number; end: number } | "absent" | "broken";
 }
 
-function hasLine(profile: string): boolean {
-  if (!existsSync(profile)) return false;
-  const content = readFileSync(profile);
-  return content.toString(encodingOf(content)).includes(MARKER);
+function readProfile(path: string): Profile {
+  const content = existsSync(path) ? readFileSync(path) : Buffer.alloc(0);
+  const isWide = content.subarray(0, 2).equals(UTF16LE_BOM);
+  const encoding = isWide ? "utf16le" : "utf8";
+  const start = content.indexOf(BEGIN, 0, encoding);
+  const end = content.indexOf(END, 0, encoding);
+  const single =
+    start === content.lastIndexOf(BEGIN, undefined, encoding) &&
+    end === content.lastIndexOf(END, undefined, encoding);
+  const block =
+    start === -1 && end === -1
+      ? "absent"
+      : single && start !== -1 && start < end
+        ? { start, end: end + Buffer.byteLength(END, encoding) }
+        : "broken";
+  return { path, content, encoding, block };
 }
 
-/** Adds `line` at the end of a profile, and leaves the rest of it as it is. */
-function addLine(profile: string, line: string): void {
-  mkdirSync(dirname(profile), { recursive: true });
-  const content = existsSync(profile) ? readFileSync(profile) : Buffer.alloc(0);
-  const encoding = encodingOf(content);
-  const text = content.toString(encoding);
-  const separator = text === "" || text.endsWith("\n") ? "" : "\r\n";
-  appendFileSync(profile, Buffer.from(`${separator}${line}\r\n`, encoding));
+/** Puts `block` in the profile, in place of an older one or else at the end. Returns whether that changed anything. */
+function writeBlock(profile: Profile, block: string): boolean {
+  const { path, content, encoding, block: old } = profile;
+  if (old === "broken") return false;
+  if (old === "absent") {
+    const text = content.toString(encoding);
+    const separator = text === "" || text.endsWith("\n") ? "" : "\r\n";
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, Buffer.from(`${separator}${block}\r\n`, encoding));
+    return true;
+  }
+  const bytes = Buffer.from(block, encoding);
+  if (content.subarray(old.start, old.end).equals(bytes)) return false;
+  writeFileSync(
+    path,
+    Buffer.concat([
+      content.subarray(0, old.start),
+      bytes,
+      content.subarray(old.end),
+    ]),
+  );
+  return true;
+}
+
+/** Writes the script, and a block that loads it in each profile. Returns what to tell the user. */
+function install(profiles: readonly Profile[]): string {
+  const script = join(stateDir(), SCRIPT);
+  mkdirSync(dirname(script), { recursive: true });
+  writeFileSync(
+    script,
+    readFileSync(new URL(`../powershell/${SCRIPT}`, import.meta.url)),
+  );
+  const done = profiles
+    .filter((profile) => writeBlock(profile, profileBlock(script)))
+    .map(({ path, block }) =>
+      block === "absent"
+        ? `Added weka's block to ${path}.\n`
+        : `Updated weka's block in ${path}.\n`,
+    );
+  if (done.length === 0) return "";
+  return `${done.join("")}Open a new PowerShell window to use it.\n`;
 }
 
 /**
  * Offers to make an unquoted `--` work in PowerShell, by loading
- * powershell/weka.ps1 from the user's profiles. Asks before it changes a
- * profile, so it does nothing without a terminal. When the line is already
- * there, it only updates the script.
+ * powershell/weka.ps1 from the user's profiles. Asks before it adds its block
+ * to a profile, so it does nothing without a terminal. Where the block already
+ * is, it brings the block and the script up to date without asking.
  */
 export function setUpPowerShell(context: Context): {
   stdout: string;
   stderr: string;
 } {
-  const nothing = { stdout: "", stderr: "" };
   const canAsk = process.platform === "win32" && process.stdin.isTTY;
-  if (context.powerShellProfiles === undefined && !canAsk) return nothing;
+  if (context.powerShellProfiles === undefined && !canAsk) {
+    return { stdout: "", stderr: "" };
+  }
+  let stdout = "";
+  let stderr = "";
   try {
-    const profiles = (context.powerShellProfiles ?? findProfiles)();
-    const missing = profiles.filter((profile) => !hasLine(profile));
-    const ask = context.confirm ?? confirmFromStdin;
-    const question = `PowerShell drops the -- of 'weka exec -- <command>', unless it is quoted.\n${missing.map((profile) => `  ${profile}\n`).join("")}Add a line to your PowerShell profile, listed above, to fix that?`;
-    const add = missing.length > 0 && ask(question) ? missing : [];
-    if (add.length === 0 && missing.length === profiles.length) return nothing;
-
-    const script = join(stateDir(), SCRIPT);
-    mkdirSync(dirname(script), { recursive: true });
-    writeFileSync(
-      script,
-      readFileSync(new URL(`../powershell/${SCRIPT}`, import.meta.url)),
+    const profiles = (context.powerShellProfiles ?? findProfiles)().map(
+      readProfile,
     );
-    for (const profile of add) addLine(profile, profileLine(script));
-    if (add.length === 0) return nothing;
-    return {
-      stdout: `${add.map((profile) => `Added a line to ${profile}.\n`).join("")}Open a new PowerShell window to use it.\n`,
-      stderr: "",
-    };
+    for (const { path } of profiles.filter((p) => p.block === "broken")) {
+      stderr += `warning: left ${path} alone, because its '${BEGIN}' and '${END}' lines don't pair up. Remove them and run 'weka setup' again.\n`;
+    }
+    const missing = profiles.filter((p) => p.block === "absent");
+    const ask = context.confirm ?? confirmFromStdin;
+    const question = `PowerShell drops the -- of 'weka exec -- <command>', unless it is quoted.\n${missing.map((p) => `  ${p.path}\n`).join("")}Add a block to your PowerShell profile, listed above, to fix that?`;
+    const add = missing.length > 0 && ask(question);
+    const chosen = profiles.filter(
+      (p) => p.block !== "broken" && (add || p.block !== "absent"),
+    );
+    if (chosen.length === 0) return { stdout, stderr };
+
+    stdout = install(chosen);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    return {
-      stdout: "",
-      stderr: `warning: couldn't set up PowerShell: ${reason}\n`,
-    };
+    stderr += `warning: couldn't set up PowerShell: ${reason}\n`;
   }
+  return { stdout, stderr };
 }

@@ -19,6 +19,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const TIMEOUT_MS = 20_000;
+/** For the shell to put a finished completion on the line. */
+const SETTLE_MS = 300;
 
 const { id, command, steps } = JSON.parse(readFileSync(0, "utf8"));
 const spyFile = `/tmp/spy-${id}`;
@@ -44,8 +46,17 @@ async function freshPrompt() {
 
 async function run({ keys, until }) {
   rmSync(spyFile, { force: true });
-  for (const key of keys) press(key);
+  rmSync(`${spyFile}.completed`, { force: true });
   const end = Date.now() + TIMEOUT_MS;
+  for (const key of keys) {
+    press(key);
+    if (key !== "Tab" || until !== "run") continue;
+    // PowerShell loses keys that are typed while a completion runs.
+    while (!existsSync(`${spyFile}.completed`) && Date.now() < end) {
+      await sleep(20);
+    }
+    await sleep(SETTLE_MS);
+  }
   while (Date.now() < end) {
     if (until === "run") {
       if (existsSync(spyFile)) {

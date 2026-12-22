@@ -1,4 +1,4 @@
-# Contributing to weka
+# Contributing to Weka
 
 Thanks for helping out.
 Bug reports and feature requests go in [GitHub issues](https://github.com/dalyIsaac/weka/issues).
@@ -7,7 +7,7 @@ For anything larger than a small fix, open an issue to discuss it before you sen
 ## Setup
 
 You need Node.js 22.18.0 or later.
-That is the first LTS release that runs TypeScript (`.mts`) files directly, and it is also the oldest version weka supports.
+That is the first LTS release that runs TypeScript (`.mts`) files directly, and it is also the oldest version Weka supports.
 
 ```sh
 git clone https://github.com/dalyIsaac/weka.git
@@ -17,11 +17,11 @@ npm install
 
 ### In a dev container
 
-weka has a dev container of its own, set up by `weka.json` and `.devcontainer/`.
+Weka has a dev container of its own, set up by `weka.json` and `.devcontainer/`.
 It has Node.js 24 and its own Docker engine, so every test runs in it, including the [real-container tests](#dev-container-tests).
 
 You need Docker on your machine.
-After `npm install`, run weka from source:
+After `npm install`, run Weka from source:
 
 ```sh
 npm start -- new my-branch
@@ -76,10 +76,10 @@ GitHub Actions are pinned to a full commit SHA, with the version in a comment.
 Dependabot opens one pull request a week for npm packages and one for GitHub Actions, major versions included.
 It also waits until a release is 7 days old.
 Security updates don't wait, and get their own pull requests.
-`@types/node` stays on the major version of the oldest Node.js that weka supports, so update it by hand when that changes.
+`@types/node` stays on the major version of the oldest Node.js that Weka supports, so update it by hand when that changes.
 
 CI runs on Dependabot's pull requests with a read-only token and no secrets, so they can't publish.
-Merging one doesn't release weka either, because the Release workflow only publishes when the version in `package.json` changes.
+Merging one doesn't release Weka either, because the Release workflow only publishes when the version in `package.json` changes.
 
 ## Dead code and complexity
 
@@ -97,7 +97,7 @@ fallow also lists large functions, but they don't fail the check.
 
 ## Testing
 
-weka has two kinds of tests, and you should prefer them over example-based unit tests.
+Weka has two kinds of tests, and you should prefer them over example-based unit tests.
 Pick the one that matches what you are checking.
 Write a plain unit test only for a narrow case that neither can express, such as one exact message or one regression with a fixed input.
 
@@ -107,7 +107,7 @@ Write a [Hegel](https://hegel.dev/typescript) property test when the rule should
 Hegel generates many values and reports the smallest one that breaks the rule.
 Good candidates:
 
-- Invariants, such as version comparison (for any pair of versions, the command refuses exactly when weka is older).
+- Invariants, such as version comparison (for any pair of versions, the command refuses exactly when Weka is older).
 - Argument parsing (arbitrary arguments never make the CLI throw).
 - Schema against validator (both accept and reject the same values).
 - Idempotence (a second run changes nothing).
@@ -185,7 +185,7 @@ In CI, a test that would skip fails instead, with the reason in its message.
 
 ### Dev container tests
 
-weka needs Docker or a Docker-compatible CLI that provides `docker`.
+Weka needs Docker or a Docker-compatible CLI that provides `docker`.
 Tests use a fake `docker`, `devcontainer` and `code` on `PATH` (`makeFakeDocker()` in `test/support/fake-docker.mts`), so they run everywhere without Docker and never open VS Code.
 The fake also covers Compose, image builds, images, volumes and networks.
 `WEKA_FAKE_DOCKER_DOWN=1` makes the engine look stopped.
@@ -194,7 +194,7 @@ The fake also covers Compose, image builds, images, volumes and networks.
 For Compose, image, container, volume and network commands, the first argument is two words, as in `WEKA_FAKE_FAIL=docker:compose build`.
 `WEKA_FAKE_EXEC` is JSON that sets what `devcontainer exec` prints and its exit code.
 
-weka runs the dev container CLI that is installed with it, not one on `PATH`.
+Weka runs the dev container CLI that is installed with it, not one on `PATH`.
 `WEKA_DEVCONTAINER_CLI` replaces it with another script, which is how the tests use the fake.
 
 Tests must run `docker` through `src/exec.mts`.

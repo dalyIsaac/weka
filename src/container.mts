@@ -103,7 +103,7 @@ function docker(
   cwd: string,
   args: readonly string[],
   what: string,
-  options: Pick<ExecOptions, "env" | "timeoutMs"> = {},
+  options: Pick<ExecOptions, "env" | "input" | "timeoutMs"> = {},
 ): string {
   return succeeded(exec("docker", args, { cwd, ...options }), what).stdout;
 }
@@ -123,14 +123,15 @@ export function projectEnv(project: string): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Runs `command` in a running container as root, and returns what it printed. */
+/** Runs `command` in a running container as root, with `input` as its stdin, and returns what it printed. */
 export function runAsRoot(
   id: string,
-  command: readonly string[],
+  { command, input }: { command: readonly string[]; input: string },
   cwd: string,
   timeoutMs: number,
 ): string {
-  return docker(cwd, ["exec", "-u", "0", id, ...command], "docker exec", {
+  return docker(cwd, ["exec", "-i", "-u", "0", id, ...command], "docker exec", {
+    input,
     timeoutMs,
   });
 }

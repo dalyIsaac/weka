@@ -67,6 +67,10 @@ if status is-interactive; and isatty stdout; and test "$TERM_PROGRAM" = vscode; 
     end
 end`;
 
+/** `text` as one word of a sh script. */
+const quote = (text: string): string =>
+  `'${text.replaceAll("'", String.raw`'\''`)}'`;
+
 /**
  * Writes the title's files, and makes the shells' system-wide startup files
  * show them. The user's own are left alone: dotfiles often replace them after
@@ -78,15 +82,15 @@ end`;
  * back when writing fails. Commands that a small image can lack, such as cmp
  * and awk, aren't used.
  */
-const SET_UP = `LC_ALL=C
+const setUpScript = (root: string): string => `LC_ALL=C
 export LC_ALL
 umask 022
 trap '' HUP INT TERM
 begin='${BEGIN}'
 end='${END}'
-rc=$4
-fish=$5
-root=$6
+root=${quote(root)}
+rc=${quote(rcBlock(`${root}${TITLE_DIR}`))}
+fish=${quote(fishFile(`${root}${TITLE_DIR}`))}
 dir=$root${TITLE_DIR}
 new=$dir/new.$$
 old=$dir/old.$$
@@ -141,26 +145,23 @@ if command -v fish >/dev/null; then
   { mkdir -p "$root/etc/fish/conf.d" && printf '%s\\n' "$fish" > "$new" && replace /etc/fish/conf.d/weka.fish; } 2>/dev/null ||
     cant_write /etc/fish/conf.d/weka.fish
 fi
-exit 0`;
+exit 0
+`;
 
 /**
  * The command that makes VS Code's terminals in a container show the title. It
- * needs root and a POSIX sh. `root` goes before every path, so that weka's own
- * tests don't change the machine's /etc.
+ * needs root and a POSIX sh, which reads the script from stdin: on Windows, a
+ * `docker` that is a .cmd file can't take arguments with line breaks. `root`
+ * goes before every path, so that weka's own tests don't change the machine's
+ * /etc.
  */
 export function setUpTerminalsCommand(
   title: string,
   colour: Colour,
   root = "",
-): string[] {
-  return [
-    "sh",
-    "-c",
-    SET_UP,
-    "sh",
-    ...titleArguments(title, colour),
-    rcBlock(`${root}${TITLE_DIR}`),
-    fishFile(`${root}${TITLE_DIR}`),
-    root,
-  ];
+): { command: string[]; input: string } {
+  return {
+    command: ["sh", "-s", "--", ...titleArguments(title, colour)],
+    input: setUpScript(root),
+  };
 }

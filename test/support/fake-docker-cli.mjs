@@ -32,7 +32,7 @@
 //   docker --version | info
 //   docker ps [-a] [--filter label=k[=v]]... [--format "{{json .}}"]
 //                          Prints names, or one JSON object per line.
-//   docker exec -u <user> <id> <cmd>...
+//   docker exec -i -u <user> <id> <cmd>...
 //                          As `devcontainer exec`, below.
 //   docker buildx version | bake -f -
 //   docker inspect | container inspect <name or id>...
@@ -787,8 +787,8 @@ function docker(sub, rest) {
     case "ps":
       return ps(rest);
     case "exec":
-      // After `-u <user>`, which weka always passes.
-      return execInside(rest[2]);
+      // After `-i -u <user>`, which weka always passes.
+      return execInside(rest[3]);
     case "inspect":
       return inspectContainers(rest);
     case "container":

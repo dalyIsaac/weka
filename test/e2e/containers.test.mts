@@ -379,16 +379,19 @@ describe("weka up and down", { concurrency: 4 }, () => {
       assert.deepEqual(colours(), withOwnStatusBar("feat/one"));
       const last = fx.fake.calls().findLast((c) => c.args[0] === "exec");
       assert.equal(last?.tool, "docker");
-      assert.deepEqual(last.args.slice(0, 6), [
+      assert.deepEqual(last.args.slice(0, 9), [
         "exec",
+        "-i",
         "-u",
         "0",
         id,
         "sh",
-        "-c",
+        "-s",
+        "--",
+        "feat/one",
       ]);
-      // After the script and its $0.
-      assert.equal(last.args[8], "feat/one");
+      // On Windows, a docker.cmd can't take line breaks. The script is on stdin.
+      assert.ok(last.args.every((arg) => !arg.includes("\n")));
     }
 
     // Even another colour is no reason to recreate the container.

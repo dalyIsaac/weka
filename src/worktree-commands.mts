@@ -506,10 +506,11 @@ function removalWords(removable: readonly Removable[]): {
 }
 
 /**
- * Lists the worktrees, then asks once for all of them whether to remove the
- * branches, the images and the worktrees. Returns the options with the
- * answers, or undefined when the worktrees must stay. The first two are asked
- * only when someone can answer, and Enter gives what happens without asking.
+ * Lists the worktrees, then asks once for all of them whether to remove them,
+ * and after a yes, whether to remove their branches and images too. Returns the
+ * options with the answers, or undefined when the worktrees must stay. The
+ * branches and images are asked about only when someone can answer. Otherwise
+ * the first question names those that go.
  */
 function askToRemove(
   context: Context,
@@ -517,39 +518,30 @@ function askToRemove(
   removable: readonly Removable[],
   extra: { before: string; after: string; branchDecided: boolean },
 ): RemovalOptions | undefined {
-  const confirm = context.confirm ?? confirmFromStdin;
+  const ask = context.confirm ?? confirmFromStdin;
   const words = removalWords(removable);
-  // Goes above the first question, whichever that is.
-  let list = `${extra.before}Worktree${removable.length === 1 ? "" : "s"} to remove:\n${plannedLines(removable)}${extra.after}`;
-  const ask = (things: string, fallback: boolean): boolean => {
-    const question = `${list}Remove ${things}?`;
-    list = "";
-    return confirm(question, fallback);
-  };
-  /** The answer for something optional, or `fallback` when it isn't asked. */
-  const choose = (
-    things: string | undefined,
-    fallback: boolean,
-    decided = false,
-  ): boolean =>
-    things === undefined || decided || context.interactive !== true
-      ? fallback
-      : ask(things, fallback);
+  const interactive = context.interactive === true;
+  const askBranches =
+    interactive && words.branches !== undefined && !extra.branchDecided;
+  const askImages = interactive && words.images !== undefined;
 
-  const deleteBranch = choose(
-    words.branches,
-    options.deleteBranch,
-    extra.branchDecided,
-  );
-  const keepImages = !choose(words.images, !options.keepImages);
   const things = [
     words.worktrees,
-    deleteBranch ? words.branches : undefined,
-    keepImages ? undefined : words.images,
+    options.deleteBranch && !askBranches ? words.branches : undefined,
+    askImages ? undefined : words.images,
   ].filter((thing) => thing !== undefined);
-  return ask(listed(things), false)
-    ? { ...options, deleteBranch, keepImages }
-    : undefined;
+  const list = `${extra.before}Worktree${removable.length === 1 ? "" : "s"} to remove:\n${plannedLines(removable)}${extra.after}`;
+  if (!ask(`${list}Remove ${listed(things)}?`)) return undefined;
+
+  return {
+    ...options,
+    deleteBranch: askBranches
+      ? ask(`Remove ${words.branches}?`, options.deleteBranch)
+      : options.deleteBranch,
+    keepImages: askImages
+      ? !ask(`Remove ${words.images}?`, true)
+      : options.keepImages,
+  };
 }
 
 export async function removeWorktreeCommand(

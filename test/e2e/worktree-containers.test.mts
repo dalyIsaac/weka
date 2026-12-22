@@ -719,7 +719,7 @@ describe("removing the images of a worktree", () => {
   });
 });
 
-/** Runs a command with `answers`, by what a question ends with. The last question gets yes, and others their fallback. */
+/** Runs a command with `answers`, by what a question ends with. The first question gets yes, and others their fallback. */
 const runAnswering = (
   fx: ReturnType<typeof fixture>,
   command: "removeWorktreeCommand" | "pruneWorktrees",
@@ -741,7 +741,7 @@ const runAnswering = (
           asked.push(question);
           const about = Object.keys(answers).find((word) =>
             question.endsWith("Remove " + word + "?"));
-          // The last question, which Enter would answer with no.
+          // The first question, which Enter would answer with no.
           if (/Remove (the|\\d+) worktree/.test(question)) return true;
           return about === undefined ? fallback : answers[about];
         },
@@ -798,21 +798,24 @@ describe("asking what to remove", () => {
     assert.equal(enter.asked.length, 3);
     const [first = "", ...others] = enter.asked;
     assert.ok(first.includes(`    image ${fx.image("a")}\n`), first);
-    assert.match(first, /\nRemove its branch\?$/);
-    assert.deepEqual(others, [
-      "Remove its image?",
-      "Remove the worktree and its image?",
-    ]);
+    assert.match(first, /\nRemove the worktree\?$/);
+    assert.deepEqual(others, ["Remove its branch?", "Remove its image?"]);
     assert.deepEqual([fx.hasBranch("a"), fx.hasImage("a")], [true, false]);
 
     const other = runAnswering(fx, "removeWorktreeCommand", rmOf("b"), {
       "its branch": true,
       "its image": false,
     });
-    assert.equal(other.asked[2], "Remove the worktree and its branch?");
+    assert.equal(other.asked.length, 3);
     assert.deepEqual([fx.hasBranch("b"), fx.hasImage("b")], [false, true]);
 
-    // The options already answer both.
+    // A no to the first question ends it. The options already answer the others.
+    const declined = fx.weka(["rm", "c", "--delete-branch"], { input: "n\n" });
+    assert.match(
+      declined.stderr,
+      /Remove the worktree, its branch and its image\? \[y\/N\] Aborted/,
+    );
+    assert.deepEqual([fx.hasBranch("c"), fx.hasImage("c")], [true, true]);
     const flags = rmOf("c", "--delete-branch", "--keep-images");
     const decided = runAnswering(fx, "removeWorktreeCommand", flags, {});
     assert.equal(decided.asked.length, 1);
@@ -841,8 +844,11 @@ describe("asking what to remove", () => {
       assert.ok(first.includes(`    image ${fx.image(name)}\n`), first);
     }
     assert.match(first, /^ {2}c \(.*\): uncommitted changes/m);
-    assert.match(first, /\nRemove their branches\?$/);
-    assert.deepEqual(others, ["Remove their images?", "Remove 2 worktrees?"]);
+    assert.match(first, /\nRemove 2 worktrees\?$/);
+    assert.deepEqual(others, [
+      "Remove their branches?",
+      "Remove their images?",
+    ]);
     assert.doesNotMatch(kept.stdout, /Skipped/);
     assert.match(kept.stdout, /^ {2}Kept branch a$/m);
     for (const name of ["a", "b"]) {
@@ -850,11 +856,14 @@ describe("asking what to remove", () => {
       fx.ok("new", name);
     }
 
-    const enter = runAnswering(fx, "pruneWorktrees", all, {});
-    assert.equal(
-      enter.asked[2],
-      "Remove 2 worktrees, their branches and their images?",
+    // Without a terminal, the one question names all that goes.
+    const piped = fx.weka(["prune", "--all"], { input: "n\n" });
+    assert.equal(piped.status, 1);
+    assert.match(
+      piped.stderr,
+      /\nRemove 2 worktrees, their branches and their images\? \[y\/N\] Aborted/,
     );
+    runAnswering(fx, "pruneWorktrees", all, {});
     for (const name of ["a", "b"]) {
       assert.deepEqual([fx.hasBranch(name), fx.hasImage(name)], [false, false]);
     }
@@ -871,6 +880,10 @@ describe("asking what to remove", () => {
       false,
     );
     assert.equal(piped.asked.length, 1);
+    assert.match(
+      piped.asked[0] ?? "",
+      /\nRemove the worktree and its image\?$/,
+    );
     assert.deepEqual([fx.hasBranch("a"), fx.hasImage("a")], [true, false]);
     const yes = runAnswering(
       fx,

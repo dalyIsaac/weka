@@ -1,4 +1,5 @@
-// Opens a pull request that bumps the version. When it merges, the Release
+// Opens a pull request that bumps the version, and the minimum version in this
+// repository's own weka.json to match. When it merges, the Release
 // workflow (scripts/publish.mts) tags it, stages it on npm and creates the
 // GitHub release.
 //
@@ -6,11 +7,18 @@
 //
 // The tests are left to CI, which runs them on the pull request.
 //
-// With --dry-run it runs the type check and the linter, bumps the version,
+// With --dry-run it runs the type check and the linter, bumps the versions,
 // regenerates schema.json, packs the package with `npm publish --dry-run` and
-// then restores package.json, package-lock.json and schema.json. Nothing is
-// committed or pushed.
-import { exec, fail as failWith, quiet, readPackageField } from "./lib.mts";
+// then restores the files it changed. Nothing is committed or pushed.
+import { readFileSync, writeFileSync } from "node:fs";
+
+import {
+  exec,
+  fail as failWith,
+  quiet,
+  readPackageField,
+  setMinimumVersion,
+} from "./lib.mts";
 
 const BUMPS = new Set([
   "major",
@@ -23,6 +31,13 @@ const BUMPS = new Set([
 ]);
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const MAIN = "main";
+/** The files a release changes. */
+const RELEASE_FILES = [
+  "package.json",
+  "package-lock.json",
+  "schema.json",
+  "weka.json",
+];
 
 const fail: (message: string) => never = (message) =>
   failWith("release", message);
@@ -75,19 +90,17 @@ console.log(`release: ${previous} -> ${version}`);
 // contains the version, so it is regenerated after the bump.
 let packed = false;
 try {
+  writeFileSync(
+    "weka.json",
+    setMinimumVersion(readFileSync("weka.json", "utf8"), version),
+  );
   exec("npm", ["run", "build"]);
   exec("npm", ["run", "schema"]);
   exec("npm", ["publish", "--dry-run"]);
   packed = true;
 } finally {
   if (dryRun || !packed) {
-    exec("git", [
-      "checkout",
-      "--",
-      "package.json",
-      "package-lock.json",
-      "schema.json",
-    ]);
+    exec("git", ["checkout", "--", ...RELEASE_FILES]);
   }
 }
 
@@ -102,9 +115,7 @@ if (dryRun) {
     "--message",
     `Release ${tag}`,
     "--",
-    "package.json",
-    "package-lock.json",
-    "schema.json",
+    ...RELEASE_FILES,
   ]);
   exec("git", ["push", "--set-upstream", "origin", releaseBranch]);
   exec("gh", [

@@ -248,7 +248,7 @@ Known limits:
 - Podman 5.5 and later fetch a newer base image whenever they build a Dockerfile, not only with `weka up --rebuild`. The next `weka up` can then ask to recreate the container.
 - With Podman 4.9, recreating the dev container of a Compose config recreates the other services' containers too. Their volumes are kept.
 - Losing the build cache can count as a changed image, so that `weka up` asks to recreate the container.
-- Images need their full name, such as `docker.io/library/debian`, unless Podman has a short name or a search registry for them.
+- Podman doesn't assume Docker Hub for an image name without a registry, such as `myteam/base`. Write `docker.io/myteam/base`, or add `docker.io` to `unqualified-search-registries` in `registries.conf`. Many popular images work without this.
 
 ## `weka completion <shell>`
 

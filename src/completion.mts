@@ -168,7 +168,7 @@ function nameOf(info: { branch: string | undefined; path: string }): string {
 }
 
 /** The names in the repository that holds `cwd`. Only reads, and finds none when git fails. */
-export function repositoryNames(cwd: string): Names {
+function repositoryNames(cwd: string): Names {
   let listed: ReturnType<typeof listWorktrees> | undefined;
   const infos = (): ReturnType<typeof listWorktrees> =>
     (listed ??= listWorktrees(cwd));

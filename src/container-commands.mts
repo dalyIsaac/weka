@@ -8,10 +8,12 @@ import {
 import { join, resolve } from "node:path";
 
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
+import { worktreeColour, type Colour } from "./colour.mts";
 import {
   composeArgs,
   composeConfig,
   ensureImage,
+  findContainers,
   imageContents,
   projectEnv,
   pullImage,
@@ -21,6 +23,7 @@ import {
   worktreeContainers,
   type ComposeBuild,
   type ComposeModel,
+  type Container,
 } from "./container.mts";
 import {
   CONFIG_FILE,
@@ -43,7 +46,7 @@ import {
 } from "./devcontainer-config.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { baseImages } from "./dockerfile.mts";
-import { exec, execShell, type ExecResult } from "./exec.mts";
+import { exec, execShell, type ExecOptions, type ExecResult } from "./exec.mts";
 import { git } from "./git.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, reservePorts, type WorktreeKey } from "./ports.mts";
@@ -52,7 +55,9 @@ import {
   checkPrerequisites,
   prerequisiteError,
 } from "./prerequisites.mts";
+import { recordedName } from "./recorded-name.mts";
 import { installSchema } from "./schema.mts";
+import { setUpTerminalsCommand } from "./title-bar.mts";
 import { substituteVariables, type LocalVariables } from "./variables.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
@@ -173,6 +178,37 @@ export function findTarget(
   }
   const key = { repo: canonicalPath(repo.primary), worktree: entry.slug };
   return { repo, entry, key };
+}
+
+/** The worktree's dev container, running or not. */
+export function ownContainer({ key, entry }: Target): Container | undefined {
+  return findContainers(key, entry.path)[0];
+}
+
+/** Runs `args` in a container of the target, as the remote user in the workspace folder. */
+export function execInContainer(
+  { key, entry }: Target,
+  container: Container,
+  args: readonly string[],
+  options: Pick<ExecOptions, "output" | "timeoutMs">,
+): ExecResult {
+  return runDevcontainer(
+    [
+      "exec",
+      "--container-id",
+      container.id,
+      "--workspace-folder",
+      ".",
+      // Without it, the CLI reads a command that starts with a dash as an option.
+      "--",
+      ...args,
+    ],
+    {
+      cwd: entry.path,
+      env: projectEnv(composeProjectName(key.repo, key.worktree)),
+      ...options,
+    },
+  );
 }
 
 /** Throws unless the tools are installed and the container engine answers. */
@@ -504,13 +540,43 @@ function refuseComposePorts(
   );
 }
 
+/** Far longer than it takes, for a shell that hangs while it starts. */
+const SET_UP_TIMEOUT_MS = 60_000;
+
+/** Makes VS Code's terminals in the target's container show `title`. Failures only warn. */
+function setUpTerminals(
+  target: Target,
+  title: string,
+  colour: Colour,
+  warn: (text: string) => void,
+): void {
+  const what = "couldn't add the worktree's name to VS Code's terminals";
+  try {
+    const container = ownContainer(target);
+    if (container === undefined) throw new Error("the container is gone");
+    const result = execInContainer(
+      target,
+      container,
+      setUpTerminalsCommand(title, colour),
+      { output: "capture", timeoutMs: SET_UP_TIMEOUT_MS },
+    );
+    if (!result.ok) throw cliError("exec", result);
+    for (const line of result.stdout.split(/\r?\n/).filter(Boolean)) {
+      warn(`in the dev container: ${line}`);
+    }
+  } catch (error) {
+    warn(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 export async function up(
   parsed: Parsed,
   context: Context,
   warn: (text: string) => void,
 ): Promise<string> {
   const rebuild = parsed.flags.includes("--rebuild");
-  const { entry, key } = findTarget(context, parsed.positionals[0]);
+  const target = findTarget(context, parsed.positionals[0]);
+  const { entry, key } = target;
   const worktree = entry.path;
   const { config, root } = loadTarget(entry, context);
   const devcontainer = config.devcontainer;
@@ -547,6 +613,8 @@ export async function up(
   refuseTrackedFiles(worktree);
   // Before anything gets the name, so that weka rm always finds it.
   addClaim(gitDir, worktree, key.worktree);
+  const title = recordedName(entry);
+  const colour = worktreeColour(title);
   const project = composeProjectName(key.repo, key.worktree);
   const env = projectEnv(project);
   const variables = { localWorkspaceFolder: worktree, env };
@@ -591,6 +659,8 @@ export async function up(
     gitDir,
     ports,
   };
+  // Without the colour, here and so in the label and the images, because a
+  // colour is no reason to recreate a container.
   const generated = generateDevcontainer(input);
   writeGenerated(worktree, generated);
 
@@ -630,7 +700,7 @@ export async function up(
   const decision = decideUp(current, label, rebuild);
   writeGenerated(
     worktree,
-    generateDevcontainer({ ...input, configHash: label }),
+    generateDevcontainer({ ...input, configHash: label, colour }),
   );
 
   if (decision.action === "recreate" && all.some((c) => c.running)) {
@@ -692,6 +762,7 @@ export async function up(
     throw error;
   }
   if (makes) rmSync(setupMarker, { force: true });
+  setUpTerminals(target, title, colour, warn);
 
   const summary = {
     create: `Created the dev container for ${entry.name}.`,

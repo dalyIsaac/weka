@@ -417,8 +417,24 @@ describe(
       fx.inside(id, "test -f /tmp/weka-post-create");
       await fx.checkContainer(id);
 
-      assert.match((await fx.ok("up")).stdout, /already running/);
+      // The base image has bash and zsh, but no fish.
+      const startupFiles = (): string =>
+        fx.inside(id, "stat -c '%n %a %Y' ~/.bashrc ~/.zshrc ~/.config/weka/*");
+      const files = startupFiles();
+      const title = `${fx.slug}\x1b[K\x1b[0m`;
+      for (const shell of ["bash", "zsh"]) {
+        const shown = fx.inside(
+          id,
+          `TERM_PROGRAM=vscode TERM=xterm script -qec '${shell} -ic true' /dev/null`,
+        );
+        assert.equal(shown.split(title).length, 2, shell);
+      }
+
+      const again = await fx.ok("up");
+      assert.match(again.stdout, /already running/);
+      assert.doesNotMatch(again.stderr, /warning/);
       assert.equal(fx.container(), id);
+      assert.equal(startupFiles(), files);
 
       assert.match((await fx.ok("down")).stdout, /^Stopped/);
       assert.equal(isRunning(id), false);

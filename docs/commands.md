@@ -146,6 +146,27 @@ If the container, or another service of its Compose project, is running, `weka u
 Each port in [`ports`](weka-json.md#ports) gets a host port that stays the same for the worktree.
 If another program takes it while the container is stopped, Weka picks a new one, recreates the container and warns you.
 
+### Colours and title
+
+Each worktree has a colour, derived from its branch name.
+Both the name and the colour stay the same when you rename the branch or check out another one.
+A worktree that has had no branch checked out since Weka first saw it uses its folder name.
+
+`weka up` writes the colour to the VS Code settings in `.devcontainer/devcontainer.json`, and the [colours in your `weka.json`](weka-json.md#vs-code-colours) win.
+You don't need `weka code`: a window that you open with `code .` gets the colour once you reopen it in the container.
+A local window stays uncoloured, because VS Code applies these settings only in the container.
+
+VS Code's terminals in the container show the name on a coloured line at the top.
+For that, `weka up` edits the shell startup files of the container's user: `~/.bashrc`, and `~/.zshrc` or `~/.config/fish/conf.d/weka.fish` when zsh or fish is installed.
+In `~/.bashrc` and `~/.zshrc`, it changes only what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`.
+If it can't edit a file, it warns you and carries on.
+If one of these files is mounted from your machine, or is a symlink, the file that it leads to is edited.
+Containers that share a home folder show the name of the worktree that ran `weka up` last.
+
+The colours are never a reason to recreate a container.
+A container from before Weka had colours gets the coloured line in its terminals at the next `weka up`.
+Its VS Code window may stay uncoloured until the container is recreated, for example with `weka up --rebuild`.
+
 ### Git
 
 Git works inside the container, because Weka mounts the repository's git directory.
@@ -179,6 +200,7 @@ It doesn't remove containers or free their host ports.
 
 The container must be running.
 `weka shell` starts the user's login shell in the workspace folder, and falls back to `bash`, then `sh`.
+In a terminal, it first prints the worktree's [name in its colour](#colours-and-title), or without colour when `NO_COLOR` is set.
 
 ## `weka exec [<branch or name>] -- <command>`
 
@@ -199,6 +221,7 @@ Either let [`weka setup`](#powershell) fix that, or quote every `--`, as in `wek
 
 If the container is already running, `weka code` doesn't apply changes to `weka.json`.
 Run [`weka up`](#weka-up-branch-or-name) first to apply them.
+See [colours and title](#colours-and-title) for the colour of the window.
 
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 

@@ -12,6 +12,8 @@
     { "file": "src/container.mts", "exports": ["findContainers"] },
     { "file": "src/prerequisites.mts", "exports": ["defaultRunner"] },
   ],
+  // The tests' terminals (test/support/terminal.mts). It comes with Linux.
+  "ignoreBinaries": ["script"],
   "rules": {
     // It needs measured coverage. Without it, fallow guesses from imports, and
     // most tests run the CLI as a separate process, so the guesses are wrong.

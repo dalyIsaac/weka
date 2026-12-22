@@ -14,9 +14,9 @@ import { stateDir } from "./ports.mts";
 
 const SCRIPT = "weka.ps1";
 
-/** Around what weka writes in a profile, as Ansible's blockinfile does. Everything between them is weka's. */
-const BEGIN = "# BEGIN WEKA MANAGED BLOCK";
-const END = "# END WEKA MANAGED BLOCK";
+/** Around what weka writes in a profile or a shell's startup file, as Ansible's blockinfile does. Everything between them is weka's. */
+export const BEGIN = "# BEGIN WEKA MANAGED BLOCK";
+export const END = "# END WEKA MANAGED BLOCK";
 
 /** Windows PowerShell and PowerShell 7 have separate profiles. */
 const PROGRAMS = ["powershell", "pwsh"];

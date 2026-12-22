@@ -1,20 +1,24 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { worktreeColour } from "./colour.mts";
 import {
   DEVCONTAINER_DIR,
   DEVCONTAINER_FILE,
+  execInContainer,
   failure,
   findTarget,
+  ownContainer,
   requireTools,
   up,
   type Target,
 } from "./container-commands.mts";
-import { findContainers, projectEnv, type Container } from "./container.mts";
-import { runDevcontainer } from "./devcontainer-cli.mts";
+import { projectEnv } from "./container.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
 import { exec } from "./exec.mts";
 import { defaultRunner } from "./prerequisites.mts";
+import { recordedName } from "./recorded-name.mts";
+import { SHOW_TITLE, titleArguments } from "./title-bar.mts";
 
 import type { Context, Parsed, RunResult } from "./commands.mts";
 
@@ -41,20 +45,16 @@ function openTarget(context: Context, input: string | undefined): Target {
   return target;
 }
 
-function ownContainer({ key, entry }: Target): Container | undefined {
-  return findContainers(key, entry.path)[0];
-}
-
-/** Runs `args` in the target's container, with weka's own stdin, stdout and stderr. */
+/** Runs what `args` returns in the target's container, with weka's own stdin, stdout and stderr. */
 function runInside(
   command: string,
   parsed: Parsed,
   context: Context,
-  args: readonly string[],
+  args: (target: Target) => readonly string[],
 ): RunResult {
   try {
     const target = openTarget(context, parsed.positionals[0]);
-    const { entry, key } = target;
+    const { entry } = target;
     const container = ownContainer(target);
     if (container?.running !== true) {
       throw new Error(
@@ -63,23 +63,9 @@ function runInside(
           : `the dev container for ${entry.name} isn't running. Start it with 'weka up ${entry.name}'.`,
       );
     }
-    const result = runDevcontainer(
-      [
-        "exec",
-        "--container-id",
-        container.id,
-        "--workspace-folder",
-        ".",
-        // Without it, the CLI reads a command that starts with a dash as an option.
-        "--",
-        ...args,
-      ],
-      {
-        cwd: entry.path,
-        env: projectEnv(composeProjectName(key.repo, key.worktree)),
-        output: "inherit",
-      },
-    );
+    const result = execInContainer(target, container, args(target), {
+      output: "inherit",
+    });
     if (result.status === undefined) {
       throw new Error(
         `devcontainer exec failed: ${result.stderr || "it was stopped"}`,
@@ -92,11 +78,21 @@ function runInside(
 }
 
 export function execWorktree(parsed: Parsed, context: Context): RunResult {
-  return runInside("exec", parsed, context, parsed.rest);
+  return runInside("exec", parsed, context, () => parsed.rest);
 }
 
 export function shellWorktree(parsed: Parsed, context: Context): RunResult {
-  return runInside("shell", parsed, context, ["sh", "-c", LOGIN_SHELL]);
+  return runInside("shell", parsed, context, ({ entry }) => {
+    const title = recordedName(entry);
+    const colour = context.color ? worktreeColour(title) : undefined;
+    return [
+      "sh",
+      "-c",
+      `${SHOW_TITLE}\n${LOGIN_SHELL}`,
+      "sh",
+      ...titleArguments(title, colour),
+    ];
+  });
 }
 
 /**

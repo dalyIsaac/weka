@@ -73,6 +73,6 @@ export function cdCommand(parsed: Parsed, context: Context): RunResult {
   return {
     exitCode: 1,
     stdout: "",
-    stderr: `weka cd: this needs weka's shell function. Load it in your shell's startup file, then open a new shell:\n\n${steps.join("")}\nIf 'weka setup' added a block to your PowerShell profile, run it again to update the function.\nWithout the function, 'weka path' prints the folder.\n`,
+    stderr: `weka cd: this needs weka's shell function. Run 'weka setup' to add it to your shell, or to update it. Or add this line yourself, then open a new shell:\n\n${steps.join("")}\nWithout the function, 'weka path' prints the folder.\n`,
   };
 }

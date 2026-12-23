@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 
-import { confirmFromStdin } from "./confirm.mts";
 import {
   COMPLETE_COMMAND,
   completeOutput,
@@ -11,6 +10,7 @@ import {
   findCommand,
   rootHelp,
   runCommand,
+  type Context,
   type RunResult,
 } from "./commands.mts";
 import { CD_COMMAND } from "./folder-commands.mts";
@@ -46,6 +46,22 @@ function unknownCommand(name: string): RunResult {
     exitCode: 1,
     stdout: "",
     stderr: `weka: unknown ${kind} '${name}'\n\n${rootHelp()}`,
+  };
+}
+
+/** Where and how a command runs. */
+function contextFor(options: RunOptions, shellFunction: boolean): Context {
+  return {
+    cwd: options.cwd ?? process.cwd(),
+    version: options.version ?? getVersion(),
+    color:
+      options.color ??
+      (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
+    shellFunction,
+    // Prompts are written to stdout, and plain questions to stderr.
+    interactive:
+      process.stdin.isTTY && (process.stdout.isTTY || process.stderr.isTTY),
+    terminal: process.stdin.isTTY && process.stdout.isTTY,
   };
 }
 
@@ -87,16 +103,10 @@ export async function run(
   const { words, encode } = shellFunction
     ? wordsFromShell(rest)
     : { words: rest, encode: (text: string) => text };
-  const result = await runCommand(command, words, {
-    cwd: options.cwd ?? process.cwd(),
-    version: options.version ?? getVersion(),
-    color:
-      options.color ??
-      (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
-    shellFunction,
-    confirm: confirmFromStdin,
-    // Questions are written to stderr, so that has to be visible too.
-    interactive: process.stdin.isTTY && process.stderr.isTTY,
-  });
+  const result = await runCommand(
+    command,
+    words,
+    contextFor(options, shellFunction),
+  );
   return { ...result, stdout: encode(result.stdout) };
 }

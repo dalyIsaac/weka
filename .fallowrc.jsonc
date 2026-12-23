@@ -8,6 +8,8 @@
     "test/support/fake-docker-cli.mjs",
     // test/shells/completion.test.mts runs it in a container, which has tmux.
     "test/shells/driver.mjs",
+    // test/support/terminal.mts starts it as a separate process.
+    "test/support/terminal-host.mts",
   ],
   // script comes with Linux. test/support/terminal.mts runs it.
   "ignoreBinaries": ["tmux", "script"],

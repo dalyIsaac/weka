@@ -38,7 +38,7 @@ import {
   outdatedMessage,
   type LoadedConfig,
 } from "./config.mts";
-import { confirmFromStdin } from "./confirm.mts";
+import { askYesNo } from "./confirm.mts";
 import {
   COMPOSE_OVERRIDE_FILE,
   LABEL_CONFIG,
@@ -68,7 +68,6 @@ import { setUpTerminalsCommand } from "./title-bar.mts";
 import { substituteVariables, type LocalVariables } from "./variables.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
-  isInside,
   listEntries,
   resolveEntry,
   slugClashes,
@@ -142,25 +141,19 @@ function primaryRefusal(path: string): Error {
   );
 }
 
-/** The worktree that `input` names, or else the one containing the current folder. */
-export function findTarget(
-  context: Context,
-  input: string | undefined,
-): Target {
+/** The worktree chosen in a prompt or named by the argument, or else the one containing the current folder. */
+export function findTarget(context: Context, parsed: Parsed): Target {
+  const input = parsed.positionals[0];
   const repo = locate(context);
   if (typeof repo === "string") throw new Error(repo.replace(/^weka: /, ""));
 
   let entry: Entry | undefined;
   if (input === undefined) {
     entry = containing(repo.cwd, listEntries(repo.primary));
-    if (entry === undefined) {
-      // canonicalPath, because the primary clone may be spelled with short names.
-      if (isInside(repo.cwd, canonicalPath(repo.primary)))
-        throw primaryRefusal(repo.primary);
-      throw new Error("you're not in a worktree; pass a branch or name");
-    }
+    // askForMissing has already asked, or failed.
+    if (entry === undefined) throw new Error("pass a branch or name");
   } else {
-    entry = resolveEntry(repo.primary, input);
+    entry = resolveEntry(repo.primary, input, parsed.worktree);
     if (entry === undefined) {
       const primary = primaryNamed(repo.primary, input);
       if (primary !== undefined) throw primaryRefusal(primary.path);
@@ -603,7 +596,7 @@ export async function up(
   warn: (text: string) => void,
 ): Promise<string> {
   const rebuild = parsed.flags.includes("--rebuild");
-  const target = findTarget(context, parsed.positionals[0]);
+  const target = findTarget(context, parsed);
   const { entry, key } = target;
   const worktree = entry.path;
   const { config, root } = loadTarget(entry, context);
@@ -740,8 +733,10 @@ export async function up(
         ? "Everything running in it will stop."
         : "Everything running in it will stop, and Compose recreates the other services whose configuration or image changed.";
     const question = `Recreate the dev container for ${entry.name} because ${decision.reason}? ${effect}`;
-    const ask = context.confirm ?? confirmFromStdin;
-    if (!parsed.flags.includes("--yes") && !ask(question)) {
+    if (
+      !parsed.flags.includes("--yes") &&
+      !(await askYesNo(context, "", question))
+    ) {
       const outOfDate =
         decideUp({ ...current!, unfinished: false }, label, false).action ===
         "recreate";
@@ -828,7 +823,7 @@ export async function upWorktree(
 
 export function downWorktree(parsed: Parsed, context: Context): RunResult {
   try {
-    const { repo, entry, key } = findTarget(context, parsed.positionals[0]);
+    const { repo, entry, key } = findTarget(context, parsed);
     requireTools(["docker"]);
     // The worktree's folder may be gone, and its container still running.
     const cwd = existsSync(entry.path) ? entry.path : repo.primary;

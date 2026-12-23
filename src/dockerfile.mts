@@ -81,6 +81,50 @@ function words(text: string): string[] {
   return text.match(/(?:[^\s"']|"[^"]*"|'[^']*')+/g) ?? [];
 }
 
+/** Sets the variables that an ARG instruction declares, from `text`, what follows the keyword. */
+function declareArgs(
+  text: string,
+  args: Map<string, string>,
+  buildArgs: Readonly<Record<string, string>>,
+): void {
+  for (const word of words(text)) {
+    const [name = "", ...value] = word.split("=");
+    const fallback =
+      value.length === 0
+        ? undefined
+        : expand(value.join("=").replace(/^(["'])(.*)\1$/s, "$2"), args);
+    const given = Object.hasOwn(buildArgs, name) ? buildArgs[name] : fallback;
+    if (given === undefined) args.delete(name);
+    else args.set(name, given);
+  }
+}
+
+/** Reads what follows the keyword of a FROM instruction. Undefined when it names no image. */
+function readFrom(
+  rest: readonly string[],
+  args: ReadonlyMap<string, string>,
+):
+  | {
+      reference: string;
+      /** Undefined when a variable in `reference` has no value. */
+      base: BaseImage | undefined;
+      stage: string | undefined;
+    }
+  | undefined {
+  const [reference, as, name] = rest.filter((word) => !word.startsWith("--"));
+  if (reference === undefined) return undefined;
+  const stage = as?.toUpperCase() === "AS" ? name : undefined;
+  const image = expand(reference, args);
+  if (!image) return { reference, base: undefined, stage };
+  const flag = rest.find((word) => word.startsWith("--platform="));
+  const platform = expand(flag?.slice("--platform=".length) ?? "", args);
+  return {
+    reference,
+    base: platform ? { image, platform } : { image },
+    stage,
+  };
+}
+
 /**
  * The images a Dockerfile's FROM lines pull: not its own earlier stages, nor
  * `scratch`. Variables take the values of the ARGs before the first FROM,
@@ -98,42 +142,22 @@ export function baseImages(
   for (const instruction of instructions(dockerfile)) {
     const [keyword = "", ...rest] = instruction.split(/\s+/);
     if (keyword.toUpperCase() === "ARG" && !inStage) {
-      for (const word of words(instruction.slice(keyword.length))) {
-        const [name = "", ...value] = word.split("=");
-        const given = Object.hasOwn(buildArgs, name)
-          ? buildArgs[name]
-          : value.length === 0
-            ? undefined
-            : expand(value.join("=").replace(/^(["'])(.*)\1$/s, "$2"), args);
-        if (given === undefined) args.delete(name);
-        else args.set(name, given);
-      }
-      continue;
+      declareArgs(instruction.slice(keyword.length), args, buildArgs);
     }
     if (keyword.toUpperCase() !== "FROM") continue;
     inStage = true;
-    const flags = rest.filter((word) => word.startsWith("--"));
-    const [reference, as, stage] = rest.filter(
-      (word) => !word.startsWith("--"),
-    );
-    if (reference === undefined) continue;
-    const image = expand(reference, args);
-    if (image === undefined || image === "") {
+    const from = readFrom(rest, args);
+    if (from === undefined) continue;
+    const { reference, base, stage } = from;
+    if (base === undefined) {
       unresolved.add(reference);
-    } else if (image !== "scratch" && !stages.has(image.toLowerCase())) {
-      const flag = flags.find((f) => f.startsWith("--platform="));
-      const platform =
-        flag === undefined
-          ? undefined
-          : expand(flag.slice("--platform=".length), args);
-      images.set(
-        `${platform ?? ""} ${image}`,
-        platform ? { image, platform } : { image },
-      );
+    } else if (
+      base.image !== "scratch" &&
+      !stages.has(base.image.toLowerCase())
+    ) {
+      images.set(`${base.platform ?? ""} ${base.image}`, base);
     }
-    if (as?.toUpperCase() === "AS" && stage !== undefined) {
-      stages.add(stage.toLowerCase());
-    }
+    if (stage !== undefined) stages.add(stage.toLowerCase());
   }
   return { images: [...images.values()], unresolved: [...unresolved] };
 }

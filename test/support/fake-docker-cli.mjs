@@ -406,6 +406,29 @@ function parseOverrideVolumes(text) {
 }
 
 /**
+ * Reads a line inside a service of weka's Compose override into `service`.
+ * Returns the section that the line is in, or undefined when it has another form.
+ */
+function readServiceLine(service, section, line) {
+  const header = /^ {4}(labels|ports|volumes|security_opt|cap_drop):$/.exec(
+    line,
+  );
+  if (header) {
+    service[header[1]] = header[1] === "labels" ? {} : [];
+    return header[1];
+  }
+  const label = /^ {6}("(?:[^"\\]|\\.)*"): (".*")$/.exec(line);
+  if (section === "labels" && label) {
+    service.labels[JSON.parse(label[1])] = JSON.parse(label[2]);
+    return section;
+  }
+  const item = /^ {6}- (".*")$/.exec(line);
+  if (!section || !item) return undefined;
+  service[section].push(JSON.parse(item[1]));
+  return section;
+}
+
+/**
  * Parses weka's Compose override. It has a fixed layout with JSON-quoted
  * scalars, so this reads it line by line.
  */
@@ -422,21 +445,9 @@ function parseOverride(text) {
       owner[match[1]] = JSON.parse(match[2]);
     } else if ((match = /^ {2}(".*"):$/.exec(line))) {
       service = model.services[JSON.parse(match[1])] = {};
-    } else if (
-      service &&
-      (match = /^ {4}(labels|ports|volumes|security_opt|cap_drop):$/.exec(line))
-    ) {
-      section = match[1];
-      service[section] = section === "labels" ? {} : [];
-    } else if (
-      section === "labels" &&
-      (match = /^ {6}("(?:[^"\\]|\\.)*"): (".*")$/.exec(line))
-    ) {
-      service.labels[JSON.parse(match[1])] = JSON.parse(match[2]);
-    } else if (section && (match = /^ {6}- (".*")$/.exec(line))) {
-      service[section].push(JSON.parse(match[1]));
     } else {
-      throw new Error(`unexpected line: ${line}`);
+      section = service && readServiceLine(service, section, line);
+      if (!section) throw new Error(`unexpected line: ${line}`);
     }
   }
   return model;

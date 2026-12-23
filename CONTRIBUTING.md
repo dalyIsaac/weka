@@ -138,7 +138,6 @@ Merging one doesn't release Weka either, because the Release workflow only publi
 
 Fix a finding when you can.
 Otherwise, add an exception with a reason to `.fallowrc.jsonc`.
-Functions that were already too complex are listed there with their current values as limits, so they can't get worse.
 
 What `src/common.mts` and `src/index.mts` export is public, and other people's CLIs may use it even when weka doesn't.
 Mark each `export` there with `@public`, or fallow reports it when nothing in weka uses it:

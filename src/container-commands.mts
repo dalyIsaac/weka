@@ -133,18 +133,24 @@ export type UpAction =
   | { action: "start" }
   | { action: "none" };
 
+/** The worktree's container as it is now. */
+interface Current {
+  /** Its weka.config label. */
+  label: string | undefined;
+  running: boolean;
+  /** Whether its setup never completed. */
+  unfinished: boolean;
+}
+
 /** A weka.config label value: the hash of the configuration, then that of the built images. */
 const FINGERPRINT = /^([0-9a-f]{16})\.([0-9a-f]{16})$/;
 
 /**
- * Decides what to do with a worktree's container, given its weka.config label
- * and `label`, the fingerprint of what would be made now. `unfinished` says that
- * the container's setup never completed.
+ * Decides what to do with a worktree's container. `label` is the fingerprint of
+ * what would be made now.
  */
 export function decideUp(
-  container:
-    | { label: string | undefined; running: boolean; unfinished: boolean }
-    | undefined,
+  container: Current | undefined,
   label: string,
   rebuild: boolean,
 ): UpAction {
@@ -342,6 +348,44 @@ function cliError(command: string, result: ExecResult): Error {
   return new Error(`devcontainer ${command} failed: ${detail}`);
 }
 
+/** The commands in an initializeCommand, each with what to call it in an error. */
+function initializeCommands(command: unknown): [string, unknown][] {
+  if (command === undefined) return [];
+  return typeof command === "object" &&
+    command !== null &&
+    !Array.isArray(command)
+    ? Object.entries(command).map(([name, value]) => [
+        `initializeCommand '${name}'`,
+        value,
+      ])
+    : [["initializeCommand", command]];
+}
+
+/** Runs a shell command, or a list of a program and its arguments. Undefined when `command` is neither. */
+function runOnHost(
+  command: unknown,
+  variables: LocalVariables,
+  env: NodeJS.ProcessEnv,
+): ExecResult | undefined {
+  const cwd = variables.localWorkspaceFolder;
+  const substitute = (text: string): string =>
+    substituteVariables(text, variables);
+  if (typeof command === "string") {
+    return execShell(substitute(command), { cwd, env });
+  }
+  if (
+    !Array.isArray(command) ||
+    !command.every((part) => typeof part === "string")
+  ) {
+    return undefined;
+  }
+  const [program = "", ...args] = command.map(substitute);
+  // As the CLI does on Windows, so `scripts/init` names the same file.
+  const path =
+    process.platform === "win32" ? program.replaceAll("/", "\\") : program;
+  return exec(path, args, { cwd, env, output: "stream" });
+}
+
 /**
  * Runs the config's initializeCommand on the host. The dev container CLI only
  * runs it in `up`, but Compose and the build may need what it creates.
@@ -351,33 +395,11 @@ function initialize(
   variables: LocalVariables,
   env: NodeJS.ProcessEnv,
 ): void {
-  if (command === undefined) return;
-  const cwd = variables.localWorkspaceFolder;
-  const substitute = (text: string): string =>
-    substituteVariables(text, variables);
-  const commands: [string, unknown][] =
-    typeof command === "object" && command !== null && !Array.isArray(command)
-      ? Object.entries(command).map(([name, value]) => [
-          `initializeCommand '${name}'`,
-          value,
-        ])
-      : [["initializeCommand", command]];
-  for (const [what, value] of commands) {
+  for (const [what, value] of initializeCommands(command)) {
     // The dev container CLI skips empty commands too.
     if (value === "" || (Array.isArray(value) && value.length === 0)) continue;
-    let result: ExecResult;
-    if (typeof value === "string") {
-      result = execShell(substitute(value), { cwd, env });
-    } else if (
-      Array.isArray(value) &&
-      value.every((part) => typeof part === "string")
-    ) {
-      const [program = "", ...args] = value.map(substitute);
-      // As the CLI does on Windows, so `scripts/init` names the same file.
-      const path =
-        process.platform === "win32" ? program.replaceAll("/", "\\") : program;
-      result = exec(path, args, { cwd, env, output: "stream" });
-    } else {
+    const result = runOnHost(value, variables, env);
+    if (result === undefined) {
       throw new Error(`${what} must be a string or a list of strings`);
     }
     if (!result.ok) {
@@ -840,6 +862,176 @@ function refuseCommas(path: string, advice: string): void {
   }
 }
 
+/** weka writes the workspaceFolder of a Compose config into a git file, where variables aren't expanded. */
+function refuseFolderVariables(
+  devcontainer: Readonly<Record<string, unknown>>,
+): void {
+  const folder = devcontainer["workspaceFolder"];
+  if (typeof folder !== "string" || !folder.includes("${")) return;
+  throw new Error(
+    `the devcontainer section's workspaceFolder can't use variables (${folder}): weka writes it into a git file, where they aren't expanded`,
+  );
+}
+
+/** The folders that are mounted in the container. Throws when Docker can't mount one. */
+function mountedFolders(
+  worktree: string,
+  repo: string,
+): { gitCommonDir: string; gitDir: string; history: string } {
+  const gitCommonDir = gitPath(worktree, [
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  const gitDir = gitPath(worktree, ["--absolute-git-dir"]);
+  const history = historyFolder(repo);
+  refuseCommas(history, "Set WEKA_STATE_DIR to another folder.");
+  for (const path of [worktree, gitCommonDir, gitDir]) {
+    refuseCommas(path, "Move the worktree or the clone.");
+  }
+  return { gitCommonDir, gitDir, history };
+}
+
+function writeSchema(root: string): void {
+  try {
+    installSchema(root);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`can't write ${LOCAL_SCHEMA_PATH}: ${reason}`, {
+      cause: error,
+    });
+  }
+}
+
+/** Reserves a host port for each of `containerPorts`, and warns about those that moved. */
+async function mapPorts(
+  key: WorktreeKey,
+  containerPorts: Readonly<Record<string, number>>,
+  running: boolean,
+  warn: (text: string) => void,
+): Promise<Record<string, PortMapping>> {
+  const held = heldPorts(key);
+  const hostPorts = await reservePorts(key, containerPorts, {
+    recheckHeld: !running,
+  });
+  const ports: Record<string, PortMapping> = {};
+  for (const [name, port] of Object.entries(containerPorts)) {
+    const host = hostPorts[name]!;
+    ports[name] = { container: port, host };
+    // A warning, so it is shown even when a later step fails: the move is already saved.
+    const before = held[name];
+    if (before !== undefined && before !== host) {
+      warn(`${name}: ${before} is in use, now ${host}`);
+    }
+  }
+  return ports;
+}
+
+/** Builds or pulls the images, and returns the weka.config label for a container made from them and `generated`. */
+function prepareLabel(
+  generated: Generated,
+  declared: readonly DeclaredVariable[],
+  images: Images,
+): string {
+  const { composeFiles, worktree, env } = images;
+  const contents = buildImages(images);
+  const resolved =
+    composeFiles === undefined
+      ? ""
+      : composeConfig(composeFiles, join(worktree, DEVCONTAINER_DIR), env).text;
+  return `${configHash([
+    renderDevcontainer(generated),
+    generated.composeOverride ?? "",
+    resolved,
+    containerHostValues(declared),
+  ])}.${configHash(contents)}`;
+}
+
+/** Asks whether to recreate a running container. After a no, returns what to say about the one that stays. */
+async function askToRecreate(
+  context: Context,
+  entry: Entry,
+  current: Current,
+  given: { reason: string; label: string; compose: boolean },
+): Promise<string | undefined> {
+  const effect = given.compose
+    ? "Everything running in it will stop, and Compose recreates the other services whose configuration or image changed."
+    : "Everything running in it will stop.";
+  const question = `Recreate the dev container for ${entry.label} because ${given.reason}? ${effect}`;
+  if (await askYesNo(context, "", question)) return undefined;
+
+  const what = `the dev container for ${entry.label}`;
+  const now = decideUp({ ...current, unfinished: false }, given.label, false);
+  if (now.action === "recreate") {
+    return `${what} is out of date, and was left running`;
+  }
+  return current.unfinished
+    ? `${what} may be only partly set up, and was left running`
+    : `${what} wasn't rebuilt, and was left running`;
+}
+
+/** Removes the container that a new one replaces. */
+function removeReplaced(
+  { own, all }: ReturnType<typeof worktreeContainers>,
+  worktree: string,
+  compose: boolean,
+): void {
+  // Only weka's own container: `compose up` then recreates just the other
+  // services that changed, which keeps their anonymous volumes.
+  // Not --remove-existing-container: the CLI finds containers by folder path,
+  // so it misses one whose worktree has moved.
+  const removed = new Set(own.map((c) => c.id));
+  removeContainers([...removed], worktree);
+  if (compose) return;
+  // A config that no longer uses Compose leaves the old services behind.
+  // Stopped, not removed, so their data is kept.
+  const left = all.filter((c) => c.running && !removed.has(c.id));
+  if (left.length > 0) {
+    stopContainers(
+      left.map((c) => c.id),
+      worktree,
+    );
+  }
+}
+
+/** Runs `start` for a new container. The file `marker` exists until it succeeds. */
+function startNew(marker: string, start: () => string): string {
+  writeFileSync(marker, "");
+  let output: string;
+  try {
+    output = start();
+  } catch (error) {
+    if (error instanceof Error) {
+      error.message +=
+        "\nThe container may be only partly set up. Fix the problem and run 'weka up' again, which starts it afresh.";
+    }
+    throw error;
+  }
+  rmSync(marker, { force: true });
+  return output;
+}
+
+/** What `weka up` prints when it is done. */
+function upSummary(
+  { label }: Entry,
+  decision: UpAction,
+  ports: Readonly<Record<string, PortMapping>>,
+): string {
+  const summary = {
+    create: `Created the dev container for ${label}.`,
+    start: `Started the dev container for ${label}.`,
+    none: `The dev container for ${label} is already running.`,
+    recreate:
+      decision.action === "recreate"
+        ? `Recreated the dev container for ${label} because ${decision.reason}.`
+        : "",
+  }[decision.action];
+  const lines = Object.entries(ports).map(
+    ([name, { host, container }]) =>
+      `  ${name}: localhost:${host} -> ${container}\n`,
+  );
+  return `${summary}\n${lines.join("")}`;
+}
+
 export async function up(
   parsed: Parsed,
   context: Context,
@@ -857,27 +1049,9 @@ export async function up(
     );
   }
   const userComposeFiles = composeFilesOf(devcontainer);
-  const workspaceFolder = devcontainer["workspaceFolder"];
-  if (
-    userComposeFiles !== undefined &&
-    typeof workspaceFolder === "string" &&
-    workspaceFolder.includes("${")
-  ) {
-    throw new Error(
-      `the devcontainer section's workspaceFolder can't use variables (${workspaceFolder}): weka writes it into a git file, where they aren't expanded`,
-    );
-  }
-
-  const gitCommonDir = gitPath(worktree, [
-    "--path-format=absolute",
-    "--git-common-dir",
-  ]);
-  const gitDir = gitPath(worktree, ["--absolute-git-dir"]);
-  const history = historyFolder(key.repo);
-  refuseCommas(history, "Set WEKA_STATE_DIR to another folder.");
-  for (const path of [worktree, gitCommonDir, gitDir]) {
-    refuseCommas(path, "Move the worktree or the clone.");
-  }
+  const compose = userComposeFiles !== undefined;
+  if (compose) refuseFolderVariables(devcontainer);
+  const { gitCommonDir, gitDir, history } = mountedFolders(worktree, key.repo);
 
   requireTools(["docker"]);
   refuseTrackedFiles(worktree);
@@ -890,38 +1064,22 @@ export async function up(
   const env = { ...projectEnv(project), ...sessionHostEnv(declared) };
   const variables = { localWorkspaceFolder: worktree, env };
   initialize(devcontainer["initializeCommand"], variables, env);
-  try {
-    installSchema(root);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`can't write ${LOCAL_SCHEMA_PATH}: ${reason}`, {
-      cause: error,
-    });
-  }
+  writeSchema(root);
 
-  const { own, all } = worktreeContainers(key, worktree);
-  const container = own[0];
+  const containers = worktreeContainers(key, worktree);
+  const container = containers.own[0];
   let podman: PodmanOptions | undefined;
   if (userComposeFiles !== undefined) {
     const model = refuseComposePorts(worktree, userComposeFiles, env);
     podman = podmanOptions(model, devcontainer, worktree);
   }
 
-  const containerPorts = config.ports ?? {};
-  const held = heldPorts(key);
-  const hostPorts = await reservePorts(key, containerPorts, {
-    recheckHeld: container?.running !== true,
-  });
-  const ports: Record<string, PortMapping> = {};
-  for (const [name, port] of Object.entries(containerPorts)) {
-    const host = hostPorts[name]!;
-    ports[name] = { container: port, host };
-    // A warning, so it is shown even when a later step fails: the move is already saved.
-    const before = held[name];
-    if (before !== undefined && before !== host) {
-      warn(`${name}: ${before} is in use, now ${host}`);
-    }
-  }
+  const ports = await mapPorts(
+    key,
+    config.ports ?? {},
+    container?.running === true,
+    warn,
+  );
 
   const harnesses = resolveHarnesses(config.harnesses);
   const hosts = allowedHosts(config.network, devcontainer);
@@ -951,33 +1109,22 @@ export async function up(
   });
   writeGenerated(worktree, generated);
 
-  const composeFiles =
-    userComposeFiles === undefined
-      ? undefined
-      : [...userComposeFiles, COMPOSE_OVERRIDE_FILE];
-  const images = buildImages({
+  const label = prepareLabel(generated, declared, {
     worktree,
     devcontainer,
-    composeFiles,
+    composeFiles: userComposeFiles && [
+      ...userComposeFiles,
+      COMPOSE_OVERRIDE_FILE,
+    ],
     imageName: project,
     rebuild,
     env,
     variables,
     warn,
   });
-  const resolved =
-    composeFiles === undefined
-      ? ""
-      : composeConfig(composeFiles, join(worktree, DEVCONTAINER_DIR), env).text;
-  const label = `${configHash([
-    renderDevcontainer(generated),
-    generated.composeOverride ?? "",
-    resolved,
-    containerHostValues(declared),
-  ])}.${configHash(images)}`;
 
   const setupMarker = join(gitDir, SETUP_MARKER);
-  const current =
+  const current: Current | undefined =
     container === undefined
       ? undefined
       : {
@@ -996,73 +1143,32 @@ export async function up(
     }),
   );
 
-  if (decision.action === "recreate" && all.some((c) => c.running)) {
-    const effect =
-      userComposeFiles === undefined
-        ? "Everything running in it will stop."
-        : "Everything running in it will stop, and Compose recreates the other services whose configuration or image changed.";
-    const question = `Recreate the dev container for ${entry.label} because ${decision.reason}? ${effect}`;
-    if (
-      !parsed.flags.includes("--yes") &&
-      !(await askYesNo(context, "", question))
-    ) {
-      const outOfDate =
-        decideUp({ ...current!, unfinished: false }, label, false).action ===
-        "recreate";
-      warn(
-        !outOfDate && current?.unfinished
-          ? `the dev container for ${entry.label} may be only partly set up, and was left running`
-          : outOfDate
-            ? `the dev container for ${entry.label} is out of date, and was left running`
-            : `the dev container for ${entry.label} wasn't rebuilt, and was left running`,
-      );
-      return "";
-    }
-  }
-
   if (decision.action === "recreate") {
-    // Only weka's own container: `compose up` then recreates just the other
-    // services that changed, which keeps their anonymous volumes.
-    // Not --remove-existing-container: the CLI finds containers by folder path,
-    // so it misses one whose worktree has moved.
-    removeContainers(
-      own.map((c) => c.id),
-      worktree,
-    );
-    // A config that no longer uses Compose leaves the old services behind.
-    // Stopped, not removed, so their data is kept.
-    const removed = new Set(own.map((c) => c.id));
-    const left = all.filter((c) => c.running && !removed.has(c.id));
-    if (userComposeFiles === undefined && left.length > 0) {
-      stopContainers(
-        left.map((c) => c.id),
-        worktree,
-      );
+    const running = containers.all.some((c) => c.running);
+    if (running && !parsed.flags.includes("--yes")) {
+      const { reason } = decision;
+      const given = { reason, label, compose };
+      const kept = await askToRecreate(context, entry, current!, given);
+      if (kept !== undefined) {
+        warn(kept);
+        return "";
+      }
     }
+    removeReplaced(containers, worktree, compose);
   }
-  const compose = userComposeFiles !== undefined;
   createHarnessVolume(key.repo, worktree);
   createHistoryFolder(history);
-  const makes = decision.action === "create" || decision.action === "recreate";
-  if (makes) writeFileSync(setupMarker, "");
   const github = githubHostEnv(devcontainer, declared, worktree);
-  let output: string;
-  try {
-    output = startContainer(
+  const start = (): string =>
+    startContainer(
       worktree,
       { ...env, ...github },
       remoteEnvOptions(declared, "setup"),
       { hosts, compose },
       warn,
     );
-  } catch (error) {
-    if (makes && error instanceof Error) {
-      error.message +=
-        "\nThe container may be only partly set up. Fix the problem and run 'weka up' again, which starts it afresh.";
-    }
-    throw error;
-  }
-  if (makes) rmSync(setupMarker, { force: true });
+  const makes = decision.action === "create" || decision.action === "recreate";
+  const output = makes ? startNew(setupMarker, start) : start();
   const folder = String(generated.devcontainer["workspaceFolder"]);
   setUpContainer(target, output, {
     title,
@@ -1073,20 +1179,7 @@ export async function up(
     warn,
   });
 
-  const summary = {
-    create: `Created the dev container for ${entry.label}.`,
-    start: `Started the dev container for ${entry.label}.`,
-    none: `The dev container for ${entry.label} is already running.`,
-    recreate:
-      decision.action === "recreate"
-        ? `Recreated the dev container for ${entry.label} because ${decision.reason}.`
-        : "",
-  }[decision.action];
-  const lines = [summary];
-  for (const [name, mapping] of Object.entries(ports)) {
-    lines.push(`  ${name}: localhost:${mapping.host} -> ${mapping.container}`);
-  }
-  return `${lines.join("\n")}\n`;
+  return upSummary(entry, decision, ports);
 }
 
 export async function upWorktree(

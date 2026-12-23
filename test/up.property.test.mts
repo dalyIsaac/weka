@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { decideUp } from "../src/container-commands.mts";
+import { decideUp, type UpAction } from "../src/container-commands.mts";
 import { generateDevcontainer } from "../src/devcontainer-config.mts";
 import { baseImages } from "../src/dockerfile.mts";
 import { run } from "../src/index.mts";
@@ -26,6 +26,37 @@ function drawLabel(tc: hegel.TestCase): string | undefined {
   return tc.draw(gs.booleans()) ? tc.draw(gs.text({ maxSize: 40 })) : undefined;
 }
 
+/** Why a container with the label `old` is recreated for `label`, a different one. */
+function expectedReason(old: string | undefined, label: string): string {
+  const [config, image] = label.split(".");
+  if (old === undefined || !/^[0-9a-f]{16}\.[0-9a-f]{16}$/.test(old)) {
+    return "the configuration changed";
+  }
+  const [oldConfig, oldImage] = old.split(".");
+  if (oldImage === image) return "the configuration changed";
+  return oldConfig === config
+    ? "the image changed"
+    : "the configuration and the image changed";
+}
+
+function expectedAction(
+  container: NonNullable<Parameters<typeof decideUp>[0]>,
+  label: string,
+  rebuild: boolean,
+): UpAction {
+  if (rebuild) return { action: "recreate", reason: "--rebuild was given" };
+  if (container.label !== label) {
+    return {
+      action: "recreate",
+      reason: expectedReason(container.label, label),
+    };
+  }
+  if (container.unfinished) {
+    return { action: "recreate", reason: "its setup didn't finish" };
+  }
+  return { action: container.running ? "none" : "start" };
+}
+
 describe("decideUp", () => {
   it("creates, recreates with the right reason, starts or does nothing", () => {
     hegel.test(
@@ -43,34 +74,10 @@ describe("decideUp", () => {
           running: tc.draw(gs.booleans()),
           unfinished: tc.draw(gs.booleans()),
         };
-        const decision = decideUp(container, label, rebuild);
-        if (rebuild) {
-          assert.deepEqual(decision, {
-            action: "recreate",
-            reason: "--rebuild was given",
-          });
-        } else if (container.label === label && container.unfinished) {
-          assert.deepEqual(decision, {
-            action: "recreate",
-            reason: "its setup didn't finish",
-          });
-        } else if (container.label === label) {
-          assert.deepEqual(decision, {
-            action: container.running ? "none" : "start",
-          });
-        } else {
-          const [config, image] = label.split(".");
-          const old = /^[0-9a-f]{16}\.[0-9a-f]{16}$/.test(container.label ?? "")
-            ? container.label!.split(".")
-            : undefined;
-          const reason =
-            old === undefined || old[1] === image
-              ? "the configuration changed"
-              : old[0] === config
-                ? "the image changed"
-                : "the configuration and the image changed";
-          assert.deepEqual(decision, { action: "recreate", reason });
-        }
+        assert.deepEqual(
+          decideUp(container, label, rebuild),
+          expectedAction(container, label, rebuild),
+        );
       },
       { testCases: 300 },
     );
@@ -126,59 +133,79 @@ function drawLines(tc: hegel.TestCase, parts: readonly string[]): string {
   return text;
 }
 
+/** An image's name, or nothing. */
+function drawName(tc: hegel.TestCase): string | undefined {
+  return tc.draw(gs.booleans()) ? tc.draw(name) : undefined;
+}
+
+/** ARG lines before the first FROM, with the build args and the values that they give. */
+function drawArgs(tc: hegel.TestCase): {
+  lines: string[];
+  values: Map<string, string>;
+  buildArgs: Record<string, string>;
+} {
+  const lines: string[] = [];
+  const values = new Map<string, string>();
+  const buildArgs: Record<string, string> = {};
+  for (const arg of ["A", "B"]) {
+    if (!tc.draw(gs.booleans())) continue;
+    const fallback = drawName(tc);
+    const given = drawName(tc);
+    const quoted = tc.draw(gs.booleans()) ? `"${fallback}"` : fallback;
+    const text = fallback === undefined ? arg : `${arg}=${quoted}`;
+    lines.push(drawLines(tc, [drawCase(tc, "ARG"), text]));
+    if (given !== undefined) buildArgs[arg] = given;
+    const value = given ?? fallback;
+    if (value !== undefined) values.set(arg, value);
+  }
+  return { lines, values, buildArgs };
+}
+
+/**
+ * What a FROM line names, and the image that it pulls: undefined when a variable
+ * has no value, and empty when it pulls nothing.
+ */
+function drawReference(
+  tc: hegel.TestCase,
+  values: ReadonlyMap<string, string>,
+  stages: readonly string[],
+  tag: number,
+): { reference: string; image: string | undefined } {
+  const arg = tc.draw(gs.sampledFrom(["A", "B", "C"]));
+  const value = values.get(arg);
+  const literal = `${tc.draw(name)}:${tag}`;
+  const kind = tc.draw(
+    gs.sampledFrom(["literal", "braced", "plain", "default", "other"] as const),
+  );
+  switch (kind) {
+    case "literal":
+      return { reference: literal, image: literal };
+    case "braced":
+      return { reference: `\${${arg}}:1`, image: value && `${value}:1` };
+    case "plain":
+      return { reference: `$${arg}`, image: value };
+    case "default":
+      return { reference: `\${${arg}:-${literal}}`, image: value ?? literal };
+    case "other":
+      break;
+  }
+  const named = stages.length > 0 && tc.draw(gs.booleans());
+  const reference = named ? tc.draw(gs.sampledFrom([...stages])) : "scratch";
+  return { reference, image: "" };
+}
+
 describe("baseImages", () => {
   it("finds what the FROM lines pull, with ARG values and build args", () => {
     hegel.test(
       (tc) => {
-        const lines: string[] = [];
-        const values = new Map<string, string>();
-        const buildArgs: Record<string, string> = {};
-        for (const arg of ["A", "B"]) {
-          if (!tc.draw(gs.booleans())) continue;
-          const fallback = tc.draw(gs.booleans()) ? tc.draw(name) : undefined;
-          const given = tc.draw(gs.booleans()) ? tc.draw(name) : undefined;
-          const quoted = tc.draw(gs.booleans()) ? `"${fallback}"` : fallback;
-          lines.push(
-            drawLines(tc, [
-              drawCase(tc, "ARG"),
-              fallback === undefined ? arg : `${arg}=${quoted}`,
-            ]),
-          );
-          if (given !== undefined) buildArgs[arg] = given;
-          const value = given ?? fallback;
-          if (value !== undefined) values.set(arg, value);
-        }
+        const { lines, values, buildArgs } = drawArgs(tc);
         const images = new Set<string>();
         const unresolved = new Set<string>();
         const stages: string[] = [];
         const count = tc.draw(gs.integers({ minValue: 1, maxValue: 4 }));
         for (let i = 0; i < count; i++) {
-          const arg = tc.draw(gs.sampledFrom(["A", "B", "C"]));
-          const literal = `${tc.draw(name)}:${i % 2}`;
-          const kind = tc.draw(
-            gs.sampledFrom(["literal", "braced", "plain", "default", "other"]),
-          );
-          let reference = literal;
-          let image: string | undefined = literal;
-          if (kind === "braced" || kind === "plain") {
-            reference = kind === "braced" ? `\${${arg}}:1` : `$${arg}`;
-            const value = values.get(arg);
-            image =
-              value === undefined
-                ? undefined
-                : kind === "braced"
-                  ? `${value}:1`
-                  : value;
-          } else if (kind === "default") {
-            reference = `\${${arg}:-${literal}}`;
-            image = values.get(arg) ?? literal;
-          } else if (kind === "other") {
-            reference =
-              stages.length > 0 && tc.draw(gs.booleans())
-                ? tc.draw(gs.sampledFrom(stages))
-                : "scratch";
-            image = "";
-          }
+          const drawn = drawReference(tc, values, stages, i % 2);
+          const { reference, image } = drawn;
           if (image === undefined) unresolved.add(reference);
           else if (image !== "") images.add(image);
           const parts = [drawCase(tc, "FROM")];

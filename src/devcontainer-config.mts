@@ -309,6 +309,40 @@ function podmanLines(podman: PodmanOptions | undefined): string[] {
   ];
 }
 
+/** The Compose file that adds what weka needs to the user's `service`. */
+function overrideText(
+  input: GenerateInput,
+  service: string,
+  given: {
+    labels: Readonly<Record<string, string>>;
+    portSpecs: readonly string[];
+    workspaceFolder: string;
+  },
+): string {
+  const { labels, portSpecs, workspaceFolder } = given;
+  const volume = `${input.worktreePath}:${workspaceFolder}:cached`;
+  const harnessLines = volumeLines(input.harnessVolume);
+  const lines = [
+    `name: ${yamlString(composeProjectName(input.repo, input.worktree))}`,
+    "services:",
+    `  ${yamlString(service)}:`,
+    "    labels:",
+    ...Object.entries(labels).map(
+      ([key, value]) => `      ${yamlString(key)}: ${yamlString(value)}`,
+    ),
+    ...(portSpecs.length > 0 ? ["    ports:"] : []),
+    ...portSpecs.map((spec) => `      - ${yamlString(spec)}`),
+    ...capLines(input.limitNetwork),
+    "    volumes:",
+    // Compose reads `$` as the start of a variable, and `$$` as a `$`.
+    `      - ${yamlString(volume.replaceAll("$", "$$$$"))}`,
+    ...harnessLines.mount,
+    ...podmanLines(input.podman),
+    ...harnessLines.declaration,
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
 /**
  * Builds a worktree's `.devcontainer/devcontainer.json` from the `devcontainer`
  * section plus the fields weka owns. A section that sets something weka owns
@@ -419,29 +453,11 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     ]);
     // The workspace is mounted by the Compose service, so only the folder is set.
     result["workspaceFolder"] = workspaceFolder;
-    const lines = [
-      `name: ${yamlString(composeProjectName(input.repo, input.worktree))}`,
-      "services:",
-    ];
-    lines.push(`  ${yamlString(service)}:`);
-    lines.push("    labels:");
-    for (const [key, value] of Object.entries(labels)) {
-      lines.push(`      ${yamlString(key)}: ${yamlString(value)}`);
-    }
-    if (portSpecs.length > 0) {
-      lines.push("    ports:");
-      for (const spec of portSpecs) lines.push(`      - ${yamlString(spec)}`);
-    }
-    lines.push(...capLines(input.limitNetwork));
-    lines.push("    volumes:");
-    const volume = `${input.worktreePath}:${workspaceFolder}:cached`;
-    // Compose reads `$` as the start of a variable, and `$$` as a `$`.
-    lines.push(`      - ${yamlString(volume.replaceAll("$", "$$$$"))}`);
-    const harnessLines = volumeLines(input.harnessVolume);
-    lines.push(...harnessLines.mount);
-    lines.push(...podmanLines(input.podman));
-    lines.push(...harnessLines.declaration);
-    composeOverride = `${lines.join("\n")}\n`;
+    composeOverride = overrideText(input, service, {
+      labels,
+      portSpecs,
+      workspaceFolder,
+    });
   } else {
     // Only a string or a list of strings is a Compose file reference.
     delete result["dockerComposeFile"];

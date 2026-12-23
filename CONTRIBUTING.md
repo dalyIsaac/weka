@@ -40,6 +40,7 @@ To go back to the installed Weka, open a new shell.
 
 Weka has a dev container of its own, set up by `weka.json` and `.devcontainer/`.
 It has Node.js 24 and its own Docker engine, so every test runs in it, including the [real-container tests](#dev-container-tests).
+It also has Claude Code, so `weka claude my-branch` works, and GitHub CLI, which uses [your GitHub login](docs/github.md).
 
 You need Docker on your machine.
 [Set up your local Weka](#run-your-local-weka), then create a worktree and open a shell in its dev container:

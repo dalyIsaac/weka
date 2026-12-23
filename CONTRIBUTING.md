@@ -59,6 +59,8 @@ After you change `package-lock.json` while it is running, run `npm ci` in it you
 `node_modules` is a volume, so the container's packages stay apart from your machine's.
 `weka rm` deletes it, together with the images and containers of the inner Docker engine.
 The container is privileged, which running a Docker engine inside it requires.
+It can connect to any host, because `weka.json` turns the [network allowlist](docs/network.md) off.
+Code in a privileged container could turn the allowlist off itself.
 
 ## Development
 

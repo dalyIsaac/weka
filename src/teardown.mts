@@ -1,4 +1,4 @@
-import { claimOf, otherClaimant, readClaims } from "./claims.mts";
+import { claimOf, otherClaimant, readClaims, type Claim } from "./claims.mts";
 import {
   anonymousVolumes,
   composeProjectOf,
@@ -115,6 +115,34 @@ export function hasMore(
   return ids(now ?? NOTHING).some((id) => !known.has(id));
 }
 
+/** Another worktree that has used one of the names in `own`, or undefined. */
+function sharerOf(
+  claims: readonly Claim[],
+  path: string,
+  own: Claim | undefined,
+): Claim | undefined {
+  for (const name of own?.names ?? []) {
+    const other = otherClaimant(claims, path, name);
+    if (other !== undefined) return other;
+  }
+  return undefined;
+}
+
+/** Whether Docker has anything under `key`, a name that `own` doesn't have. */
+function hasUnclaimed(
+  key: WorktreeKey,
+  cwd: string,
+  own: Claim | undefined,
+): boolean {
+  try {
+    return ids(read(key, cwd)).length > 0;
+  } catch (error) {
+    // Without a claim, weka never made anything for a worktree git knows.
+    if (own === undefined || own.names.length > 0) throw error;
+    return false;
+  }
+}
+
 /**
  * Finds what Docker holds for a worktree, under every name the worktree has
  * had. Changes nothing, and never throws.
@@ -125,29 +153,21 @@ export function lookUp(primary: string, entry: Entry): Lookup {
   try {
     const claims = readClaims(primary);
     const own = claimOf(claims, entry.path);
-    for (const name of own?.names ?? []) {
-      const other = otherClaimant(claims, entry.path, name);
-      if (other !== undefined) {
-        return { status: "shared", path: other.path, names: [] };
-      }
+    const sharer = sharerOf(claims, entry.path, own);
+    if (sharer !== undefined) {
+      return { status: "shared", path: sharer.path, names };
     }
-    names = own?.names ?? [];
+    const claimed = own?.names ?? [];
+    names = claimed;
     const isOthers =
       otherClaimant(claims, entry.path, entry.slug) !== undefined ||
       slugClashes(entry, listEntries(primary)).length > 0;
-    if (!names.includes(entry.slug) && !isOthers) {
-      let found: Resources;
-      try {
-        found = read({ repo, worktree: entry.slug }, primary);
-      } catch (error) {
-        // Without a claim, weka never made anything for a worktree git knows.
-        if (own === undefined || names.length > 0) throw error;
-        found = NOTHING;
+    if (!claimed.includes(entry.slug) && !isOthers) {
+      if (hasUnclaimed({ repo, worktree: entry.slug }, primary, own)) {
+        return { status: "unclaimed", names };
       }
-      if (ids(found).length > 0) return { status: "unclaimed", names };
-      names = [...names, entry.slug];
+      names = [...claimed, entry.slug];
     }
-    const claimed = own?.names ?? [];
     return {
       status: "found",
       resources: merge(

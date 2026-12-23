@@ -538,6 +538,114 @@ async function askToRemove(
   };
 }
 
+/** What became of a worktree that `removeOne` was asked to remove. */
+type Removal =
+  /** It can no longer be removed, so nothing was changed. */
+  | { status: "refused"; problem: string }
+  /** Docker failed, so the worktree was kept. */
+  | { status: "failed"; error: string }
+  /** git kept the worktree. `gone` lists what Docker had already removed. */
+  | { status: "kept"; error: string; gone: string; warning: string }
+  /** The worktree is gone, but something after it failed. */
+  | { status: "partly"; error: string; warning: string }
+  | { status: "removed"; gone: string; warning: string };
+
+/**
+ * Removes a worktree and what Docker holds for it. Its containers and volumes
+ * go first, so everything that could stop the removal is checked before them.
+ */
+async function removeOne(
+  repo: Repo,
+  { entry, plan }: Removable,
+  options: RemovalOptions,
+): Promise<Removal> {
+  const latest = planAgain(repo, entry, options, plan);
+  if (latest.problem !== undefined) {
+    return { status: "refused", problem: latest.problem };
+  }
+  const repoPath = canonicalPath(repo.primary);
+  const docker = runPlan(latest, entry, repo.primary, options.force);
+  if (docker.error !== undefined) {
+    return { status: "failed", error: docker.error };
+  }
+  const gone = resourceLines(docker.removed, "  ", true);
+  const removed = removeEntry(repo.primary, entry, options);
+  const error = removed.error ?? "unknown error";
+  if (!removed.worktreeRemoved) {
+    return { status: "kept", error, gone, warning: docker.warning };
+  }
+  const warning =
+    docker.warning + (await release(repoPath, entry, latest.names));
+  return removed.ok
+    ? { status: "removed", gone, warning }
+    : { status: "partly", error, warning };
+}
+
+/** The worktree that `weka rm` was asked to remove, or why it can't be. */
+function entryToRemove(
+  repo: Repo,
+  input: string,
+  chosen: Entry | undefined,
+  options: RemovalOptions,
+): Entry | string {
+  // A managed worktree wins, even when its name matches the primary clone's.
+  const entry = resolveEntry(repo.primary, input, chosen);
+  if (entry === undefined) {
+    return primaryNamed(repo.primary, input) === undefined
+      ? `no worktree named ${input}`
+      : `${input} is the primary clone, which weka won't remove`;
+  }
+  if (isInside(repo.cwd, entry.path)) {
+    return `you're inside ${entry.label} (${entry.path}). cd out of it first, then run weka rm again.`;
+  }
+  const { allowed, reasons } = decideRemoval(
+    entryState(repo.primary, entry, repo.base),
+    options,
+  );
+  if (allowed) return entry;
+  return [
+    `${entry.label} has ${reasons.join(", ")}.`,
+    ...reasons.map((reason) => `  - ${reason}`),
+    "Pass --force to remove it anyway.",
+  ].join("\n");
+}
+
+/** What `weka rm` prints after `removeOne`. */
+function removalResult(
+  entry: Entry,
+  removal: Removal,
+  { deleteBranch }: RemovalOptions,
+  /** Lines for warnings that the user hasn't seen yet. */
+  unseen: string,
+): RunResult {
+  switch (removal.status) {
+    case "refused":
+      return fail(`weka rm: can't remove ${entry.label}: ${removal.problem}`);
+    case "failed":
+      return fail(`weka rm: ${entry.label}: ${removal.error}\n${KEPT}`);
+    case "kept": {
+      const { error, gone, warning } = removal;
+      const already =
+        gone === "" ? "" : `\nThese were already removed:\n${gone.trimEnd()}`;
+      return fail(`${unseen}${warning}weka rm: ${error}${already}`);
+    }
+    case "partly":
+      return fail(
+        `${unseen}${removal.warning}Removed worktree ${entry.path}, but ${removal.error}`,
+      );
+    case "removed":
+      break;
+  }
+  const branch =
+    entry.branch === undefined
+      ? ""
+      : `${deleteBranch ? "Deleted" : "Kept"} branch ${entry.branch}\n`;
+  return ok(
+    `Removed worktree ${entry.path}\n${removal.gone}${branch}`,
+    unseen + removal.warning,
+  );
+}
+
 export async function removeWorktreeCommand(
   parsed: Parsed,
   context: Context,
@@ -546,7 +654,6 @@ export async function removeWorktreeCommand(
     parsed,
     parsed.flags.includes("--delete-branch"),
   );
-  const { force } = options;
   const yes = parsed.flags.includes("--yes");
   const input = parsed.positionals[0];
   if (input === undefined) return fail("weka rm needs a branch or name");
@@ -554,36 +661,8 @@ export async function removeWorktreeCommand(
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
 
-    // A managed worktree wins, even when its name matches the primary clone's.
-    const entry = resolveEntry(repo.primary, input, parsed.worktree);
-    if (entry === undefined) {
-      if (primaryNamed(repo.primary, input) !== undefined) {
-        return fail(
-          `weka rm: ${input} is the primary clone, which weka won't remove`,
-        );
-      }
-      return fail(`weka rm: no worktree named ${input}`);
-    }
-
-    if (isInside(repo.cwd, entry.path)) {
-      return fail(
-        `weka rm: you're inside ${entry.label} (${entry.path}). cd out of it first, then run weka rm again.`,
-      );
-    }
-
-    const decision = decideRemoval(entryState(repo.primary, entry, repo.base), {
-      force,
-    });
-    if (!decision.allowed) {
-      const reasons = decision.reasons.map((reason) => `  - ${reason}`);
-      return fail(
-        [
-          `weka rm: ${entry.label} has ${decision.reasons.join(", ")}.`,
-          ...reasons,
-          "Pass --force to remove it anyway.",
-        ].join("\n"),
-      );
-    }
+    const entry = entryToRemove(repo, input, parsed.worktree, options);
+    if (typeof entry === "string") return fail(`weka rm: ${entry}`);
 
     let plan = planRemoval(repo.primary, entry, options);
     if (plan.problem !== undefined) {
@@ -601,42 +680,10 @@ export async function removeWorktreeCommand(
       plan = keepingImages(plan, options);
     }
 
-    const latest = planAgain(repo, entry, options, plan);
-    if (latest.problem !== undefined) {
-      return fail(`weka rm: can't remove ${entry.label}: ${latest.problem}`);
-    }
-
-    const repoPath = canonicalPath(repo.primary);
-    const docker = runPlan(latest, entry, repo.primary, force);
-    if (docker.error !== undefined) {
-      return fail(`weka rm: ${entry.label}: ${docker.error}\n${KEPT}`);
-    }
+    const removal = await removeOne(repo, { entry, plan }, options);
     // The question already showed the plan's warnings.
-    let warning = (yes ? warningLines(plan.warnings) : "") + docker.warning;
-    const gone = resourceLines(docker.removed, "  ", true);
-    const removed = removeEntry(repo.primary, entry, options);
-    if (removed.worktreeRemoved) {
-      warning += await release(repoPath, entry, latest.names);
-    }
-    if (!removed.ok && !removed.worktreeRemoved) {
-      const already =
-        gone === "" ? "" : `\nThese were already removed:\n${gone.trimEnd()}`;
-      return fail(
-        `${warning}weka rm: ${removed.error ?? "couldn't remove the worktree"}${already}`,
-      );
-    }
-    if (!removed.ok) {
-      return fail(
-        `${warning}Removed worktree ${entry.path}, but ${removed.error ?? "something was left undone"}`,
-      );
-    }
-    let stdout = `Removed worktree ${entry.path}\n${gone}`;
-    if (entry.branch !== undefined) {
-      stdout += options.deleteBranch
-        ? `Deleted branch ${entry.branch}\n`
-        : `Kept branch ${entry.branch}\n`;
-    }
-    return ok(stdout, warning);
+    const unseen = yes ? warningLines(plan.warnings) : "";
+    return removalResult(entry, removal, options, unseen);
   } catch (error) {
     return fail(`weka rm: ${errorMessage(error)}`);
   }
@@ -649,53 +696,146 @@ function keptBranch(entry: Entry, { deleteBranch }: RemovalOptions): string {
     : `  Kept branch ${entry.branch}\n`;
 }
 
+/** What `weka prune` does with each candidate. */
+interface Sorted {
+  removable: Removable[];
+  /** Those that can't be removed, even with `--force`. */
+  blocked: { entry: Entry; problem: string }[];
+  skipped: { entry: Entry; reasons: string[] }[];
+}
+
+function sortCandidates(
+  repo: Repo,
+  candidates: readonly PruneCandidate[],
+  options: RemovalOptions,
+): Sorted {
+  const sorted: Sorted = { removable: [], blocked: [], skipped: [] };
+  for (const { entry, reason, state } of candidates) {
+    if (isInside(repo.cwd, entry.path)) {
+      sorted.skipped.push({
+        entry,
+        reasons: ["it is the worktree you are in"],
+      });
+      continue;
+    }
+    const decision = decideRemoval(state, options);
+    if (!decision.allowed) {
+      sorted.skipped.push({ entry, reasons: decision.reasons });
+      continue;
+    }
+    const plan = planRemoval(repo.primary, entry, options);
+    if (plan.problem === undefined) {
+      sorted.removable.push({ entry, reason, plan });
+    } else {
+      sorted.blocked.push({ entry, problem: plan.problem });
+    }
+  }
+  return sorted;
+}
+
+function skippedLines(skipped: Sorted["skipped"]): string {
+  if (skipped.length === 0) return "";
+  const lines = skipped.map(
+    ({ entry, reasons }) =>
+      `  ${entry.label} (${entry.path}): ${reasons.join(", ")}\n`,
+  );
+  return `Skipped:\n${lines.join("")}Pass --force to remove skipped worktrees anyway.\n`;
+}
+
+/** What `weka prune` prints for one worktree after `removeOne`. */
+function pruneLines(
+  { entry, reason }: Removable,
+  removal: Removal,
+  options: RemovalOptions,
+): { stdout: string; stderr: string } {
+  switch (removal.status) {
+    case "refused":
+      return {
+        stdout: "",
+        stderr: `weka prune: can't remove ${entry.label}: ${removal.problem}\n`,
+      };
+    case "failed":
+      return {
+        stdout: "",
+        stderr: `weka prune: ${entry.label}: ${removal.error}\n${KEPT}\n`,
+      };
+    case "kept": {
+      const { error, gone, warning } = removal;
+      const already = gone === "" ? "" : `These were already removed:\n${gone}`;
+      return {
+        stdout: "",
+        stderr: `${warning}weka prune: couldn't remove ${entry.label}: ${error}\n${already}`,
+      };
+    }
+    case "partly":
+      return {
+        stdout: "",
+        stderr: `${removal.warning}weka prune: Removed worktree ${entry.path}, but ${removal.error}\n`,
+      };
+    case "removed":
+      break;
+  }
+  return {
+    stdout: `Removed ${entry.label} (${reason}): ${entry.path}\n${removal.gone}${keptBranch(entry, options)}`,
+    stderr: removal.warning,
+  };
+}
+
+/** Removes the worktrees one after another. One that fails doesn't stop the rest. */
+async function removeAll(
+  repo: Repo,
+  removable: readonly Removable[],
+  options: RemovalOptions,
+): Promise<{
+  stdout: string;
+  stderr: string;
+  /** How many worktrees are gone, including those where something else failed. */
+  pruned: number;
+  failures: number;
+}> {
+  const result = { stdout: "", stderr: "", pruned: 0, failures: 0 };
+  for (const item of removable) {
+    // One at a time: each release takes the registry's lock.
+    // oxlint-disable-next-line no-await-in-loop
+    const removal = await removeOne(repo, item, options);
+    const { stdout, stderr } = pruneLines(item, removal, options);
+    result.stdout += stdout;
+    result.stderr += stderr;
+    if (removal.status !== "removed") result.failures++;
+    if (removal.status === "removed" || removal.status === "partly") {
+      result.pruned++;
+    }
+  }
+  return result;
+}
+
+/** Fetches from origin, and returns a warning line when that fails, else nothing. */
+function fetchWarning(repo: Repo): string {
+  const fetched = fetchPrune(repo.primary);
+  return fetched.ok
+    ? ""
+    : `warning: couldn't fetch from origin, so branch state may be stale: ${fetched.stderr}\n`;
+}
+
 export async function pruneWorktrees(
   parsed: Parsed,
   context: Context,
 ): Promise<RunResult> {
-  const all = parsed.flags.includes("--all");
-  const atDefault = parsed.flags.includes("--at-default");
   const dryRun = parsed.flags.includes("--dry-run");
-  const yes = parsed.flags.includes("--yes");
   let options = removalOptions(parsed, true);
-  const { force } = options;
   try {
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
 
-    let stderr = "";
-    if (!dryRun) {
-      const fetched = fetchPrune(repo.primary);
-      if (!fetched.ok) {
-        stderr += `warning: couldn't fetch from origin, so branch state may be stale: ${fetched.stderr}\n`;
-      }
-    }
-
-    let removable: Removable[] = [];
-    const blocked: { entry: Entry; problem: string }[] = [];
-    const skipped: { entry: Entry; reasons: string[] }[] = [];
+    let stderr = dryRun ? "" : fetchWarning(repo);
     const candidates = pruneCandidates(repo.primary, {
-      all,
-      atDefault,
+      all: parsed.flags.includes("--all"),
+      atDefault: parsed.flags.includes("--at-default"),
       base: repo.base,
     });
-    for (const candidate of candidates) {
-      if (isInside(repo.cwd, candidate.entry.path)) {
-        skipped.push({
-          entry: candidate.entry,
-          reasons: ["it is the worktree you are in"],
-        });
-        continue;
-      }
-      const decision = decideRemoval(candidate.state, { force });
-      if (!decision.allowed) {
-        skipped.push({ entry: candidate.entry, reasons: decision.reasons });
-        continue;
-      }
-      const plan = planRemoval(repo.primary, candidate.entry, options);
-      if (plan.problem === undefined) removable.push({ ...candidate, plan });
-      else blocked.push({ entry: candidate.entry, problem: plan.problem });
-    }
+    const sorted = sortCandidates(repo, candidates, options);
+    const { blocked } = sorted;
+    let { removable } = sorted;
     const planWarnings = warningLines(
       removable.flatMap((c) => c.plan.warnings),
     );
@@ -705,15 +845,7 @@ export async function pruneWorktrees(
           `weka prune: can't remove ${entry.label}: ${problem}\n`,
       )
       .join("");
-
-    const skippedLines = skipped.map(
-      ({ entry, reasons }) =>
-        `  ${entry.label} (${entry.path}): ${reasons.join(", ")}`,
-    );
-    let skippedNote =
-      skipped.length === 0
-        ? ""
-        : `Skipped:\n${skippedLines.join("\n")}\nPass --force to remove skipped worktrees anyway.\n`;
+    let skippedNote = skippedLines(sorted.skipped);
 
     if (dryRun) {
       const wouldRemove =
@@ -727,14 +859,16 @@ export async function pruneWorktrees(
     }
 
     if (removable.length === 0) {
-      return {
-        exitCode: blocked.length > 0 ? 1 : 0,
-        stdout: `${blocked.length > 0 ? "" : "Nothing to prune.\n"}${skippedNote}`,
-        stderr: `${stderr}${blockedLines}`,
-      };
+      return blocked.length > 0
+        ? {
+            exitCode: 1,
+            stdout: skippedNote,
+            stderr: `${stderr}${blockedLines}`,
+          }
+        : ok(`Nothing to prune.\n${skippedNote}`, stderr);
     }
 
-    if (yes) {
+    if (parsed.flags.includes("--yes")) {
       stderr += `${blockedLines}${planWarnings}`;
     } else {
       const answers = await askToRemove(context, options, removable, {
@@ -754,44 +888,13 @@ export async function pruneWorktrees(
       skippedNote = "";
     }
 
-    let stdout = "";
-    let pruned = 0;
-    let failures = blocked.length;
-    const repoPath = canonicalPath(repo.primary);
-    for (const { entry, reason, plan } of removable) {
-      const latest = planAgain(repo, entry, options, plan);
-      if (latest.problem !== undefined) {
-        failures++;
-        stderr += `weka prune: can't remove ${entry.label}: ${latest.problem}\n`;
-        continue;
-      }
-      const docker = runPlan(latest, entry, repo.primary, force);
-      stderr += docker.warning;
-      if (docker.error !== undefined) {
-        failures++;
-        stderr += `weka prune: ${entry.label}: ${docker.error}\n${KEPT}\n`;
-        continue;
-      }
-      const gone = resourceLines(docker.removed, "  ", true);
-      const removed = removeEntry(repo.primary, entry, options);
-      if (removed.worktreeRemoved) {
-        pruned++;
-        // One at a time: each release takes the registry's lock.
-        // oxlint-disable-next-line no-await-in-loop
-        stderr += await release(repoPath, entry, latest.names);
-      }
-      if (removed.ok) {
-        stdout += `Removed ${entry.label} (${reason}): ${entry.path}\n${gone}${keptBranch(entry, options)}`;
-      } else {
-        failures++;
-        const error = removed.error ?? "unknown error";
-        stderr += removed.worktreeRemoved
-          ? `weka prune: Removed worktree ${entry.path}, but ${error}\n`
-          : `weka prune: couldn't remove ${entry.label}: ${error}\n${gone === "" ? "" : `These were already removed:\n${gone}`}`;
-      }
-    }
-    stdout += `Pruned ${pruned} of ${removable.length + blocked.length} worktrees.\n${skippedNote}`;
-    return { exitCode: failures > 0 ? 1 : 0, stdout, stderr };
+    const result = await removeAll(repo, removable, options);
+    const total = removable.length + blocked.length;
+    return {
+      exitCode: result.failures + blocked.length > 0 ? 1 : 0,
+      stdout: `${result.stdout}Pruned ${result.pruned} of ${total} worktrees.\n${skippedNote}`,
+      stderr: stderr + result.stderr,
+    };
   } catch (error) {
     return fail(`weka prune: ${errorMessage(error)}`);
   }

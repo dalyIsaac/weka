@@ -1,8 +1,23 @@
-# bash completion for weka.
+# bash completion for weka, and the function that "weka cd" needs.
 #
 # To install it, add this line to ~/.bashrc (on macOS, ~/.bash_profile):
 #
 #   eval "$(weka completion bash)"
+
+# Changes to the folder for "weka cd". Everything else goes to weka as it is.
+function weka {
+  local arg folder
+  if [ "${1-}" != cd ]; then
+    command weka "$@"
+    return
+  fi
+  for arg in "$@"; do
+    case $arg in -h | --help) command weka "$@"; return ;; esac
+  done
+  shift
+  folder=$(command weka __cd "$@") || return
+  builtin cd -- "$folder"
+}
 
 # Sets $reply to "$1" with a backslash before each character that is special in
 # bash. Not with printf %q: it writes $'...' for other letters, which breaks when
@@ -73,7 +88,7 @@ _weka() {
 
   COMPREPLY=()
   local output candidate reply
-  output=$(weka __complete "${words[@]:1}" 2>/dev/null)
+  output=$(command weka __complete "${words[@]:1}" 2>/dev/null)
   while IFS= read -r candidate; do
     if [ -z "$candidate" ]; then continue; fi
     candidate=${candidate:start}
@@ -98,6 +113,15 @@ _weka() {
     fi
     COMPREPLY+=("$candidate")
   done <<<"$output"
+  case ${words[1]-} in
+    cd | path)
+      # No file names, which wouldn't be worktrees. compopt needs bash 4. Before
+      # that, two choices that share nothing keep the word as it is.
+      if [ "${#COMPREPLY[@]}" -eq 0 ]; then
+        compopt +o default 2>/dev/null || COMPREPLY=('' ' ')
+      fi
+      ;;
+  esac
 }
 
 # "default" completes file names when weka has nothing to offer.

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 
-import { SHELLS } from "../../src/completion-scripts.mts";
+import { SHELLS, completionScript } from "../../src/completion-scripts.mts";
 import { COMMANDS } from "../../src/commands.mts";
 import { exec } from "../../src/exec.mts";
-import { powerShellScript } from "../../src/powershell.mts";
+import { SHELL_SETUP } from "../../src/folder-commands.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
 import {
   createRepoTemplate,
@@ -168,6 +168,17 @@ describe("weka __complete", () => {
     assert.deepEqual(nothing, ["new --name", "setup [<url> [<dir>]]"]);
   });
 
+  it("offers cd the other worktrees only, and path all of them", () => {
+    const all = ["detached one", "feature/one", HOSTILE].toSorted();
+    const inside = join(root, "wt", "feature-one", "src");
+    assert.deepEqual(completions(clone, "cd", ""), all);
+    assert.deepEqual(completions(inside, "path", ""), all);
+    assert.deepEqual(
+      completions(inside, "cd", ""),
+      all.filter((name) => name !== "feature/one"),
+    );
+  });
+
   it("stays silent with a broken or too new weka.json, and outside a repository", () => {
     const dir = makeTempDir();
     try {
@@ -242,6 +253,7 @@ describe("weka completion", () => {
         assert.match(result.stdout, /^# To install it,/m);
         assert.ok(result.stdout.includes(`weka completion ${name}`));
         assert.match(result.stdout, /weka __complete/);
+        assert.match(result.stdout, /weka __cd /);
         // Windows PowerShell reads other characters with a legacy code page.
         assert.doesNotMatch(result.stdout, /[^\n\x20-\x7e]/);
       }
@@ -345,7 +357,7 @@ complete -C 'weka rm host'
       const options = ["-NoProfile", "-NonInteractive"];
       if (skipWithout(t, program, [...options, "-Command", "exit 0"])) return;
       const setupScript = join(root, "weka-setup.ps1");
-      writeText(setupScript, powerShellScript().toString("utf8"));
+      writeText(setupScript, completionScript("powershell").toString("utf8"));
       const output = runShell(
         program,
         [...options, "-ExecutionPolicy", "Bypass", "-File"],
@@ -375,9 +387,16 @@ $LASTEXITCODE
 Try-Complete 'weka new x --from local'
 Try-Complete 'weka new x --from=local'
 Try-Complete 'weka rm host'
+# README.md is in this folder, but isn't a worktree.
+@((TabExpansion2 'weka up READ' 12).CompletionMatches).Count
+Try-Complete 'weka cd READ'
+Try-Complete "weka cd 'READ"
+Try-Complete 'weka path READ'
+(Try-Complete 'weka path x ') + '.'
 # The function runs weka.cmd when it comes first on PATH.
 $env:PATH = '${cmdBin.replaceAll("'", "''")}' + [IO.Path]::PathSeparator + $env:PATH
 @((TabExpansion2 'weka rm host' 12).CompletionMatches).Count
+Try-Complete 'weka cd host'
 `,
       );
       const quoted = `'${HOSTILE.replaceAll("'", "''")}'`;
@@ -397,8 +416,164 @@ $env:PATH = '${cmdBin.replaceAll("'", "''")}' + [IO.Path]::PathSeparator + $env:
         "weka new x --from local/only",
         "weka new x --from=local/only",
         `weka rm ${quoted}`,
+        "1",
+        "weka cd READ",
+        "weka cd 'READ'",
+        "weka path READ",
+        "weka path x  .",
         process.platform === "win32" ? "0" : "1",
+        `weka cd ${quoted}`,
       ]);
+    });
+  }
+});
+
+const real = (path: string): string => realpathSync.native(path);
+
+/** Goes through the folders in `expected`, below. bash, zsh and fish all read it. */
+const steps = (hostile: string, status: string): string => `weka cd odd; pwd
+weka cd '${hostile}'; pwd
+weka cd nope 2>/dev/null && echo wrong; pwd
+weka cd --help | grep -q '^Usage: weka cd' || echo wrong; pwd
+weka cd 1.10; pwd
+weka cd; pwd
+weka path nope 2>/dev/null; echo ${status}
+`;
+
+describe("weka path and weka cd", () => {
+  /** A folder with what shells split, expand or escape, and a letter outside ASCII. */
+  const ODD = "it's $(touch pwned) \u00fc";
+  let expected: string[];
+
+  before(() => {
+    const odd = join(root, "wt", ODD);
+    git(clone, ["worktree", "add", "-q", "-b", "odd", odd]);
+    git(clone, ["worktree", "add", "-q", "-b", "1.10", join(root, "wt", "v")]);
+    // Where each step of the scripts below ends up.
+    expected = [
+      odd,
+      join(root, "wt", "h"),
+      join(root, "wt", "h"),
+      join(root, "wt", "h"),
+      join(root, "wt", "v"),
+      clone,
+    ].map(real);
+  });
+
+  it("prints only the folder, from anywhere in the repository", () => {
+    const inside = join(root, "wt", "feature-one", "src");
+    for (const [args, folder] of [
+      [["odd"], join(root, "wt", ODD)],
+      [[ODD], join(root, "wt", ODD)],
+      [["feature/one"], join(root, "wt", "feature-one")],
+      [["main"], clone],
+      [[], clone],
+    ] as const) {
+      const result = runCli(inside, ["path", ...args]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      assert.match(result.stdout, /^[^\n]+\n$/);
+      assert.equal(real(result.stdout.slice(0, -1)), real(folder));
+    }
+  });
+
+  it("works with a broken weka.json", () => {
+    const dir = join(root, "wt", "feature-one", "broken");
+    writeText(join(dir, "weka.json"), "{ nope");
+    assert.equal(runCli(dir, ["path"]).status, 0);
+    assert.equal(runCli(dir, ["ls"]).status, 1);
+    removeDir(dir);
+  });
+
+  it("fails for an unknown name, a deleted folder and outside a repository", () => {
+    const gone = join(root, "wt", "gone");
+    git(clone, ["worktree", "add", "-q", "-b", "gone", gone]);
+    removeDir(gone);
+    const outside = makeTempDir();
+    try {
+      for (const command of ["path", "__cd"]) {
+        const name = command === "path" ? "path" : "cd";
+        for (const [cwd, args, problem] of [
+          [clone, ["nope"], "no worktree named nope\n"],
+          [clone, ["gone"], "doesn't exist\n"],
+          [clone, ["a", "b"], "unexpected argument 'b'"],
+          [outside, [], "not inside a git repository\n"],
+        ] as const) {
+          const result = runCli(cwd, [command, ...args]);
+          assert.equal(result.status, 1);
+          assert.equal(result.stdout, "");
+          assert.ok(result.stderr.startsWith(`weka ${name}: `), result.stderr);
+          assert.ok(result.stderr.includes(problem), result.stderr);
+        }
+      }
+    } finally {
+      removeDir(outside);
+      git(clone, ["worktree", "prune"]);
+    }
+  });
+
+  it("says how to load the function without it, as the scripts do", () => {
+    const result = runCli(clone, ["cd", "odd"]);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    for (const [shell, file, line] of SHELL_SETUP) {
+      assert.ok(result.stderr.includes(`${shell}, in ${file}:\n    ${line}\n`));
+      const script = runCli(clone, ["completion", shell.toLowerCase()]).stdout;
+      assert.ok(script.includes(`#   ${line}\n`), shell);
+    }
+  });
+
+  for (const [shell, options, load] of [
+    ["bash", ["--noprofile", "--norc"], 'eval "$(weka completion bash)"'],
+    [
+      "zsh",
+      ["-f"],
+      'autoload -Uz compinit && compinit -D -u\neval "$(weka completion zsh)"',
+    ],
+    ["fish", ["--no-config"], "weka completion fish | source"],
+  ] as const) {
+    it(`changes the folder in the ${shell} on this machine`, (t) => {
+      if (process.platform === "win32") {
+        t.skip(`test/shells covers ${shell}`);
+        return;
+      }
+      if (skipWithout(t, shell, ["--version"])) return;
+      const [quote, status] =
+        shell === "fish" ? ["\\'", "$status"] : ["'\\''", "$?"];
+      const script = `${load}\n${steps(HOSTILE.replaceAll("'", quote), status)}`;
+      const output = runShell(shell, options, `.${shell}`, script);
+      const lines = output.split("\n");
+      assert.equal(lines.pop(), "1");
+      assert.deepEqual(lines.map(real), expected);
+    });
+  }
+
+  for (const program of ["powershell", "pwsh"]) {
+    it(`changes the folder in the ${program} on this machine`, (t) => {
+      const options = ["-NoProfile", "-NonInteractive"];
+      if (skipWithout(t, program, [...options, "-Command", "exit 0"])) return;
+      const output = runShell(
+        program,
+        [...options, "-ExecutionPolicy", "Bypass", "-File"],
+        ".ps1",
+        // In base64, because Windows PowerShell prints with a legacy code page.
+        `weka completion powershell | Out-String | Invoke-Expression
+function Show-Folder { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Get-Location).ProviderPath)) }
+weka cd odd; Show-Folder
+weka cd '${HOSTILE.replaceAll("'", "''")}'; Show-Folder
+weka cd nope 2>$null; Show-Folder
+if ("$(weka cd --help)" -notmatch '^Usage: weka cd') { 'wrong' }; Show-Folder
+weka cd 1.10; Show-Folder
+weka cd; Show-Folder
+exit 0
+`,
+      );
+      assert.deepEqual(
+        output
+          .split("\n")
+          .map((line) => real(Buffer.from(line, "base64").toString("utf8"))),
+        expected,
+      );
     });
   }
 });

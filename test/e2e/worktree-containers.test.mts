@@ -179,7 +179,7 @@ describe("weka new with a dev container", () => {
     assert.match(result.stdout, /^Created worktree .*\n {2}Branch feat\/one/);
     assert.match(
       result.stdout,
-      /Created the dev container for feat\/one\.\n {2}web: localhost:\d+ -> 3000\n\nNext:\n {2}weka shell feat\/one +Open/,
+      /Created the dev container for feat\/one\.\n {2}web: localhost:\d+ -> 3000\n\nNext:\n {2}weka cd feat\/one +Go to its folder\n {2}weka shell feat\/one +Open/,
     );
     assert.match(result.stdout, /\n {2}weka exec feat\/one -- <command> /);
     // A name that a shell would read differently: its folder name is listed.

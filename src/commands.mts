@@ -17,6 +17,7 @@ import {
   upWorktree,
 } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
+import { cdCommand, pathCommand } from "./folder-commands.mts";
 import { logo } from "./logo.mts";
 import { askForMissing, type Prompter } from "./missing.mts";
 import { installSchema } from "./schema.mts";
@@ -54,6 +55,8 @@ export interface Context {
   confirm?: (question: string, fallback?: boolean) => boolean;
   /** Whether a person can answer, so that optional questions are worth asking. */
   interactive?: boolean;
+  /** Whether weka's shell function runs the command, and changes to the folder that `weka cd` prints. */
+  shellFunction?: boolean;
   /** Whether stdin and stdout are both terminals, so that weka can show prompts. */
   terminal?: boolean;
   /** Asks for arguments that were left out. Defaults to prompts in the terminal. */
@@ -96,6 +99,10 @@ export interface Command {
    * `<branch or name>` gets every worktree, and anything else gets nothing.
    */
   candidates?: "branches" | "other-worktrees" | readonly string[];
+  /** What the command uses without a `<branch or name>`, so that weka never asks for one. By default, the current worktree. */
+  defaultsTo?: string;
+  /** Whether the command works without a valid weka.json, and never updates the primary clone. */
+  standalone?: boolean;
   handler: (parsed: Parsed, context: Context) => RunResult | Promise<RunResult>;
 }
 
@@ -105,7 +112,7 @@ const INSTALL_DIR = fileURLToPath(new URL("..", import.meta.url)).replace(
   "",
 );
 
-/** An optional argument: the command defaults to the current worktree. */
+/** An optional argument: the command defaults to the current worktree, or to its `defaultsTo`. */
 const BRANCH = "[<branch or name>]";
 /** A required argument, for commands with no default. */
 const REQUIRED_BRANCH = "<branch or name>";
@@ -120,6 +127,8 @@ export const COMMANDS: readonly Command[] = [
     flags: {},
     passthrough: false,
     refreshesSchema: false,
+    // It creates weka.json.
+    standalone: true,
     handler: (_parsed, context) => init(context),
   },
   {
@@ -278,6 +287,33 @@ export const COMMANDS: readonly Command[] = [
     handler: lsWorktrees,
   },
   {
+    name: "cd",
+    aliases: [],
+    args: BRANCH,
+    summary: "Change to a worktree's folder",
+    maxPositionals: 1,
+    flags: {},
+    passthrough: false,
+    refreshesSchema: false,
+    candidates: "other-worktrees",
+    defaultsTo: "the primary clone",
+    standalone: true,
+    handler: cdCommand,
+  },
+  {
+    name: "path",
+    aliases: [],
+    args: BRANCH,
+    summary: "Print a worktree's folder",
+    maxPositionals: 1,
+    flags: {},
+    passthrough: false,
+    refreshesSchema: false,
+    defaultsTo: "the primary clone",
+    standalone: true,
+    handler: pathCommand,
+  },
+  {
     name: "about",
     aliases: [],
     args: "[--laser]",
@@ -286,6 +322,7 @@ export const COMMANDS: readonly Command[] = [
     flags: { "--laser": "Give the weka laser eyes" },
     passthrough: false,
     refreshesSchema: false,
+    standalone: true,
     handler: (parsed, context) => ({
       exitCode: 0,
       stdout: `${logo(context.color, parsed.flags.includes("--laser"))}\nweka ${context.version}\nInstalled in ${INSTALL_DIR}\n`,
@@ -302,18 +339,22 @@ export const COMMANDS: readonly Command[] = [
     flags: {},
     passthrough: false,
     refreshesSchema: false,
+    // It reads weka.json after cloning.
+    standalone: true,
     handler: setup,
   },
   {
     name: "completion",
     aliases: [],
     args: `<${SHELLS.join("|")}>`,
-    summary: "Print a script that adds tab completion to your shell",
+    summary:
+      "Print a script that adds tab completion and weka cd to your shell",
     maxPositionals: 1,
     flags: {},
     passthrough: false,
     refreshesSchema: false,
     candidates: SHELLS,
+    standalone: true,
     handler: completionCommand,
   },
 ];
@@ -359,11 +400,14 @@ function commandHelp(command: Command): string {
     sections.push(`Aliases: ${command.aliases.join(", ")}`);
   }
   if (command.args.includes("<branch or name>")) {
+    const noTerminal = " Without a terminal, weka fails instead of asking.";
     const defaults = command.args.includes("[<branch or name>]")
-      ? " Defaults to the current worktree. Outside a worktree, weka asks for it."
-      : " When it is left out, weka asks for it.";
+      ? command.defaultsTo === undefined
+        ? ` Defaults to the current worktree. Outside a worktree, weka asks for it.${noTerminal}`
+        : ` Defaults to ${command.defaultsTo}.`
+      : ` When it is left out, weka asks for it.${noTerminal}`;
     sections.push(
-      `Arguments:\n  <branch or name>  A branch or worktree name.${defaults} Without a terminal, weka fails instead of asking.`,
+      `Arguments:\n  <branch or name>  A branch or worktree name.${defaults}`,
     );
   }
   if (command.name === "setup") {
@@ -487,14 +531,8 @@ export async function runCommand(
     );
   }
 
-  // init creates weka.json, setup reads it after cloning, and about and completion need none, so none of them has anything to check yet.
-  const standalone =
-    command.name === "init" ||
-    command.name === "setup" ||
-    command.name === "about" ||
-    command.name === "completion";
   let updateWarnings: string[] = [];
-  if (!standalone) {
+  if (command.standalone !== true) {
     const loaded = loadConfig(context.cwd, context.version);
     const problem = configProblem(loaded, context.version);
     if (problem !== undefined) return failure(problem);

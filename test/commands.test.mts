@@ -40,6 +40,8 @@ const EXPECTED: Expected[] = [
   { name: "rm", aliases: ["remove"], args: REQUIRED_BRANCH },
   { name: "prune", args: "" },
   { name: "ls", aliases: ["list"], args: "" },
+  { name: "cd", args: BRANCH },
+  { name: "path", args: BRANCH },
   { name: "about", args: "[--laser]" },
   { name: "setup", args: "[<url> [<dir>]]" },
   { name: "completion", args: "<bash|zsh|fish|powershell>" },

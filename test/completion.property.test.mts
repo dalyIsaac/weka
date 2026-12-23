@@ -177,7 +177,9 @@ describe("complete()", () => {
           else if (command.name === "new") expected = branches;
           else if (command.args.includes("<branch or name>")) {
             const offered =
-              command.name === "rm" ? worktrees.slice(1) : worktrees;
+              command.name === "rm" || command.name === "cd"
+                ? worktrees.slice(1)
+                : worktrees;
             expected = offered.map((w) => w.name);
             if (expected.length === 0) {
               expected = offered.map((w) => w.slug);

@@ -5,6 +5,8 @@
 // Input, on stdin: {"id", "command", "steps": [step...]}. A step is
 //   {"keys": [...], "until": "run"}     Waits until weka-spy has saved the
 //                                       arguments of a command: {"args": [...]}.
+//                                       An Enter before the last key has to run
+//                                       "weka cd".
 //   {"keys": [...], "until": "<text>"}  Waits until the text is on the screen:
 //                                       {"screen": "..."}.
 // A key is a tmux key name, or text to type after "text:". Output, on stdout: a
@@ -47,18 +49,27 @@ async function freshPrompt() {
   await sleep(300);
 }
 
+/**
+ * Waits for a completion or a "weka cd" to end. PowerShell loses keys that are
+ * typed while one runs.
+ */
+async function finished(end) {
+  while (!existsSync(`${spyFile}.completed`) && Date.now() < end) {
+    await sleep(20);
+  }
+  rmSync(`${spyFile}.completed`, { force: true });
+  await sleep(SETTLE_MS);
+}
+
 async function run({ keys, until }) {
   rmSync(spyFile, { force: true });
   rmSync(`${spyFile}.completed`, { force: true });
   const end = Date.now() + TIMEOUT_MS;
-  for (const key of keys) {
+  for (const [index, key] of keys.entries()) {
     press(key);
-    if (key !== "Tab" || until !== "run") continue;
-    // PowerShell loses keys that are typed while a completion runs.
-    while (!existsSync(`${spyFile}.completed`) && Date.now() < end) {
-      await sleep(20);
-    }
-    await sleep(SETTLE_MS);
+    const runs = key === "Tab" || (key === "Enter" && index < keys.length - 1);
+    if (!runs || until !== "run") continue;
+    await finished(end);
   }
   while (Date.now() < end) {
     if (until === "run") {

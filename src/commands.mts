@@ -551,6 +551,11 @@ function configTemplate(version: string): string {
   //   "web": 3000,
   // },
 
+  // Environment variables for the dev container, from the host or set here.
+  // "env": {
+  //   "NPM_TOKEN": { "fromHost": "WEKA_NPM_TOKEN", "lifetime": "setup" },
+  // },
+
   // Where worktrees go. Defaults to <repo-name>.worktrees/ beside the clone.
   // "worktreesFolder": "worktrees",
 

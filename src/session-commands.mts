@@ -61,8 +61,8 @@ function runInside(
     if (container?.running !== true) {
       throw new Error(
         container === undefined
-          ? `${entry.name} has no dev container. Create it with 'weka up ${entry.name}'.`
-          : `the dev container for ${entry.name} isn't running. Start it with 'weka up ${entry.name}'.`,
+          ? `${entry.label} has no dev container. Create it with 'weka up ${entry.label}'.`
+          : `the dev container for ${entry.label} isn't running. Start it with 'weka up ${entry.label}'.`,
       );
     }
     const declared = targetVariables(entry, context);
@@ -169,13 +169,13 @@ export async function codeWorktree(
     if (ownContainer(target)?.running !== true) {
       // Written now, because starting it can take minutes and shows its own output.
       process.stderr.write(
-        `The dev container for ${entry.name} isn't running, so weka is starting it.\n`,
+        `The dev container for ${entry.label} isn't running, so weka is starting it.\n`,
       );
       stdout = await up({ ...parsed, flags: [] }, context, (text) => {
         warnings += `warning: ${text}\n`;
       });
       if (ownContainer(target)?.running !== true) {
-        throw new Error(`the dev container for ${entry.name} isn't running`);
+        throw new Error(`the dev container for ${entry.label} isn't running`);
       }
     }
     const uri = devContainerUri(entry.path, workspaceFolder(entry.path));
@@ -196,7 +196,7 @@ export async function codeWorktree(
     }
     return {
       exitCode: 0,
-      stdout: `${stdout}Opened ${entry.name} in VS Code.\n`,
+      stdout: `${stdout}Opened ${entry.label} in VS Code.\n`,
       stderr: warnings,
     };
   } catch (error) {

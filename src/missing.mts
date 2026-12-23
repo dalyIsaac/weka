@@ -103,11 +103,11 @@ function printable(text: string): string {
   return text.replace(/\p{Cc}/gu, "?");
 }
 
-/** One line per choice: its branch, or else its folder name, then its container's status. */
+/** One line per choice: its label, then its container's status. */
 export function choiceLabels(choices: readonly Choice[]): string[] {
   const names = choices.map(({ entry }) =>
     printable(
-      entry.branch === undefined ? `${entry.name} (detached)` : entry.name,
+      entry.branch === undefined ? `${entry.label} (detached)` : entry.label,
     ),
   );
   const width = Math.max(0, ...names.map((name) => name.length));
@@ -126,7 +126,7 @@ const terminalPrompter: Prompter = {
       message,
       options: choices.map(({ entry }, index) => ({
         value: entry,
-        label: labels[index] ?? entry.name,
+        label: labels[index] ?? entry.label,
       })),
       maxItems: 10,
       filter: (search, option) => matchesSearch(search, option.value),

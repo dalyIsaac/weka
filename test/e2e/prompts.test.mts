@@ -162,6 +162,17 @@ describe("a missing <branch or name> in a terminal", () => {
     );
   });
 
+  it("lists a worktree under the name from weka new --name", async () => {
+    const fx = repoWith();
+    runCli(fx.primary, ["new", "feat/one", "--name", "short"], env());
+    const down = open(fx.primary, "down");
+    await down.waitFor(/short +\w/);
+    down.type(KEYS.enter);
+    const result = await down.exit();
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /dev container for short/);
+  });
+
   it("weka rm filters the list, then still asks before it removes the worktree", async () => {
     const fx = repoWith("feat/one", "feat/two", "fix/three");
     const rm = open(fx.primary, "rm");

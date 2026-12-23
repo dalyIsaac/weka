@@ -163,17 +163,17 @@ async function ensureRunning(
   context: Context,
   warn: (text: string) => void,
 ): Promise<{ container: Container; started: string | undefined }> {
-  const { name } = target.entry;
+  const { label } = target.entry;
   const before = ownContainer(target);
   if (before?.running) return { container: before, started: undefined };
   // Written now, because starting it can take minutes and shows its own output.
   process.stderr.write(
-    `The dev container for ${name} isn't running, so weka is starting it.\n`,
+    `The dev container for ${label} isn't running, so weka is starting it.\n`,
   );
   const started = await up({ ...parsed, flags: [] }, context, warn);
   const container = ownContainer(target);
   if (container?.running !== true) {
-    throw new Error(`the dev container for ${name} isn't running`);
+    throw new Error(`the dev container for ${label} isn't running`);
   }
   return { container, started };
 }

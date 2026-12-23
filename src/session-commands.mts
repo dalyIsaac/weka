@@ -24,8 +24,8 @@ import {
   type DeclaredVariable,
 } from "./env.mts";
 import { exec } from "./exec.mts";
-import { TOKEN_HINT, hasSavedLogin } from "./harness-files.mts";
-import { claudeIsSignedIn, resolveHarnesses } from "./harnesses.mts";
+import { TOKEN_HINT, hasSavedLogin, isSignedIn } from "./harness-files.mts";
+import { resolveHarnesses } from "./harnesses.mts";
 import { defaultRunner } from "./prerequisites.mts";
 import { recordedName } from "./recorded-name.mts";
 import { SHOW_TITLE, titleArguments } from "./title-bar.mts";
@@ -231,7 +231,7 @@ export async function runHarness(
       process.stderr.write(started);
     } else if (
       name === "claude" &&
-      !claudeIsSignedIn(
+      !isSignedIn(
         harnesses,
         config.devcontainer ?? {},
         declared,

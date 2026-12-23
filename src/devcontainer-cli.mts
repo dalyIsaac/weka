@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 
 import { exec, type ExecOptions, type ExecResult } from "./exec.mts";
 
@@ -23,6 +23,12 @@ function cliScript(): string {
  */
 const NO_TIPS = { DOCKER_CLI_HINTS: "false", DOCKER_CLI_HOOKS: "false" };
 
+/** Compiled, this file and that one are .mjs. */
+const TEMP_FOLDER = new URL(
+  `./devcontainer-temp${extname(import.meta.url)}`,
+  import.meta.url,
+).href;
+
 /**
  * Runs the dev container CLI. It runs in Node directly, because the .cmd file
  * that npm makes for it on Windows can't take arguments with line breaks.
@@ -31,8 +37,12 @@ export function runDevcontainer(
   args: readonly string[],
   options: ExecOptions = {},
 ): ExecResult {
-  return exec(process.execPath, [cliScript(), ...args], {
-    ...options,
-    env: { ...NO_TIPS, ...(options.env ?? process.env) },
-  });
+  return exec(
+    process.execPath,
+    ["--import", TEMP_FOLDER, cliScript(), ...args],
+    {
+      ...options,
+      env: { ...NO_TIPS, ...(options.env ?? process.env) },
+    },
+  );
 }

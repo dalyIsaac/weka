@@ -14,5 +14,4 @@ RUN install -m 0755 -d /etc/apt/keyrings \
 
 COPY start-docker.sh /usr/local/bin/start-docker
 COPY weka.sh /usr/local/bin/weka
-COPY wk.sh /usr/local/bin/wk
-RUN chmod +x /usr/local/bin/start-docker /usr/local/bin/weka /usr/local/bin/wk
+RUN chmod +x /usr/local/bin/start-docker /usr/local/bin/weka

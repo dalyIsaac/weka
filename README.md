@@ -39,10 +39,11 @@ Uncomment the `devcontainer` section of `weka.json` to give each worktree a dev 
 | `cd`, `path`               | Change to a worktree's folder, or print it                                          |
 | `up`, `down`               | Start and stop a worktree's dev container                                           |
 | `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container                     |
+| `env`                      | List the environment variables that a dev container gets                            |
 | `completion`               | Print a script that adds tab completion and `weka cd` to your shell                 |
 
 `weka new` and `weka rm` need a branch or worktree name.
-`weka up`, `weka down`, `weka shell`, `weka exec` and `weka code` default to the current worktree.
+`weka up`, `weka down`, `weka shell`, `weka exec`, `weka code` and `weka env` default to the current worktree.
 `weka cd` and `weka path` default to the primary clone.
 In a terminal, Weka [asks for a name](docs/commands.md#prompts) that is missing.
 `weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.

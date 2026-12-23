@@ -12,13 +12,8 @@
 // then restores the files it changed. Nothing is committed or pushed.
 import { readFileSync, writeFileSync } from "node:fs";
 
-import {
-  exec,
-  fail as failWith,
-  quiet,
-  readPackageField,
-  setMinimumVersion,
-} from "./lib.mts";
+import { exec, fail as failWith, quiet, readPackageField } from "./lib.mts";
+import { setMinimumVersion } from "./minimum-version.mts";
 
 const BUMPS = new Set([
   "major",

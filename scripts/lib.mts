@@ -1,6 +1,6 @@
+// Uses only Node.js built-ins, because setup-local-weka imports it before `npm ci`.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { applyEdits, modify } from "jsonc-parser";
 
 /** Runs a command with the terminal attached, echoing it first. Throws if it fails. */
 export function exec(command: string, args: readonly string[]): void {
@@ -39,9 +39,4 @@ export function readPackageField(field: "name" | "version"): string {
     throw new TypeError(`package.json has no ${field}`);
   }
   return value;
-}
-
-/** Sets `minimumVersion` in the text of a weka.json, keeping its comments and layout. */
-export function setMinimumVersion(text: string, version: string): string {
-  return applyEdits(text, modify(text, ["minimumVersion"], version, {}));
 }

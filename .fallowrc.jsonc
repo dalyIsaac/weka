@@ -4,6 +4,8 @@
   // fallow finds src/cli.mts and src/index.mts itself, through package.json.
   "entry": ["scripts/*.mts", "test/**/*.test.mts"],
   "dynamicallyLoaded": [
+    // src/devcontainer-cli.mts loads it into the dev container CLI's process.
+    "src/devcontainer-temp.mts",
     // test/support/fake-docker.mts starts it as a separate process.
     "test/support/fake-docker-cli.mjs",
     // test/shells/completion.test.mts runs it in a container, which has tmux.

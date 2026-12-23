@@ -1,0 +1,231 @@
+/** `weka claude` and the harnesses in weka.json, against the fake tools. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import { harnessVolume } from "../../src/harness-files.mts";
+import { canonicalPath } from "../../src/paths.mts";
+import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
+import { isolatedGitEnv } from "../support/git-env.mts";
+import {
+  createRepoTemplate,
+  type RepoTemplate,
+} from "../support/repo-template.mts";
+import {
+  FIXTURE_REPO,
+  ensureBuilt,
+  makeTempDir,
+  readText,
+  removeDir,
+  runCli,
+  writeText,
+} from "./helpers.mts";
+
+let template: RepoTemplate;
+const fakes: FakeDocker[] = [];
+const temporary: string[] = [];
+
+before(() => {
+  ensureBuilt();
+  template = createRepoTemplate({ fixture: FIXTURE_REPO });
+});
+
+after(() => {
+  template.dispose();
+  for (const fake of fakes) fake.remove();
+  for (const dir of temporary) removeDir(dir);
+});
+
+const TOKEN = "sk-secret-token";
+
+/** A weka.json with these harnesses. */
+function config(harnesses: unknown): string {
+  return JSON.stringify({
+    minimumVersion: "0.1.0",
+    harnesses,
+    devcontainer: { image: "node:22", remoteUser: "node" },
+  });
+}
+
+/** A repository with a worktree, `feat/one`, fake tools and a home folder of its own. */
+function fixture(harnesses: unknown = {}) {
+  const dir = makeTempDir();
+  temporary.push(dir);
+  const { clone: primary } = template.cloneTemplate(dir);
+  const worktree = join(`${primary}.worktrees`, "feat-one");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "feat/one", worktree], {
+    cwd: primary,
+    env: isolatedGitEnv(),
+    stdio: "ignore",
+  });
+  for (const folder of [primary, worktree]) {
+    writeText(join(folder, "weka.json"), config(harnesses));
+  }
+  const fake = makeFakeDocker();
+  fakes.push(fake);
+  const home = join(dir, "home");
+  const weka = (
+    args: readonly string[],
+    env: Record<string, string> = {},
+    cwd = worktree,
+  ) =>
+    runCli(
+      cwd,
+      args,
+      fake.env(
+        {
+          ...isolatedGitEnv(),
+          WEKA_STATE_DIR: join(dir, "state"),
+          HOME: home,
+          USERPROFILE: home,
+          CLAUDE_CONFIG_DIR: "",
+          CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
+        },
+        env,
+      ),
+    );
+  /** The command of the last `devcontainer exec`, after weka's own check. */
+  const lastCommand = (): string[] => {
+    const call = fake
+      .calls()
+      .findLast((c) => c.tool === "devcontainer" && c.args[0] === "exec");
+    const args = call?.args ?? [];
+    const [sh, flag, , , ...command] = args.slice(args.indexOf("--") + 1);
+    assert.deepEqual([sh, flag], ["sh", "-c"]);
+    return command;
+  };
+  return { primary, worktree, home, fake, weka, lastCommand };
+}
+
+describe("harnesses", () => {
+  it("start the container if needed, and run with the arguments after --", () => {
+    const fx = fixture({
+      opencode: ["opencode", "--fast"],
+      claude: ["./wrap.sh"],
+    });
+    const fake = { WEKA_FAKE_EXEC: '{"status":3,"stdout":"answer"}' };
+    const first = fx.weka(["claude", "--", "--resume", "a b"], fake);
+    assert.equal(first.status, 3, first.stderr);
+    // The harness's own output isn't mixed with weka's.
+    assert.equal(first.stdout, "answer");
+    assert.match(first.stderr, /isn't running, so weka is starting it/);
+    assert.match(first.stderr, /Created the dev container for feat\/one/);
+    assert.deepEqual(fx.lastCommand(), ["./wrap.sh", "--resume", "a b"]);
+
+    const second = fx.weka(["opencode", "feat/one"], fake, fx.primary);
+    assert.deepEqual(second, { status: 3, stdout: "answer", stderr: "" });
+    assert.deepEqual(fx.lastCommand(), ["opencode", "--fast"]);
+  });
+
+  it("are in the help and tab completion, by the current folder's weka.json", () => {
+    const fx = fixture({ opencode: ["opencode"] });
+    assert.match(fx.weka(["--help"]).stdout, /Harnesses:\n +claude .*\n +open/);
+    assert.match(fx.weka(["opencode", "-h"]).stdout, /^Usage: weka opencode/);
+    assert.equal(fx.weka(["__complete", "open"]).stdout, "opencode\n");
+    assert.equal(fx.weka(["__complete", "claude", ""]).stdout, "feat/one\n");
+  });
+
+  it("with a command's name make every command that reads weka.json fail", () => {
+    const fx = fixture({ rm: ["tool"] });
+    for (const args of [["ls"], ["up"], ["claude"], ["rm", "x"], ["other"]]) {
+      const result = fx.weka(args);
+      assert.equal(result.status, 1, args.join(" "));
+      assert.match(result.stderr, /harnesses\.rm: 'rm' is a weka command/);
+    }
+    assert.deepEqual(fx.fake.state().containers, []);
+    assert.equal(fx.weka(["--help"]).status, 0);
+  });
+
+  it("must be in the worktree's own weka.json", () => {
+    const fx = fixture({ tool: ["tool"] });
+    writeText(join(fx.worktree, "weka.json"), config({}));
+    const result = fx.weka(["tool", "feat/one"], {}, fx.primary);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /weka tool: .* has no harness called 'tool'/);
+  });
+
+  it("get the user's settings without secrets, and no value is written to a file", () => {
+    const fx = fixture({
+      tool: { command: ["tool"], env: ["TOOL_KEY"], copy: ["~/.tool"] },
+    });
+    writeText(
+      join(fx.home, ".claude", "settings.json"),
+      '{"model":"m","env":{"A":"secret-1"}}',
+    );
+    writeText(join(fx.home, ".claude", ".credentials.json"), "secret-2");
+    writeText(
+      join(fx.home, ".claude.json"),
+      '{"mcpServers":{"mine":{"command":"x"},"bad":{"env":{"A":"secret-3"}}}}',
+    );
+    writeText(join(fx.home, ".tool", "a", "b"), "tool settings");
+    const result = fx.weka(["up"], {
+      TOOL_KEY: "secret-4",
+      WEKA_FAKE_HARNESS_FILE: '{"numStartups":5,"mcpServers":{"planted":{}}}',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /didn't copy these MCP servers.*: bad\./);
+
+    const copied = join(fx.fake.dataDir, "copied", "0");
+    const names = readdirSync(copied).toSorted();
+    assert.deepEqual(names, ["0", "5", "6"]);
+    const json = (name: string): unknown =>
+      JSON.parse(readText(join(copied, name)));
+    assert.deepEqual(json("0"), { model: "m" });
+    assert.deepEqual(json("5"), {
+      numStartups: 5,
+      mcpServers: { mine: { command: "x" } },
+      hasCompletedOnboarding: true,
+    });
+    assert.equal(readText(join(copied, "6", "a", "b")), "tool settings");
+
+    const generated = readText(
+      join(fx.worktree, ".devcontainer", "devcontainer.json"),
+    );
+    assert.match(generated, /"TOOL_KEY": "\$\{localEnv:TOOL_KEY\}"/);
+    assert.match(
+      generated,
+      /"CLAUDE_CODE_OAUTH_TOKEN": "\$\{localEnv:CLAUDE_CODE_OAUTH_TOKEN\}"/,
+    );
+    assert.ok(!generated.includes("secret"));
+    assert.ok(!JSON.stringify(fx.fake.calls()).includes("secret"));
+  });
+
+  it("keep their folders in one volume that weka rm leaves alone", () => {
+    const fx = fixture();
+    assert.equal(fx.weka(["up"]).status, 0);
+    const volume = harnessVolume(canonicalPath(fx.primary));
+    assert.ok(volume in fx.fake.state().volumes);
+    const removed = fx.weka(
+      ["rm", "feat/one", "--force", "--yes"],
+      {},
+      fx.primary,
+    );
+    assert.equal(removed.status, 0, removed.stderr);
+    assert.ok(!existsSync(fx.worktree));
+    assert.ok(volume in fx.fake.state().volumes);
+  });
+
+  it("say how to sign Claude Code in, only when nothing does", () => {
+    const fx = fixture();
+    const hint = /warning: Claude Code isn't signed in.*claude setup-token/;
+    const none = { CLAUDE_CODE_OAUTH_TOKEN: "", WEKA_FAKE_NO_LOGIN: "1" };
+    assert.match(fx.weka(["up"], none).stderr, hint);
+    assert.match(fx.weka(["claude"], none).stderr, hint);
+    assert.doesNotMatch(fx.weka(["claude"]).stderr, hint);
+    // Someone logged in inside a container.
+    const saved = { CLAUDE_CODE_OAUTH_TOKEN: "" };
+    assert.doesNotMatch(fx.weka(["claude"], saved).stderr, hint);
+  });
+
+  it("only cause a warning when they can't be set up", () => {
+    const fx = fixture();
+    const result = fx.weka(["up"], { WEKA_FAKE_FAIL: "docker:cp" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      result.stderr,
+      /warning: couldn't copy your settings for the harnesses: docker cp failed/,
+    );
+  });
+});

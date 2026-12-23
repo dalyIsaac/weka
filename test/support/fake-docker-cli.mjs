@@ -32,6 +32,8 @@
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
 //                          first, and "env" names a variable to print the value of.
+//   WEKA_FAKE_NO_LOGIN     "1" when nobody has logged in to Claude Code in a container.
+//   WEKA_FAKE_HARNESS_FILE  What a harness's JSON file has in the container.
 //
 // Commands:
 //   docker --version | info
@@ -42,6 +44,11 @@
 //   docker image inspect <ref or id>...
 //   docker pull <ref>
 //   docker stop | start | rm [-v] <name or id>...
+//   docker exec [-u <user>] <id> <cmd>...
+//                          Runs nothing, and succeeds.
+//   docker cp <path> <id>:<path>
+//                          Copies to copied/<number> in WEKA_FAKE_DOCKER_DIR.
+//   docker volume create [--label k=v] <name>
 //   docker volume | network ls [-q] [--filter label=k[=v]]...
 //   docker volume | network inspect | rm <name or id>...
 // COMPOSE_PROJECT_NAME beats a Compose file's `name`, as with the real tools.
@@ -87,6 +94,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -360,15 +368,26 @@ function tagBuilt(state, ref, layers) {
   };
 }
 
+/** The override's top-level volumes, which have the same fixed layout. */
+function parseOverrideVolumes(text) {
+  const volumes = {};
+  const entry = /^ {2}(".*"):\n {4}name: (".*")\n {4}external: true$/gm;
+  for (const [, key, name] of text.matchAll(entry)) {
+    volumes[JSON.parse(key)] = { name: JSON.parse(name), external: true };
+  }
+  return volumes;
+}
+
 /**
  * Parses weka's Compose override. It has a fixed layout with JSON-quoted
  * scalars, so this reads it line by line.
  */
 function parseOverride(text) {
-  const model = { services: {} };
+  const [head, tail = ""] = text.split(/^volumes:$/m);
+  const model = { services: {}, volumes: parseOverrideVolumes(tail) };
   let service;
   let section;
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of head.split(/\r?\n/)) {
     let match;
     if (line === "" || line === "services:") continue;
     if ((match = /^(?:| {4})(name|userns_mode): (".*")$/.exec(line))) {
@@ -710,6 +729,16 @@ function ps(rest) {
   return 0;
 }
 
+/** `docker volume create`, which keeps a volume that is there already. */
+function createVolume(rest) {
+  const state = loadState();
+  const name = rest.at(-1);
+  state.volumes[name] ??= { labels: keyValues(flagValues(rest, "--label")) };
+  saveState(state);
+  console.log(name);
+  return 0;
+}
+
 /** `docker volume` and `docker network`: ls, inspect and rm. */
 function resource(kind, [sub, ...rest]) {
   const state = loadState();
@@ -769,21 +798,50 @@ function info(format) {
   return 0;
 }
 
+/** Stands in for the scripts that set up harnesses in a container. */
+function dockerExec(rest) {
+  const runs = (text) => rest.some((arg) => arg.includes(text));
+  if (runs("id -u")) console.log("1000:1000");
+  if (runs("cat ")) {
+    process.stdout.write(process.env.WEKA_FAKE_HARNESS_FILE ?? "");
+  }
+  const loggedOut = process.env.WEKA_FAKE_NO_LOGIN === "1";
+  return loggedOut && runs("/.credentials.json") ? 1 : 0;
+}
+
+/** Keeps each copy in a numbered folder, for the tests to look at. */
+function dockerCp([source]) {
+  const copies = join(dir, "copied");
+  mkdirSync(copies, { recursive: true });
+  const number = String(readdirSync(copies).length);
+  cpSync(source, join(copies, number), { recursive: true });
+  return 0;
+}
+
+/** The docker commands that a function of their own handles. */
+const dockerCommands = {
+  buildx,
+  compose,
+  cp: dockerCp,
+  exec: dockerExec,
+  image: images,
+  inspect: inspectContainers,
+  network: (rest) => resource("network", rest),
+  ps,
+  volume: (rest) =>
+    rest[0] === "create" ? createVolume(rest) : resource("volume", rest),
+};
+
 function docker(sub, rest) {
+  if (Object.hasOwn(dockerCommands, sub)) return dockerCommands[sub](rest);
   switch (sub) {
     case "--version":
       console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
       return 0;
     case "info":
       return info(flagValue(rest, "--format"));
-    case "ps":
-      return ps(rest);
-    case "inspect":
-      return inspectContainers(rest);
     case "container":
       return rest[0] === "inspect" ? inspectContainers(rest.slice(1)) : 0;
-    case "image":
-      return images(rest);
     case "pull": {
       const state = loadState();
       for (const ref of refs(rest)) {
@@ -793,13 +851,6 @@ function docker(sub, rest) {
       saveState(state);
       return 0;
     }
-    case "buildx":
-      return buildx(rest);
-    case "compose":
-      return compose(rest);
-    case "volume":
-    case "network":
-      return resource(sub, rest);
     case "stop":
     case "start": {
       const state = loadState();
@@ -1107,7 +1158,11 @@ function up(rest) {
     return 1;
   }
   console.log(
-    JSON.stringify({ outcome: "success", containerId: container.id }),
+    JSON.stringify({
+      outcome: "success",
+      containerId: container.id,
+      remoteUser: workspace.config.remoteUser ?? "root",
+    }),
   );
   return 0;
 }

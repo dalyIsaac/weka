@@ -21,6 +21,7 @@ import {
   type GenerateInput,
   type PortMapping,
 } from "../src/devcontainer-config.mts";
+import { PERSIST_DIR } from "../src/harnesses.mts";
 import { assignSlugs, shortHash } from "../src/names.mts";
 import {
   drawConflictingRunArgs,
@@ -72,6 +73,12 @@ function withoutGitConfig(env: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
     Object.entries(env).filter(([key]) => !key.startsWith("GIT_CONFIG_")),
   );
+}
+
+function withoutHarnessFields(
+  devcontainer: Record<string, unknown>,
+): Record<string, unknown> {
+  return { ...devcontainer, mounts: undefined, remoteEnv: undefined };
 }
 
 /** The settings containerEnv passes to git, in order. Fails on a gap in the numbering. */
@@ -244,6 +251,50 @@ describe("generateDevcontainer properties", () => {
         }
       },
       { testCases: 300 },
+    );
+  });
+
+  it("adds the harnesses' volume and remoteEnv, and changes nothing else", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        const own = tc.draw(
+          gs.sampledFrom<Record<string, string>>([{}, { A: "own", B: "b" }]),
+        );
+        input.devcontainer = { ...input.devcontainer, remoteEnv: own };
+        const added = { A: "${localEnv:A}", C: "${localEnv:C}" };
+        const plain = generateDevcontainer(input);
+        const full = generateDevcontainer({
+          ...input,
+          remoteEnv: added,
+          harnessVolume: "vol",
+        });
+        assert.deepEqual(full.devcontainer["remoteEnv"], { ...added, ...own });
+        const mount = `source=vol,target=${PERSIST_DIR},type=volume`;
+        const mounts = strings(full.devcontainer["mounts"]);
+        const isCompose = plain.composeOverride !== undefined;
+        assert.equal(mounts.includes(mount), !isCompose);
+        assert.deepEqual(
+          mounts.filter((entry) => entry !== mount),
+          plain.devcontainer["mounts"],
+        );
+        if (isCompose) {
+          const lines = defined(full.composeOverride).split("\n");
+          assert.ok(lines.includes(`      - "weka-harnesses:${PERSIST_DIR}"`));
+          assert.deepEqual(lines.slice(-5), [
+            "volumes:",
+            '  "weka-harnesses":',
+            '    name: "vol"',
+            "    external: true",
+            "",
+          ]);
+        }
+        assert.deepEqual(
+          withoutHarnessFields(full.devcontainer),
+          withoutHarnessFields(plain.devcontainer),
+        );
+      },
+      { testCases: 200 },
     );
   });
 

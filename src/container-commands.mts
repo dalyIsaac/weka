@@ -7,6 +7,8 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { z } from "zod";
+
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
 import {
   FIXED_TIMES_OUTPUT,
@@ -51,6 +53,20 @@ import { runDevcontainer } from "./devcontainer-cli.mts";
 import { baseImages } from "./dockerfile.mts";
 import { exec, execShell, type ExecResult } from "./exec.mts";
 import { git } from "./git.mts";
+import {
+  TOKEN_HINT,
+  createHarnessVolume,
+  harnessVolume,
+  hasProgram,
+  hasSavedLogin,
+  setUpHarnesses,
+  type SetUp,
+} from "./harness-files.mts";
+import {
+  claudeIsSignedIn,
+  harnessEnv,
+  resolveHarnesses,
+} from "./harnesses.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, reservePorts, type WorktreeKey } from "./ports.mts";
 import {
@@ -210,7 +226,7 @@ export function failure(
 }
 
 /** The target worktree's own weka.json, which can differ from branch to branch. */
-function loadTarget(entry: Entry, context: Context): LoadedConfig {
+export function loadTarget(entry: Entry, context: Context): LoadedConfig {
   if (!existsSync(entry.path)) {
     throw new Error(`the folder ${entry.path} is missing`);
   }
@@ -558,6 +574,43 @@ function refuseComposePorts(
   );
 }
 
+const upResultSchema = z.object({
+  containerId: z.string(),
+  remoteUser: z.string().default("root"),
+});
+
+/** Sets up the harnesses in the container that `devcontainer up` started. `output` is what it printed. */
+function prepareHarnesses(
+  output: string,
+  options: Omit<SetUp, "id" | "user">,
+): void {
+  const { signedIn, cwd, warn } = options;
+  let started: z.infer<typeof upResultSchema>;
+  try {
+    started = upResultSchema.parse(
+      JSON.parse(output.trim().split(/\r?\n/).at(-1) ?? ""),
+    );
+  } catch {
+    warn(
+      "devcontainer up didn't say which container it started, so the harnesses weren't set up",
+    );
+    return;
+  }
+  const setUp = {
+    ...options,
+    id: started.containerId,
+    user: started.remoteUser,
+  };
+  setUpHarnesses(setUp);
+  if (
+    !signedIn &&
+    !hasSavedLogin(setUp.id, cwd) &&
+    hasProgram(setUp, "claude")
+  ) {
+    warn(TOKEN_HINT);
+  }
+}
+
 export async function up(
   parsed: Parsed,
   context: Context,
@@ -638,6 +691,7 @@ export async function up(
     }
   }
 
+  const harnesses = resolveHarnesses(config.harnesses);
   const input: GenerateInput = {
     devcontainer,
     repo: key.repo,
@@ -646,6 +700,8 @@ export async function up(
     gitCommonDir,
     gitDir,
     ports,
+    remoteEnv: harnessEnv(harnesses, devcontainer),
+    harnessVolume: harnessVolume(key.repo),
     podman,
   };
   const generated = generateDevcontainer(input);
@@ -732,6 +788,7 @@ export async function up(
       );
     }
   }
+  createHarnessVolume(key.repo, worktree);
   const makes = decision.action === "create" || decision.action === "recreate";
   if (makes) writeFileSync(setupMarker, "");
   // Also for a running container: it is quick, and makes sure it is ready.
@@ -749,6 +806,12 @@ export async function up(
     throw error;
   }
   if (makes) rmSync(setupMarker, { force: true });
+  prepareHarnesses(result.stdout, {
+    harnesses,
+    signedIn: claudeIsSignedIn(harnesses, devcontainer, env),
+    cwd: worktree,
+    warn,
+  });
 
   const summary = {
     create: `Created the dev container for ${entry.name}.`,

@@ -4,7 +4,7 @@ Run `weka --help` to list the commands, or `weka <command> --help` for one comma
 
 `<branch or name>` is a worktree's branch or folder name.
 `new` and `rm` require it.
-`up`, `down`, `shell`, `exec` and `code` default to the current worktree.
+`up`, `down`, `shell`, `exec`, `code` and the harnesses default to the current worktree.
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.
 
@@ -43,7 +43,8 @@ weka
 │   ├── down [<branch or name>]             Stop the dev container
 │   ├── shell [<branch or name>]            Open a shell in the dev container
 │   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
-│   └── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
+│   ├── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
+│   └── claude [<branch or name>] [-- <args>]  Run Claude Code, or another harness by its name, starting the container if needed
 │
 │
 ├── completion <shell>                      Print a script that adds tab completion to bash, zsh, fish or PowerShell
@@ -206,6 +207,20 @@ Run [`weka up`](#weka-up-branch-or-name) first to apply them.
 
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
+## `weka claude [<branch or name>] [-- <args>]`
+
+`weka claude` runs Claude Code in the worktree's dev container, and starts the container if it isn't running.
+Each harness in [`weka.json`](weka-json.md#harnesses) gets a command like it, such as `weka opencode`.
+
+Everything after `--` goes to the harness:
+
+```sh
+weka claude my-branch -- --resume
+```
+
+It exits with the harness's exit code, or with 127 when the program isn't in the container.
+See [Harnesses](harnesses.md) for how to install one and sign in.
+
 ## `weka setup [<url> [<dir>]]`
 
 Without a URL, it uses the clone you are in, or the primary clone of the worktree you are in.
@@ -259,7 +274,7 @@ It asks weka for the candidates each time you press Tab, so new commands and opt
 
 Tab completes:
 
-- commands and their options;
+- commands and their options, and the harnesses in the current folder's `weka.json`;
 - worktree names, for commands that take a `<branch or name>`;
 - branches that don't have a worktree yet, local or on `origin`, for `weka new`;
 - every branch, local or on `origin`, for `weka new --from`;

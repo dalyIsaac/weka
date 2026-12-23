@@ -6,6 +6,7 @@ import {
   DEVCONTAINER_FILE,
   failure,
   findTarget,
+  loadTarget,
   requireTools,
   up,
   type Target,
@@ -14,6 +15,8 @@ import { findContainers, projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
 import { exec } from "./exec.mts";
+import { TOKEN_HINT, hasSavedLogin } from "./harness-files.mts";
+import { claudeIsSignedIn, resolveHarnesses } from "./harnesses.mts";
 import { defaultRunner } from "./prerequisites.mts";
 
 import type { Context, Parsed, RunResult } from "./commands.mts";
@@ -45,7 +48,38 @@ function ownContainer({ key, entry }: Target): Container | undefined {
   return findContainers(key, entry.path)[0];
 }
 
-/** Runs `args` in the target's container, with weka's own stdin, stdout and stderr. */
+/** Runs `args` in a running container, with weka's own stdin, stdout and stderr. */
+function runIn(
+  { entry, key }: Target,
+  container: Container,
+  args: readonly string[],
+): RunResult {
+  const result = runDevcontainer(
+    [
+      "exec",
+      "--container-id",
+      container.id,
+      "--workspace-folder",
+      ".",
+      // Without it, the CLI reads a command that starts with a dash as an option.
+      "--",
+      ...args,
+    ],
+    {
+      cwd: entry.path,
+      env: projectEnv(composeProjectName(key.repo, key.worktree)),
+      output: "inherit",
+    },
+  );
+  if (result.status === undefined) {
+    throw new Error(
+      `devcontainer exec failed: ${result.stderr || "it was stopped"}`,
+    );
+  }
+  return { exitCode: result.status, stdout: "", stderr: "" };
+}
+
+/** Runs `args` in the target's container, which must be running. */
 function runInside(
   command: string,
   parsed: Parsed,
@@ -54,7 +88,7 @@ function runInside(
 ): RunResult {
   try {
     const target = openTarget(context, parsed.positionals[0]);
-    const { entry, key } = target;
+    const { entry } = target;
     const container = ownContainer(target);
     if (container?.running !== true) {
       throw new Error(
@@ -63,29 +97,7 @@ function runInside(
           : `the dev container for ${entry.name} isn't running. Start it with 'weka up ${entry.name}'.`,
       );
     }
-    const result = runDevcontainer(
-      [
-        "exec",
-        "--container-id",
-        container.id,
-        "--workspace-folder",
-        ".",
-        // Without it, the CLI reads a command that starts with a dash as an option.
-        "--",
-        ...args,
-      ],
-      {
-        cwd: entry.path,
-        env: projectEnv(composeProjectName(key.repo, key.worktree)),
-        output: "inherit",
-      },
-    );
-    if (result.status === undefined) {
-      throw new Error(
-        `devcontainer exec failed: ${result.stderr || "it was stopped"}`,
-      );
-    }
-    return { exitCode: result.status, stdout: "", stderr: "" };
+    return runIn(target, container, args);
   } catch (error) {
     return failure(command, error);
   }
@@ -134,6 +146,82 @@ function workspaceFolder(worktree: string): string {
   return folder;
 }
 
+/** Starts the target's container if it isn't running. Returns it, and what `weka up` printed. */
+async function ensureRunning(
+  target: Target,
+  parsed: Parsed,
+  context: Context,
+  warn: (text: string) => void,
+): Promise<{ container: Container; started: string | undefined }> {
+  const { name } = target.entry;
+  const before = ownContainer(target);
+  if (before?.running) return { container: before, started: undefined };
+  // Written now, because starting it can take minutes and shows its own output.
+  process.stderr.write(
+    `The dev container for ${name} isn't running, so weka is starting it.\n`,
+  );
+  const started = await up({ ...parsed, flags: [] }, context, warn);
+  const container = ownContainer(target);
+  if (container?.running !== true) {
+    throw new Error(`the dev container for ${name} isn't running`);
+  }
+  return { container, started };
+}
+
+/** Runs the command after the message, or prints the message when it isn't there. */
+const RUN_OR_EXPLAIN =
+  'command -v "$1" >/dev/null 2>&1 || { printf "%s\\n" "$0" >&2; exit 127; }; exec "$@"';
+
+/** Warns straight away, because a harness can take over the terminal for hours. */
+function warnNow(text: string): void {
+  process.stderr.write(`warning: ${text}\n`);
+}
+
+/** Runs a harness from the target's own weka.json, starting the container if needed. */
+export async function runHarness(
+  name: string,
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
+  try {
+    const target = openTarget(context, parsed.positionals[0]);
+    const { file, config } = loadTarget(target.entry, context);
+    const harnesses = resolveHarnesses(config.harnesses);
+    const harness = harnesses.get(name);
+    if (harness === undefined) {
+      throw new Error(`${file} has no harness called '${name}'`);
+    }
+    const { container, started } = await ensureRunning(
+      target,
+      parsed,
+      context,
+      warnNow,
+    );
+    if (started !== undefined) {
+      // Not on stdout, which is the harness's own.
+      process.stderr.write(started);
+    } else if (
+      name === "claude" &&
+      !claudeIsSignedIn(harnesses, config.devcontainer ?? {}, process.env) &&
+      !hasSavedLogin(container.id, target.entry.path)
+    ) {
+      warnNow(TOKEN_HINT);
+    }
+    const program = harness.command[0] ?? name;
+    const missing = `weka ${name}: '${program}' isn't in the dev container. Install it in the image that ${file} uses, then run 'weka up'.`;
+    return runIn(target, container, [
+      "sh",
+      "-c",
+      RUN_OR_EXPLAIN,
+      missing,
+      ...harness.command,
+      ...parsed.rest,
+    ]);
+  } catch (error) {
+    return failure(name, error);
+  }
+}
+
 export async function codeWorktree(
   parsed: Parsed,
   context: Context,
@@ -147,19 +235,14 @@ export async function codeWorktree(
     }
     const target = openTarget(context, parsed.positionals[0]);
     const { entry, key } = target;
-    let stdout = "";
-    if (ownContainer(target)?.running !== true) {
-      // Written now, because starting it can take minutes and shows its own output.
-      process.stderr.write(
-        `The dev container for ${entry.name} isn't running, so weka is starting it.\n`,
-      );
-      stdout = await up({ ...parsed, flags: [] }, context, (text) => {
+    const { started = "" } = await ensureRunning(
+      target,
+      parsed,
+      context,
+      (text) => {
         warnings += `warning: ${text}\n`;
-      });
-      if (ownContainer(target)?.running !== true) {
-        throw new Error(`the dev container for ${entry.name} isn't running`);
-      }
-    }
+      },
+    );
     const uri = devContainerUri(entry.path, workspaceFolder(entry.path));
     const result = exec("code", ["--folder-uri", uri], {
       cwd: entry.path,
@@ -175,7 +258,7 @@ export async function codeWorktree(
     }
     return {
       exitCode: 0,
-      stdout: `${stdout}Opened ${entry.name} in VS Code.\n`,
+      stdout: `${started}Opened ${entry.name} in VS Code.\n`,
       stderr: warnings,
     };
   } catch (error) {

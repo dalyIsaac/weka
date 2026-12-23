@@ -8,6 +8,7 @@ import {
 } from "jsonc-parser";
 import { z } from "zod";
 
+import { harnessesSchema } from "./harnesses.mts";
 import { SEMVER_PATTERN, isOlderThan, parseVersion } from "./version.mts";
 
 export const CONFIG_FILE = "weka.json";
@@ -246,6 +247,7 @@ export const configSchema = z.strictObject({
     .describe(
       "Named ports the dev container listens on, as name: container port. weka reserves a different host port for each one per worktree, and sets WEKA_PORT_<NAME> and WEKA_HOST_PORT_<NAME> inside the container.",
     ),
+  harnesses: harnessesSchema,
   // Validated only for unsupported keys (see checkDevcontainer); the dev
   // container CLI validates the rest. The JSON Schema embeds the full
   // devcontainer schema, so it is intentionally stricter than this validator.
@@ -264,12 +266,31 @@ export type ParseResult =
   | { ok: true; config: Config }
   | { ok: false; errors: string[] };
 
+/**
+ * The issues that say most about a value that fits no option of a union: those
+ * of the option whose own type matched, so that only something inside is wrong.
+ */
+function explain(issue: z.core.$ZodIssue): z.core.$ZodIssue[] {
+  if (issue.code !== "invalid_union") return [issue];
+  const inner = issue.errors.find(
+    (option) =>
+      option.length > 0 &&
+      option.every(
+        ({ code, path }) => code !== "invalid_type" || path.length > 0,
+      ),
+  );
+  if (inner === undefined) return [issue];
+  return inner.flatMap((nested) =>
+    explain({ ...nested, path: [...issue.path, ...nested.path] }),
+  );
+}
+
 export function parseConfigValue(value: unknown): ParseResult {
   const result = configSchema.safeParse(value);
   if (result.success) return { ok: true, config: result.data };
   return {
     ok: false,
-    errors: result.error.issues.map((issue) => {
+    errors: result.error.issues.flatMap(explain).map((issue) => {
       const path = issue.path.join(".");
       return path === "" ? issue.message : `${path}: ${issue.message}`;
     }),

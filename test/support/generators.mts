@@ -2,6 +2,7 @@ import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
 import { findCommand } from "../../src/commands.mts";
+import { RESERVED_NAMES } from "../../src/harnesses.mts";
 import { objectOrEmpty } from "./json.mts";
 
 /** Port names as weka.json accepts them: lowercase kebab-case. */
@@ -141,6 +142,82 @@ export function drawConflictingRunArgs(tc: TestCase): string[] {
   return [...clean.slice(0, at), ...conflicts.flat(), ...clean.slice(at)];
 }
 
+/** A path in the home folder, as harnesses accept them. */
+function homePath(): gs.PrintableGenerator<string> {
+  return gs.fromRegex("~(/[.]?[a-z][a-z .-]{0,5}){1,3}", { fullmatch: true });
+}
+
+/** The names of environment variables. */
+export function variableName(): gs.PrintableGenerator<string> {
+  return gs.fromRegex("[A-Za-z_][A-Za-z0-9_]{0,8}", { fullmatch: true });
+}
+
+/** A harness as weka.json accepts it, always with a command. */
+function drawHarness(tc: TestCase): unknown {
+  const words = gs.arrays(gs.text({ minSize: 1, maxSize: 5 }), {
+    minSize: 1,
+    maxSize: 3,
+  });
+  const command = tc.draw(words);
+  if (tc.draw(gs.booleans())) return command;
+  const harness: Record<string, unknown> = { command };
+  if (tc.draw(gs.booleans())) {
+    harness["env"] = tc.draw(gs.arrays(variableName(), { maxSize: 3 }));
+  }
+  if (tc.draw(gs.booleans())) {
+    harness["persist"] = tc.draw(gs.arrays(homePath(), { maxSize: 3 }));
+  }
+  if (tc.draw(gs.booleans())) {
+    harness["copy"] = [
+      tc.draw(homePath()),
+      { from: tc.draw(homePath()), to: tc.draw(homePath()), omit: ["a"] },
+      { from: tc.draw(homePath()), only: ["a", "b"] },
+    ].slice(tc.draw(gs.integers({ minValue: 0, maxValue: 3 })));
+  }
+  return harness;
+}
+
+/** A valid `harnesses` section. */
+export function drawHarnesses(tc: TestCase): Record<string, unknown> {
+  const names = tc
+    .draw(gs.arrays(portName(), { maxSize: 3, unique: true }))
+    .filter((name) => !RESERVED_NAMES.includes(name));
+  if (tc.draw(gs.booleans())) names.push("claude");
+  return Object.fromEntries(names.map((name) => [name, drawHarness(tc)]));
+}
+
+/** `harnesses` sections that are wrong in one way, or that look wrong and aren't. */
+const EDGE_HARNESSES: unknown[] = [
+  { rm: ["x"] },
+  { list: ["x"] },
+  { rmx: ["x"] },
+  { Tool: ["x"] },
+  { "a--b": ["x"] },
+  { tool: [] },
+  { tool: [""] },
+  { tool: "x" },
+  { tool: {} },
+  { tool: { env: ["A"] } },
+  { claude: {} },
+  { claude: { env: ["A"] } },
+  { claude: { command: [] } },
+  { claude: [] },
+  { tool: { command: ["x"], extra: 1 } },
+  { tool: { command: ["x"], env: ["A-B"] } },
+  { tool: { command: ["x"], env: ["1A"] } },
+  { tool: { command: ["x"], persist: ["~"] } },
+  { tool: { command: ["x"], persist: ["~/"] } },
+  { tool: { command: ["x"], persist: ["/etc"] } },
+  { tool: { command: ["x"], persist: ["~/a/../../b"] } },
+  { tool: { command: ["x"], persist: ["~/.."] } },
+  { tool: { command: ["x"], persist: ["~/..a"] } },
+  { tool: { command: ["x"], persist: ["~/a\\b"] } },
+  { tool: { command: ["x"], copy: ["~/./a"] } },
+  { tool: { command: ["x"], copy: [{ to: "~/a" }] } },
+  { tool: { command: ["x"], copy: [{ from: "~/a", to: "b" }] } },
+  { tool: { command: ["x"], copy: [{ from: "~/a", only: "b" }] } },
+];
+
 /** A valid weka.json value (never with duplicate port numbers). */
 export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
   const config: Record<string, unknown> = {
@@ -168,6 +245,7 @@ export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
       names.map((name, i) => [name, ports[i]]),
     );
   }
+  if (tc.draw(gs.booleans())) config["harnesses"] = drawHarnesses(tc);
   if (tc.draw(gs.booleans())) config["devcontainer"] = drawDevcontainer(tc);
   return config;
 }
@@ -403,7 +481,7 @@ function drawConfigEdit(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...config };
-  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 8 }));
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 9 }));
   switch (kind) {
     case 0: {
       const key = tc.draw(gs.sampledFrom([...TOP_LEVEL_KEYS]));
@@ -452,6 +530,10 @@ function drawConfigEdit(
     }
     case 7: {
       copy["defaultBranch"] = tc.draw(gs.sampledFrom(BAD_DEFAULT_BRANCHES));
+      return copy;
+    }
+    case 8: {
+      copy["harnesses"] = tc.draw(gs.sampledFrom(EDGE_HARNESSES));
       return copy;
     }
     default: {

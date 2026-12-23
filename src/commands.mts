@@ -14,11 +14,13 @@ import {
 import { SHELLS, completionCommand } from "./completion-scripts.mts";
 import { downWorktree, upWorktree } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
+import { resolveHarnesses } from "./harnesses.mts";
 import { logo } from "./logo.mts";
 import { installSchema } from "./schema.mts";
 import {
   codeWorktree,
   execWorktree,
+  runHarness,
   shellWorktree,
 } from "./session-commands.mts";
 import { primaryCloneRoot, setup } from "./setup.mts";
@@ -74,8 +76,8 @@ export interface Command {
   flags: Record<string, string>;
   /** Options that take a value, given as `--from x` or `--from=x`. */
   valueFlags?: Record<string, { value: string; summary: string }>;
-  /** Whether `-- <command>` is required. */
-  passthrough: boolean;
+  /** Whether `-- <command>` is required, or `optional` when arguments may follow `--`. */
+  passthrough: boolean | "optional";
   /** Whether the command refreshes the schema copy before doing anything. */
   refreshesSchema: boolean;
   /**
@@ -287,6 +289,23 @@ export const COMMANDS: readonly Command[] = [
   },
 ];
 
+/** A command for each harness of the weka.json, and for the built-in one. */
+export function harnessCommands(config?: Config): Command[] {
+  return [...resolveHarnesses(config?.harnesses).keys()]
+    .toSorted()
+    .map((name) => ({
+      name,
+      aliases: [],
+      args: `${BRANCH} [-- <args>]`,
+      summary: `Run ${name} in the dev container, starting it if needed`,
+      maxPositionals: 1,
+      flags: {},
+      passthrough: "optional",
+      refreshesSchema: false,
+      handler: (parsed, context) => runHarness(name, parsed, context),
+    }));
+}
+
 export function findCommand(name: string): Command | undefined {
   return COMMANDS.find(
     (command) => command.name === name || command.aliases.includes(name),
@@ -297,8 +316,10 @@ export function usageLine(command: Command): string {
   return `weka ${command.name}${command.args === "" ? "" : ` ${command.args}`}`;
 }
 
-export function rootHelp(): string {
-  const rows = COMMANDS.map((command) => {
+export function rootHelp(
+  harnesses: readonly Command[] = harnessCommands(),
+): string {
+  const rows = [...COMMANDS, ...harnesses].map((command) => {
     const alias =
       command.aliases.length > 0
         ? ` (alias ${command.aliases.join(", ")})`
@@ -312,7 +333,10 @@ export function rootHelp(): string {
   return `Usage: weka <command> [options]
 
 Commands:
-${lines.join("\n")}
+${lines.slice(0, COMMANDS.length).join("\n")}
+
+Harnesses:
+${lines.slice(COMMANDS.length).join("\n")}
 
 Options:
   -h, --help     Show this help, or help for a command
@@ -340,7 +364,11 @@ function commandHelp(command: Command): string {
       "Arguments:\n  <url>  The repository to clone. Omit it to adopt the clone containing the current folder.\n  <dir>  The folder to clone into. Defaults to the repository's name.",
     );
   }
-  if (command.passthrough) {
+  if (command.passthrough === "optional") {
+    sections.push(
+      `<args>            Arguments for ${command.name}, after \`--\`.`,
+    );
+  } else if (command.passthrough) {
     sections.push("<command>         The command to run, after `--`.");
   }
   const options: Record<string, string> = {
@@ -369,7 +397,7 @@ function parseArguments(
   command: Command,
   args: readonly string[],
 ): Parsed | string {
-  if (command.passthrough && !args.includes("--")) {
+  if (command.passthrough === true && !args.includes("--")) {
     // npm's PowerShell launcher for weka loses the dashes unless they are quoted.
     const hint =
       process.platform === "win32"
@@ -419,7 +447,7 @@ function parseArguments(
   if (positionals.length > command.maxPositionals) {
     return `unexpected argument '${positionals[command.maxPositionals]}'`;
   }
-  if (command.passthrough && rest.length === 0) {
+  if (command.passthrough === true && rest.length === 0) {
     return "missing command; pass it after `--`";
   }
   return { positionals, flags, values, rest };

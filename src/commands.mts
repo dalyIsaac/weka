@@ -135,6 +135,11 @@ export const COMMANDS: readonly Command[] = [
         summary:
           "Create the branch from this one, instead of from the default branch",
       },
+      "--name": {
+        value: "<name>",
+        summary:
+          "Name the worktree's folder and dev container this, instead of after the branch",
+      },
     },
     passthrough: false,
     refreshesSchema: true,

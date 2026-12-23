@@ -69,7 +69,7 @@ describe(
 
     before(() => {
       // A missing engine fails the tests here; it never skips them.
-      docker("info", "--format", "{{.ServerVersion}}");
+      docker("info");
       ensureBuilt();
       dir = makeTempDir("weka-real-");
       const template = createRepoTemplate({ fixture: FIXTURE_REPO });

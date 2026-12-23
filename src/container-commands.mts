@@ -9,15 +9,20 @@ import { join, resolve } from "node:path";
 
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
 import {
+  FIXED_TIMES_OUTPUT,
   composeArgs,
+  composeBuildContents,
   composeConfig,
   ensureImage,
+  fixedTimesEnv,
   imageContents,
+  isPodman,
   projectEnv,
   pullImage,
   removeContainers,
   stopContainers,
   stopRunning,
+  supportsFixedTimes,
   worktreeContainers,
   type ComposeBuild,
   type ComposeModel,
@@ -39,6 +44,7 @@ import {
   renderDevcontainer,
   type GenerateInput,
   type Generated,
+  type PodmanOptions,
   type PortMapping,
 } from "./devcontainer-config.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
@@ -402,11 +408,29 @@ function prepareImage(images: Images, image: string): void {
   ensureImage(image, images.worktree);
 }
 
+/**
+ * Builds the project's images. Returns what identifies their content, or
+ * undefined when only the images themselves can.
+ */
+function buildCompose(
+  files: readonly string[],
+  project: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): string[] | undefined {
+  const args = [...composeArgs(files), "build"];
+  const result = exec("docker", args, { cwd, env, output: "stream" });
+  if (!result.ok) throw new Error("docker compose build failed");
+  return supportsFixedTimes(cwd)
+    ? composeBuildContents(files, project, cwd, env)
+    : undefined;
+}
+
 function composeImages(images: Images, files: readonly string[]): string[] {
   const dir = join(images.worktree, DEVCONTAINER_DIR);
   const model = composeConfig(files, dir, images.env);
   const refs: string[] = [];
-  let builds = false;
+  const built: string[] = [];
   for (const [name, { image, build }] of Object.entries(model.services)) {
     if (build === undefined) {
       if (image === undefined) continue;
@@ -414,8 +438,7 @@ function composeImages(images: Images, files: readonly string[]): string[] {
       refs.push(image);
       continue;
     }
-    builds = true;
-    refs.push(image ?? `${model.name}-${name}`);
+    built.push(image ?? `${model.name}-${name}`);
     if (images.rebuild) {
       const buildArgs = Object.fromEntries(
         Object.entries(build.args ?? {}).flatMap(([key, value]) =>
@@ -425,15 +448,13 @@ function composeImages(images: Images, files: readonly string[]): string[] {
       pullBases(images, () => composeDockerfile(build, dir), buildArgs);
     }
   }
-  if (builds) {
-    const result = exec("docker", [...composeArgs(files), "build"], {
-      cwd: dir,
-      env: images.env,
-      output: "stream",
-    });
-    if (!result.ok) throw new Error("docker compose build failed");
+  if (built.length > 0) {
+    const contents = buildCompose(files, model.name, dir, images.env);
+    if (contents !== undefined) {
+      return [...imageContents(refs.toSorted(), dir), ...contents];
+    }
   }
-  return imageContents(refs.toSorted(), dir);
+  return imageContents([...refs, ...built].toSorted(), dir);
 }
 
 /** Builds the Dockerfile that `build.dockerfile`, or the older `dockerFile`, names. */
@@ -457,9 +478,22 @@ function dockerfileImage(images: Images): string[] {
       pullBases(images, () => readFileSync(path, "utf8"), buildArgs);
     }
   }
+  // This image is only for comparing: `devcontainer up` builds its own.
+  const fixed = supportsFixedTimes(worktree);
   const result = runDevcontainer(
-    ["build", "--workspace-folder", ".", "--image-name", images.imageName],
-    { cwd: worktree, env: images.env, output: "progress" },
+    [
+      "build",
+      "--workspace-folder",
+      ".",
+      "--image-name",
+      images.imageName,
+      ...(fixed ? ["--output", FIXED_TIMES_OUTPUT] : []),
+    ],
+    {
+      cwd: worktree,
+      env: fixed ? fixedTimesEnv(images.env) : images.env,
+      output: "progress",
+    },
   );
   if (!result.ok) throw cliError("build", result);
   return imageContents([images.imageName], worktree);
@@ -483,12 +517,32 @@ function buildImages(images: Images): string[] {
   return imageContents([ref], images.worktree);
 }
 
-/** Throws when a Compose service publishes ports, which is weka's job. */
+/**
+ * What the dev container's Compose service needs with Podman on Linux, or
+ * undefined with another engine. The user's own `userns_mode` wins. Podman has
+ * keep-id only without root, and it would lock a root user out of the workspace.
+ */
+function podmanOptions(
+  model: ComposeModel,
+  devcontainer: Readonly<Record<string, unknown>>,
+  cwd: string,
+): PodmanOptions | undefined {
+  if (process.platform !== "linux" || !isPodman(cwd)) return undefined;
+  const service = model.services[String(devcontainer["service"])];
+  const user = devcontainer["remoteUser"] ?? devcontainer["containerUser"];
+  const isRoot = user === undefined || user === "root" || user === "0";
+  return {
+    keepId:
+      !isRoot && process.getuid?.() !== 0 && service?.userns_mode === undefined,
+  };
+}
+
+/** Throws when a Compose service publishes ports, which is weka's job. Returns the merged Compose files. */
 function refuseComposePorts(
   worktree: string,
   files: readonly string[],
   env: NodeJS.ProcessEnv,
-): void {
+): ComposeModel {
   const dir = join(worktree, DEVCONTAINER_DIR);
   mkdirSync(dir, { recursive: true });
   const model: ComposeModel = composeConfig(files, dir, env, {
@@ -497,7 +551,7 @@ function refuseComposePorts(
   const names = Object.entries(model.services)
     .filter(([, service]) => (service.ports ?? []).length > 0)
     .map(([name]) => name);
-  if (names.length === 0) return;
+  if (names.length === 0) return model;
   throw new Error(
     `these Compose services declare ports: ${names.join(", ")}. weka publishes ports itself, ` +
       `so remove them and list the ports in the "ports" section of ${CONFIG_FILE}.`,
@@ -562,8 +616,10 @@ export async function up(
 
   const { own, all } = worktreeContainers(key, worktree);
   const container = own[0];
+  let podman: PodmanOptions | undefined;
   if (userComposeFiles !== undefined) {
-    refuseComposePorts(worktree, userComposeFiles, env);
+    const model = refuseComposePorts(worktree, userComposeFiles, env);
+    podman = podmanOptions(model, devcontainer, worktree);
   }
 
   const containerPorts = config.ports ?? {};
@@ -590,6 +646,7 @@ export async function up(
     gitCommonDir,
     gitDir,
     ports,
+    podman,
   };
   const generated = generateDevcontainer(input);
   writeGenerated(worktree, generated);

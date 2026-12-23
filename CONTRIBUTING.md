@@ -102,7 +102,7 @@ In the [dev container](#in-a-dev-container), `wk` runs the usual tasks, from any
 `wk test containers` and `wk test shells` set the variable that those tests need.
 On your machine, use `node scripts/wk.mts` instead.
 
-`wk` is a [custom CLI](docs/custom-clis.md), in `scripts/wk.mts`.
+`wk` is a [custom CLI](docs/custom-clis.md), in `scripts/wk.mts`, which `cli` in `weka.json` adds to the container.
 CI runs the npm scripts themselves.
 
 ## Dependencies

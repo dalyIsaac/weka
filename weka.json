@@ -19,7 +19,11 @@
     "postStartCommand": "npm ci --prefer-offline",
     "customizations": {
       "vscode": {
-        "extensions": ["github.vscode-pull-request-github", "oxc.oxc-vscode"]
+        "extensions": [
+          "anthropic.claude-code",
+          "github.vscode-pull-request-github",
+          "oxc.oxc-vscode"
+        ]
       }
     }
   }

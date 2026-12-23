@@ -110,6 +110,9 @@ What isn't protected:
   Keeping the token out would need a proxy that adds it to each request.
   Weka doesn't have one, because [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) don't let other developers' tools handle Claude subscription logins that way.
 - Forwarded values can show up in your machine's process list while a command runs.
+- **Claude Code's own [Bash sandbox](https://code.claude.com/docs/en/sandboxing) is off**, unless your settings turn it on.
+  Docker's default seccomp profile stops it from starting, and a weaker profile would make the container less secure for everything in it.
+  The container and its [network allowlist](network.md) limit Claude's commands instead.
 - Code in one worktree's container can change the kept folders, which the repository's other worktrees use.
   That includes installed plugins.
   The same goes for [shell history](commands.md#shell-history).

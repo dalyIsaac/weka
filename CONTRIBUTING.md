@@ -227,6 +227,7 @@ Every end-to-end test gets a temporary `WEKA_STATE_DIR`, so your own port regist
 
 Real-container tests are in `test/containers/`.
 They run `weka up`, `down`, `rm`, `exec` and `shell` against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
+One also runs a [custom CLI](docs/custom-clis.md) in its container, and needs the npm registry to install weka there.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing engine fails them.
 CI runs them on Linux only, in one job with Docker and one for each supported version of Podman.
@@ -246,9 +247,9 @@ WEKA_REAL_CONTAINERS=1 npm run test:containers
 ```
 
 In PowerShell, set `$env:WEKA_REAL_CONTAINERS = "1"` first.
-The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu` and `registry:2` when they are missing.
+The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu`, `node:22-bookworm` and `registry:2` when they are missing.
 The `--rebuild` test runs a registry on a loopback address, so that it can publish a newer base image.
-They remove the containers, networks, volumes and images that they create, but keep those two images and the build cache.
+They remove the containers, networks, volumes and images that they create, but keep those three images and the build cache.
 
 ### Shell completion tests
 

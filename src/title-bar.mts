@@ -70,7 +70,7 @@ if status is-interactive; and isatty stdout; and test "$TERM_PROGRAM" = vscode; 
 end`;
 
 /** `text` as one word of a sh script. */
-const quote = (text: string): string =>
+export const quote = (text: string): string =>
   `'${text.replaceAll("'", String.raw`'\''`)}'`;
 
 /**

@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { VSCODE_AREAS, type Colour } from "./colour.mts";
 import { ownedFieldProblems } from "./config.mts";
 import { wekaVariables, type EnvEntries } from "./env.mts";
+import { GIT_SETTINGS } from "./git-settings.mts";
+import { CREDENTIAL_HELPER } from "./github.mts";
 import { PERSIST_DIR } from "./harnesses.mts";
 import { HISTORY_DIR } from "./history.mts";
 import { shortHash, slugify } from "./names.mts";
@@ -375,6 +377,9 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     ...gitConfigEnv(userEnv, [
       ["safe.directory", folder || "/"],
       ["gc.worktreePruneExpire", "never"],
+      CREDENTIAL_HELPER,
+      // Written when the container starts. git ignores it while it is missing.
+      ["include.path", GIT_SETTINGS],
     ]),
   };
   const result: Record<string, unknown> = {

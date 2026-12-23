@@ -21,6 +21,8 @@ import {
   type GenerateInput,
   type PortMapping,
 } from "../src/devcontainer-config.mts";
+import { GIT_SETTINGS } from "../src/git-settings.mts";
+import { CREDENTIAL_HELPER } from "../src/github.mts";
 import { envSuffix } from "../src/env.mts";
 import { PERSIST_DIR } from "../src/harnesses.mts";
 import { assignSlugs, shortHash } from "../src/names.mts";
@@ -421,10 +423,12 @@ describe("generateDevcontainer properties", () => {
         const strung = stringRecord(env);
         const settings = gitSettings(strung);
         const folder = String(out["workspaceFolder"]).replace(/\/$/, "");
-        assert.equal(settings.length, userCount + 2);
+        assert.equal(settings.length, userCount + 4);
         assert.deepEqual(settings.slice(userCount), [
           ["safe.directory", folder],
           ["gc.worktreePruneExpire", "never"],
+          CREDENTIAL_HELPER,
+          ["include.path", GIT_SETTINGS],
         ]);
         const numbered = Object.keys(env).filter((key) =>
           key.startsWith("GIT_CONFIG_KEY_"),
@@ -450,7 +454,7 @@ describe("generateDevcontainer properties", () => {
           },
         });
         const env = record(out["containerEnv"]);
-        assert.equal(env["GIT_CONFIG_COUNT"], "2");
+        assert.equal(env["GIT_CONFIG_COUNT"], "4");
         assert.equal(env["GIT_CONFIG_KEY_0"], "safe.directory");
       },
       { testCases: 100 },
@@ -724,12 +728,12 @@ describe("generateDevcontainer properties", () => {
               }
             : {};
         const env = { ...stringRecord(first.devcontainer["containerEnv"]) };
-        // weka's two git settings are the last two; the user's stay.
-        const count = Number(env["GIT_CONFIG_COUNT"]) - 2;
+        // weka's four git settings are the last ones; the user's stay.
+        const count = Number(env["GIT_CONFIG_COUNT"]) - 4;
         env["GIT_CONFIG_COUNT"] = String(count);
         const userEnv = record(input.devcontainer?.["containerEnv"] ?? {});
         if (!("GIT_CONFIG_COUNT" in userEnv)) delete env["GIT_CONFIG_COUNT"];
-        for (const i of [count, count + 1]) {
+        for (let i = count; i < count + 4; i++) {
           delete env[`GIT_CONFIG_KEY_${i}`];
           delete env[`GIT_CONFIG_VALUE_${i}`];
         }
@@ -835,10 +839,10 @@ describe("generateDevcontainer", () => {
     assert.deepEqual(Object.keys(record(devcontainer["containerEnv"])), [
       "WEKA_DEVCONTAINER",
       "GIT_CONFIG_COUNT",
-      "GIT_CONFIG_KEY_0",
-      "GIT_CONFIG_VALUE_0",
-      "GIT_CONFIG_KEY_1",
-      "GIT_CONFIG_VALUE_1",
+      ...[0, 1, 2, 3].flatMap((i) => [
+        `GIT_CONFIG_KEY_${i}`,
+        `GIT_CONFIG_VALUE_${i}`,
+      ]),
     ]);
   });
 

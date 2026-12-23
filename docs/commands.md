@@ -246,6 +246,8 @@ It can't see the other worktrees, so it would remove their records.
 On Windows, files with CRLF line endings show as modified in the container.
 To avoid that, set the line endings in `.gitattributes`, for example `* text=auto eol=lf`.
 
+`weka up` gives git in the container your name, your email and your [GitHub login and commit signing](github.md).
+
 ### Compose
 
 - `workspaceFolder` can't contain `${...}` variables.

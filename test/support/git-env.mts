@@ -3,7 +3,7 @@ const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 
 /**
  * Environment that makes git ignore the developer's own configuration, so tests
- * never sign commits, run hooks from a global template, or pick up their identity.
+ * never use the GitHub login, sign commits, run hooks from a global template, or pick up their identity.
  * Pass it to every process that runs git, including the weka CLI, which spawns git itself.
  */
 export function isolatedGitEnv(
@@ -37,5 +37,9 @@ export function isolatedGitEnv(
     GIT_COMMITTER_NAME: "weka tests",
     GIT_COMMITTER_EMAIL: "weka-tests@example.invalid",
     GIT_TERMINAL_PROMPT: "0",
+    // The developer's GitHub login, which weka gives to dev containers.
+    GH_CONFIG_DIR: NULL_DEVICE,
+    GH_TOKEN: "",
+    GITHUB_TOKEN: "",
   };
 }

@@ -1,0 +1,310 @@
+/** The host's git settings that a dev container needs, and how it gets them. */
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { exec } from "./exec.mts";
+import { quote } from "./title-bar.mts";
+
+/** Where weka's files are in the container. */
+const DIR = "/etc/weka";
+/** Settings that win over every other file. containerEnv includes it. */
+export const GIT_SETTINGS = `${DIR}/gitconfig`;
+/** Settings that the container user's own files win over. */
+const GIT_DEFAULTS = `${DIR}/gitconfig-defaults`;
+/** What git runs to sign. */
+const SIGN = `${DIR}/sign`;
+/** Passes requests to sign on to the host. See signer.mts. */
+export const SIGN_RELAY = `${DIR}/sign-relay`;
+/** Holds the requests. It belongs to the dev container's user. */
+export const SIGN_DIR = `${DIR}/signing`;
+
+export type Format = "openpgp" | "ssh" | "x509";
+
+const PROGRAMS: Record<Format, string> = {
+  openpgp: "gpg",
+  ssh: "ssh-keygen",
+  x509: "gpgsm",
+};
+
+/** How to sign on the host. */
+export interface Signing {
+  format: Format;
+  program: string;
+  /** user.signingKey. */
+  key: string | undefined;
+  /** gpg.ssh.defaultKeyCommand, for when there is no key. */
+  keyCommand: string | undefined;
+}
+
+export interface HostGit {
+  /** Undefined when the host isn't set up to sign. */
+  signing: Signing | undefined;
+  /** Settings for GIT_DEFAULTS, by key. */
+  defaults: Record<string, string>;
+}
+
+/** The scopes that code in a container can't change. It can write the repository's own config. */
+const TRUSTED = new Set(["system", "global", "command"]);
+
+const DEFAULTS = new Set([
+  "user.name",
+  "user.email",
+  "commit.gpgsign",
+  "tag.gpgsign",
+  "tag.forcesignannotated",
+]);
+
+const isTrue = (value: string | undefined): boolean =>
+  value !== undefined && !/^(false|no|off|0|)$/i.test(value);
+
+/** Expands `~/`, as git does in paths. */
+function expand(path: string): string {
+  return path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+}
+
+type Settings = ReadonlyMap<string, string>;
+
+/** The settings in what `git config --list --show-scope --null` printed: all, and only the trusted ones. */
+function readSettings(output: string): { all: Settings; trusted: Settings } {
+  const all = new Map<string, string>();
+  const trusted = new Map<string, string>();
+  const parts = output.split("\0");
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const entry = parts[i + 1] ?? "";
+    const end = entry.indexOf("\n");
+    // A key without a value is true.
+    const key = end === -1 ? entry : entry.slice(0, end);
+    const value = end === -1 ? "true" : entry.slice(end + 1);
+    all.set(key, value);
+    if (TRUSTED.has(parts[i] ?? "")) trusted.set(key, value);
+  }
+  return { all, trusted };
+}
+
+/** The host's signing program for a format, as git picks it. */
+function programFor(format: Format, trusted: Settings): string {
+  const program =
+    trusted.get(`gpg.${format}.program`) ??
+    (format === "openpgp" ? trusted.get("gpg.program") : undefined);
+  return expand(program || PROGRAMS[format]);
+}
+
+/**
+ * Reads what `git config --list --show-scope --null` printed. Programs come only
+ * from the user's own files, because the host runs them. The repository's config
+ * can pick the format and the key, which many people set for each repository.
+ */
+export function parseHostGit(output: string): HostGit {
+  const { all, trusted } = readSettings(output);
+  const defaults = Object.fromEntries(
+    [...trusted].filter(([name]) => DEFAULTS.has(name)),
+  );
+  const key = all.get("user.signingkey") || undefined;
+  const keyCommand = trusted.get("gpg.ssh.defaultkeycommand");
+  const signs =
+    key !== undefined ||
+    keyCommand !== undefined ||
+    ["commit.gpgsign", "tag.gpgsign"].some((name) => isTrue(all.get(name)));
+  if (!signs) return { signing: undefined, defaults };
+
+  const given = all.get("gpg.format");
+  const format = given === "ssh" || given === "x509" ? given : "openpgp";
+  return {
+    signing: {
+      format,
+      program: programFor(format, trusted),
+      key: key && expand(key),
+      keyCommand,
+    },
+    defaults,
+  };
+}
+
+/** The host's settings for a worktree, which its own conditional includes can depend on. */
+export function hostGit(worktree: string): HostGit {
+  const args = ["config", "--list", "--show-scope", "--null"];
+  const result = exec("git", args, { cwd: worktree });
+  return parseHostGit(result.ok ? result.stdout : "");
+}
+
+/** Settings as the text of a git config file. The keys are weka's own. */
+export function gitConfigText(
+  settings: ReadonlyArray<readonly [key: string, value: string]>,
+): string {
+  return settings
+    .map(([key, value]) => {
+      const start = key.indexOf(".");
+      const end = key.lastIndexOf(".");
+      const section = key.slice(0, start);
+      const name =
+        start === end
+          ? `[${section}]`
+          : `[${section} "${key.slice(start + 1, end)}"]`;
+      const escaped = value
+        .replaceAll("\\", "\\\\")
+        .replaceAll('"', '\\"')
+        .replaceAll("\n", "\\n")
+        .replaceAll("\t", "\\t");
+      return `${name}\n\t${key.slice(end + 1)} = "${escaped}"\n`;
+    })
+    .join("");
+}
+
+/** The settings for GIT_SETTINGS. */
+function settingsFor(
+  signing: Signing | undefined,
+  githubToken: boolean,
+): [key: string, value: string][] {
+  const github = "url.https://github.com/.insteadof";
+  return [
+    // The container has the token, but not the host's SSH keys.
+    ...(githubToken
+      ? ([
+          [github, "git@github.com:"],
+          [github, "ssh://git@github.com/"],
+        ] as [string, string][])
+      : []),
+    ...(signing === undefined
+      ? []
+      : ([
+          ["gpg.format", signing.format],
+          [`gpg.${signing.format}.program`, SIGN],
+          // The host picks the key. git needs one that looks like a key.
+          [
+            "user.signingkey",
+            signing.format === "ssh" ? "ssh-ed25519 weka" : "weka",
+          ],
+        ] as [string, string][])),
+  ];
+}
+
+/** Defines `alive`: whether process $1 is the relay. Its number may belong to another process by now. */
+const ALIVE = `alive() { [ -n "$1" ] && grep -q ${SIGN_RELAY} "/proc/$1/cmdline" 2>/dev/null; }`;
+
+/**
+ * Signs what git gives it, as gpg or ssh-keygen would, by asking the relay.
+ * Anything else, such as a check, goes to the real program in the container.
+ */
+const signScript = (dir: string, program: string): string => `#!/bin/sh
+# 'weka up' writes this file. git runs it to sign, and your own machine makes the signature.
+fail() { printf 'weka: %s\\n' "$1" >&2; exit 1; }
+${ALIVE}
+file=
+case " $* " in
+  *' -Y sign '*) for file; do :; done ;;
+  *' -bsau '*) ;;
+  *) exec ${program} "$@" ;;
+esac
+pid=$(cat ${dir}/pid 2>/dev/null)
+gone="can't sign, because weka isn't running on your machine for this container. Run 'weka up' there."
+alive "$pid" || fail "$gone"
+job=$(mktemp -d ${dir}/job.XXXXXX) || exit 1
+trap 'rm -rf "$job"' EXIT
+trap 'exit 130' HUP INT TERM
+if [ -n "$file" ]; then base64 < "$file"; else base64; fi | tr -d '\\r\\n' > "$job/payload"
+echo "\${job##*/}" > ${dir}/queue
+until [ -e "$job/done" ]; do
+  alive "$pid" || fail "$gone"
+  sleep 0.1
+done
+if [ ! -s "$job/ok" ]; then fail "your machine couldn't sign: $(cat "$job/error" 2>/dev/null)"; fi
+if [ -n "$file" ]; then
+  cat "$job/ok" > "$file.sig"
+else
+  cat "$job/ok"
+  # git looks for this line.
+  printf '\\n[GNUPG:] SIG_CREATED \\n' >&2
+fi
+`;
+
+/**
+ * Prints each request as `<job> <payload>`, and reads `<job> ok|error <text>`
+ * back, with the payload and the text in base64. It stops when weka on the host
+ * does, which closes its stdin. With `keep`, it leaves one that runs already.
+ */
+const relayScript = (dir: string): string => `# 'weka up' writes this file.
+${ALIVE}
+cd ${dir} || exit 1
+pid=$(cat pid 2>/dev/null)
+if alive "$pid"; then
+  if [ "$1" = keep ]; then exit 0; fi
+  kill "$pid"
+fi
+umask 077
+rm -rf job.* queue
+mkfifo queue || exit 1
+# Open for writing too, so that reading never ends.
+exec 3<>queue 4<&0
+echo $$ > pid
+{
+  while read -r job status text; do
+    if [ -d "$job" ]; then
+      printf %s "$text" | base64 -d > "$job/$status"
+      : > "$job/done"
+    fi
+  done
+  if alive $$; then kill $$; fi
+} <&4 3<&- >/dev/null 2>&1 &
+exec 4<&- </dev/null
+while read -r job <&3; do
+  case $job in *[!A-Za-z0-9.]*) continue ;; esac
+  if [ -s "$job/payload" ]; then printf '%s %s\\n' "$job" "$(cat "$job/payload")"; fi
+done
+`;
+
+export interface GitSetUp {
+  host: HostGit;
+  githubToken: boolean;
+  /** The id of the dev container's user. */
+  uid: string;
+}
+
+/**
+ * The root script that gives the container its settings. It replaces those of the
+ * last time. `root` goes before every path, for weka's own tests.
+ */
+export function gitSetUpScript(
+  { host, githubToken, uid }: GitSetUp,
+  root = "",
+): string {
+  const { signing, defaults } = host;
+  const at = (path: string): string => `${root}${path}`;
+  const dir = at(SIGN_DIR);
+  const inRoot = (text: string): string =>
+    root === "" ? text : text.replaceAll(DIR, at(DIR));
+  const files: [path: string, text: string][] = [
+    [GIT_SETTINGS, inRoot(gitConfigText(settingsFor(signing, githubToken)))],
+    [GIT_DEFAULTS, gitConfigText(Object.entries(defaults))],
+  ];
+  if (signing !== undefined) {
+    files.push(
+      [SIGN, inRoot(signScript(SIGN_DIR, PROGRAMS[signing.format]))],
+      [SIGN_RELAY, inRoot(relayScript(SIGN_DIR))],
+    );
+  }
+  const write = files.map(([path, text]) => {
+    const target = quote(at(path));
+    // Moved into place, because a shell reads a script while it runs it.
+    return `printf %s ${quote(text)} > ${target}.new && mv -f ${target}.new ${target}`;
+  });
+  return [
+    "set -e",
+    "umask 022",
+    `mkdir -p ${quote(at(DIR))}`,
+    ...write,
+    ...(signing === undefined
+      ? [`rm -f ${quote(at(SIGN))} ${quote(at(SIGN_RELAY))}`]
+      : [
+          `chmod 755 ${quote(at(SIGN))}`,
+          `mkdir -p ${quote(dir)}`,
+          `chmod 700 ${quote(dir)}`,
+          `chown ${uid} ${quote(dir)}`,
+        ]),
+    "if command -v git >/dev/null; then",
+    `  if ! git config --system --get-all include.path 2>/dev/null | grep -qxF ${quote(at(GIT_DEFAULTS))}; then`,
+    `    git config --system --add include.path ${quote(at(GIT_DEFAULTS))}`,
+    "  fi",
+    "fi",
+    "",
+  ].join("\n");
+}

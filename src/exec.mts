@@ -1,9 +1,12 @@
 import { statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 
-import { spawnSync as shellSpawnSync } from "node:child_process";
+import {
+  spawnSync as shellSpawnSync,
+  type ChildProcess,
+} from "node:child_process";
 
-import { spawnSync } from "cross-spawn";
+import { spawn, spawnSync } from "cross-spawn";
 
 /** The outcome of running a program. `stdout` and `stderr` are trimmed, and empty when they weren't captured. */
 export interface ExecResult {
@@ -20,7 +23,7 @@ export interface ExecOptions {
   /** Kills the program after this long. No limit by default. */
   timeoutMs?: number;
   /** What the program reads from stdin, which is otherwise empty. Not with `inherit`. */
-  input?: string;
+  input?: string | Buffer;
   /**
    * Where the program's output goes. `capture` (the default) returns both
    * streams. `progress` returns stdout and shows stderr live. `stream` shows
@@ -85,6 +88,29 @@ function findOnWindowsPath(
     .find(isFile);
 }
 
+function findProgram(
+  command: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  return process.platform === "win32"
+    ? findOnWindowsPath(command, env)
+    : command;
+}
+
+/** Starts a program with pipes for stdin and stdout, or returns undefined when it isn't on PATH. */
+export function start(
+  command: string,
+  args: readonly string[],
+): ChildProcess | undefined {
+  const program = findProgram(command);
+  return program === undefined
+    ? undefined
+    : spawn(program, [...args], {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+      });
+}
+
 /**
  * Runs a program and waits for it, with no stdin unless `input` is given or `output` is `inherit`. cross-spawn quotes the
  * arguments for Windows `.cmd` shims such as code.cmd, which can't take
@@ -94,10 +120,7 @@ function findOnWindowsPath(
  */
 export const exec: Exec = (command, args, options = {}) => {
   try {
-    const program =
-      process.platform === "win32"
-        ? findOnWindowsPath(command, options.env ?? process.env)
-        : command;
+    const program = findProgram(command, options.env);
     if (program === undefined) {
       return {
         ok: false,

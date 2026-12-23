@@ -146,6 +146,9 @@ const BRANCHES = [
   SCOPED,
 ].concat(AMBIGUOUS, Object.values(HOSTILE), Object.values(ENDS_IN_QUOTE));
 
+/** Where this repository is mounted, read-only. */
+const CHECKOUT = "/checkout";
+
 const container = (stage: Stage): string => `${token}-${stage}`;
 
 /** Runs docker, fails when it does, and returns its output. Not exec(), so that calls can overlap. */
@@ -366,6 +369,9 @@ describe(
           await docker(["build", "-q", "--target", stage, "-t", name, dir]);
           await docker(
             ["run", "-d", "--rm", "--init", "--network", "none"].concat([
+              // For the setup-local-weka scripts.
+              "-v",
+              `${REPO_ROOT}:${CHECKOUT}:ro`,
               "--name",
               name,
               name,
@@ -403,6 +409,21 @@ describe(
       describe(sh.id, () => {
         it("is the version that it stands for", () => {
           assert.match(versions.get(sh.id) ?? "", sh.version);
+        });
+
+        it("runs the checkout's weka after its setup script", async () => {
+          const [program = ""] = sh.command;
+          const extension =
+            { fish: "fish", powershell: "ps1" }[sh.completion] ?? "sh";
+          const script = `${CHECKOUT}/scripts/setup-local-weka.${extension}`;
+          const setup = extension === "ps1" ? script : `source ${script}`;
+          const output = await inside(sh.stage, '"$1" -c "$2"', [
+            program,
+            `${setup}; weka about`,
+          ]);
+          assert.match(output, /weka now runs from \/checkout in this shell/);
+          // Where it is installed.
+          assert.match(output, /\/checkout$/m);
         });
 
         for (const [index, { name, expected }] of stepsFor(sh).entries()) {

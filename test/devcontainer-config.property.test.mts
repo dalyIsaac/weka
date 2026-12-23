@@ -461,6 +461,26 @@ describe("generateDevcontainer properties", () => {
     );
   });
 
+  it("adds only the user namespace and SELinux option for Podman, and only to a Compose service", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        const keepId = tc.draw(gs.booleans());
+        const without = generateDevcontainer(input);
+        const given = generateDevcontainer({ ...input, podman: { keepId } });
+        const added =
+          '    security_opt:\n      - "label=disable"\n' +
+          (keepId ? '    userns_mode: "keep-id"\n' : "");
+        assert.deepEqual(given, {
+          ...without,
+          composeOverride:
+            without.composeOverride && without.composeOverride + added,
+        });
+      },
+      { testCases: 200 },
+    );
+  });
+
   it("gives a different configHash when the same text is split differently", () => {
     hegel.test(
       (tc) => {

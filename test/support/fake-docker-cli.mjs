@@ -23,6 +23,11 @@
 //                          A new value stands for a lost build cache.
 //   WEKA_FAKE_CLASSIC_STORE  "1" makes the engine one without the containerd
 //                          image store, which can't fix the times.
+//   WEKA_FAKE_PODMAN       "1" prints what Podman does where weka reads something
+//                          that differs: the keys of `network inspect`, and
+//                          localhost/ before the names of built images. It
+//                          also has no containerd image store, and `--version`
+//                          names Podman.
 //   WEKA_FAKE_EXEC         What the command given to `docker exec` or `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
@@ -30,8 +35,8 @@
 //
 // Commands:
 //   docker --version | info
-//   docker ps [-a] [--filter label=k[=v]]... [--format "{{json .}}"]
-//                          Prints names, or one JSON object per line.
+//   docker ps [-a] [-q] [--filter label=k[=v]]...
+//                          Prints names, or ids with -q.
 //   docker exec -i -u <user> <id> <cmd>...
 //                          As `devcontainer exec`, below.
 //   docker buildx version | bake -f -
@@ -107,6 +112,8 @@ appendFileSync(
   callsFile,
   `${JSON.stringify({ tool, args, cwd: process.cwd(), ...(tool === "code" && { project: process.env.COMPOSE_PROJECT_NAME }) })}\n`,
 );
+
+const PODMAN = process.env.WEKA_FAKE_PODMAN === "1";
 
 const OVERRIDE_FILE = "weka.compose.override.yml";
 
@@ -246,8 +253,9 @@ function sha256(...parts) {
   return `sha256:${hash.digest("hex")}`;
 }
 
-/** `name:latest` for a reference without a tag or digest. */
-function normaliseRef(ref) {
+/** `name:latest` for a reference without a tag or digest, and without Podman's localhost/. */
+function normaliseRef(reference) {
+  const ref = reference.replace(/^localhost\//, "");
   const last = ref.slice(ref.lastIndexOf("/") + 1);
   return ref.includes("@") || last.includes(":") ? ref : `${ref}:latest`;
 }
@@ -350,6 +358,7 @@ function tagBuilt(state, ref, layers) {
     id: `sha256:${randomBytes(32).toString("hex")}`,
     layers,
     config: { Labels: {} },
+    built: true,
   };
 }
 
@@ -364,13 +373,14 @@ function parseOverride(text) {
   for (const line of text.split(/\r?\n/)) {
     let match;
     if (line === "" || line === "services:") continue;
-    if ((match = /^name: (".*")$/.exec(line))) {
-      model.name = JSON.parse(match[1]);
+    if ((match = /^(?:| {4})(name|userns_mode): (".*")$/.exec(line))) {
+      const owner = { name: model, userns_mode: service }[match[1]];
+      owner[match[1]] = JSON.parse(match[2]);
     } else if ((match = /^ {2}(".*"):$/.exec(line))) {
       service = model.services[JSON.parse(match[1])] = {};
     } else if (
       service &&
-      (match = /^ {4}(labels|ports|volumes):$/.exec(line))
+      (match = /^ {4}(labels|ports|volumes|security_opt):$/.exec(line))
     ) {
       section = match[1];
       service[section] = section === "labels" ? {} : [];
@@ -664,7 +674,9 @@ function images([sub, ...rest]) {
   if (sub === "inspect") return inspectImages(rest);
   const state = loadState();
   if (sub === "ls") {
-    for (const ref of Object.keys(state.images)) console.log(normaliseRef(ref));
+    for (const [ref, { built }] of Object.entries(state.images)) {
+      console.log(`${PODMAN && built ? "localhost/" : ""}${normaliseRef(ref)}`);
+    }
   }
   return sub === "rm" ? removeImages(state, targets(rest)) : 0;
 }
@@ -692,25 +704,10 @@ function ps(rest) {
   const labelFilters = flagValues(rest, "--filter")
     .filter((filter) => filter.startsWith("label="))
     .map((filter) => filter.slice("label=".length));
-  const json = flagValues(rest, "--format")[0]?.includes("json");
   for (const c of loadState().containers) {
     if (!all && !c.running) continue;
     if (!labelFilters.every((expr) => matchesLabel(c.labels, expr))) continue;
-    if (!json) {
-      console.log(c.name);
-      continue;
-    }
-    console.log(
-      JSON.stringify({
-        ID: c.id,
-        Image: c.image,
-        Labels: Object.entries(c.labels)
-          .map(([key, value]) => `${key}=${value}`)
-          .join(","),
-        Names: c.name,
-        State: c.running ? "running" : "exited",
-      }),
-    );
+    console.log(rest.includes("-q") ? c.id : c.name);
   }
   return 0;
 }
@@ -737,13 +734,10 @@ function resource(kind, [sub, ...rest]) {
       rest,
       (ref) => {
         const name = find(ref);
-        return (
-          name && {
-            Name: name,
-            Labels: items[name].labels,
-            ...(items[name].id && { Id: items[name].id }),
-          }
-        );
+        if (!name) return undefined;
+        const { id, labels } = items[name];
+        if (PODMAN && kind === "network") return { name, id, labels };
+        return { Name: name, Labels: labels, ...(id && { Id: id }) };
       },
       `No such ${kind}`,
     );
@@ -769,7 +763,7 @@ function resource(kind, [sub, ...rest]) {
 function info(format) {
   if (format?.includes("DriverStatus")) {
     console.log(
-      process.env.WEKA_FAKE_CLASSIC_STORE === "1"
+      PODMAN || process.env.WEKA_FAKE_CLASSIC_STORE === "1"
         ? '[["Backing Filesystem","extfs"]]'
         : '[["driver-type","io.containerd.snapshotter.v1"]]',
     );
@@ -777,11 +771,16 @@ function info(format) {
   return 0;
 }
 
+/** `docker --version` */
+function version() {
+  console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
+  return 0;
+}
+
 function docker(sub, rest) {
   switch (sub) {
     case "--version":
-      console.log("Docker version 0.0.0-fake");
-      return 0;
+      return version();
     case "info":
       return info(flagValue(rest, "--format"));
     case "ps":

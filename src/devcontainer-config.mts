@@ -44,6 +44,13 @@ export interface GenerateInput {
   colour?: Colour;
   /** Named ports from `weka.json`, with their reserved host ports. */
   ports: Readonly<Record<string, PortMapping>>;
+  /** Set when the engine is Podman on Linux. Only for Compose: the dev container CLI handles the rest itself. */
+  podman?: PodmanOptions | undefined;
+}
+
+export interface PodmanOptions {
+  /** Whether the host's user has the same id in the container, so that a user other than root can write to the workspace. */
+  keepId: boolean;
 }
 
 export interface Generated {
@@ -222,6 +229,17 @@ function yamlString(value: string): string {
   return JSON.stringify(value);
 }
 
+/** What a Compose service needs with Podman, as the dev container CLI gives other containers. */
+function podmanLines(podman: PodmanOptions | undefined): string[] {
+  if (podman === undefined) return [];
+  return [
+    // SELinux would refuse access to the mounted folders.
+    "    security_opt:",
+    `      - ${yamlString("label=disable")}`,
+    ...(podman.keepId ? [`    userns_mode: ${yamlString("keep-id")}`] : []),
+  ];
+}
+
 /**
  * Builds a worktree's `.devcontainer/devcontainer.json` from the `devcontainer`
  * section plus the fields weka owns. A section that sets something weka owns
@@ -349,6 +367,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     const volume = `${input.worktreePath}:${workspaceFolder}:cached`;
     // Compose reads `$` as the start of a variable, and `$$` as a `$`.
     lines.push(`      - ${yamlString(volume.replaceAll("$", "$$$$"))}`);
+    lines.push(...podmanLines(input.podman));
     composeOverride = `${lines.join("\n")}\n`;
   } else {
     // Only a string or a list of strings is a Compose file reference.

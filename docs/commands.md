@@ -237,13 +237,43 @@ Without a URL, it uses the clone you are in, or the primary clone of the worktre
 
 The worktrees folder is `worktreesFolder` from `weka.json`, or `<repo-name>.worktrees/` beside the clone.
 
-It needs `git`, Node.js 22.18.0 or later, and Docker or a compatible `docker` command, such as Podman's.
+It needs `git`, Node.js 22.18.0 or later, and Docker or [Podman](#podman).
 
 ### PowerShell
 
 On Windows, in a terminal, `weka setup` offers to add a block to your PowerShell profiles, so that `weka exec -- <command>` works without quotes.
 Don't edit what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`, because running `weka setup` again overwrites it.
 To undo it, remove the block.
+
+## Podman
+
+Weka works with Podman 4.9 and 5 on Linux.
+CI runs the dev container tests with rootless Podman 4.9.3 and 5.7.0.
+Podman on Windows and macOS isn't tested.
+
+Weka runs `docker`, so `docker` must run Podman, for example through the `podman-docker` package.
+
+A config that uses Compose also needs:
+
+- Docker Compose, which `podman compose` runs. CI uses 5.8.1. `podman-compose` isn't supported, so `PODMAN_COMPOSE_PROVIDER` must be the path of `docker-compose` if Podman picks another one.
+- Podman's API service: `systemctl --user enable --now podman.socket`.
+- For a service with a `build`, this in `~/.config/containers/containers.conf`, then `systemctl --user restart podman.service`. Without it, the dev container CLI can't find the image that Compose built.
+
+  ```toml
+  [engine]
+  compat_api_enforce_docker_hub = false
+  ```
+
+For the dev container's service in a Compose config, Weka turns off SELinux labels, as the dev container CLI does for other containers.
+Without root, it also sets `userns_mode: keep-id`, so that the container's user can write to the worktree.
+It does so only when `remoteUser` or `containerUser` in `weka.json` names a user other than root, and the service has no `userns_mode` of its own.
+
+Known limits:
+
+- Podman 5.5 and later fetch a newer base image whenever they build a Dockerfile, not only with `weka up --rebuild`. The next `weka up` can then ask to recreate the container.
+- With Podman 4.9, recreating the dev container of a Compose config recreates the other services' containers too. Their volumes are kept.
+- Losing the build cache can count as a changed image, so that `weka up` asks to recreate the container.
+- Podman doesn't assume Docker Hub for an image name without a registry, such as `myteam/base`. Write `docker.io/myteam/base`, or add `docker.io` to `unqualified-search-registries` in `registries.conf`. Many popular images work without this.
 
 ## `weka completion <shell>`
 

@@ -732,6 +732,51 @@ describe("removing the images of a worktree", () => {
   });
 });
 
+describe("Podman", () => {
+  it("prints other keys and image names, and weka still finds everything", () => {
+    const fake = { WEKA_FAKE_PODMAN: "1" };
+    const fx = fixture({
+      "weka.json": COMPOSE_CONFIG,
+      "compose.json": {
+        ...COMPOSE,
+        services: { ...COMPOSE.services, app: { build: { context: "." } } },
+      },
+    });
+    writeText(join(fx.primary, "Dockerfile"), "FROM base:1\n");
+    git(fx.primary, ["add", "-A"]);
+    git(fx.primary, ["commit", "-q", "-m", "Add a Dockerfile"]);
+    git(fx.primary, ["push", "-q", "origin", "main"]);
+    const ok = (...args: string[]): CliResult => {
+      const result = fx.weka(args, { fake });
+      assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+      return result;
+    };
+
+    ok("new", "a");
+    assert.match(ok("up", "a").stdout, /already running/);
+    assert.match(fx.row("a", fake), /running/);
+    ok("down", "a");
+    assert.match(ok("up", "a").stdout, /^Started/);
+
+    const project = fx.project("a");
+    const { stdout } = ok("rm", "a", "--yes");
+    for (const line of [
+      "2 containers",
+      `network ${project}_default`,
+      `volume ${project}_data`,
+      "1 anonymous volume",
+      `image localhost/${project}-app`,
+    ]) {
+      assert.ok(stdout.includes(`  ${line}\n`), stdout);
+    }
+    const state = fx.fake.state();
+    assert.deepEqual(state.containers, []);
+    assert.deepEqual(state.networks, {});
+    assert.deepEqual(fx.volumes(), ["shared-data"]);
+    assert.deepEqual(images(fx), ["base:1", "db:1"]);
+  });
+});
+
 /** Runs a command with `answers`, by what a question ends with. The first question gets yes, and others their fallback. */
 const runAnswering = (
   fx: ReturnType<typeof fixture>,

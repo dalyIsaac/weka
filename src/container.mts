@@ -32,8 +32,6 @@ export interface ComposeResource {
   name: string;
 }
 
-const psLineSchema = z.object({ ID: z.string() });
-
 const containersSchema = z.array(
   z.object({
     Id: z.string(),
@@ -49,13 +47,26 @@ const containersSchema = z.array(
 );
 
 /** `docker volume inspect` and `docker network inspect`. Volumes have no Id. */
-const resourcesSchema = z.array(
-  z.object({
-    Id: z.string().optional(),
-    Name: z.string(),
-    Labels: z.record(z.string(), z.string()).nullish(),
-  }),
-);
+const resourceSchema = z.object({
+  Id: z.string().optional(),
+  Name: z.string(),
+  Labels: z.record(z.string(), z.string()).nullish(),
+});
+
+/** Podman's networks have the same keys in lower case. */
+const podmanNetworkSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    labels: z.record(z.string(), z.string()).nullish(),
+  })
+  .transform(({ id, name, labels }) => ({
+    Id: id,
+    Name: name,
+    Labels: labels,
+  }));
+
+const resourcesSchema = z.array(z.union([resourceSchema, podmanNetworkSchema]));
 
 const imagesSchema = z.array(
   z.object({
@@ -82,6 +93,7 @@ const composeModelSchema = z.object({
         image: z.string().optional(),
         build: buildSchema.optional(),
         ports: z.array(z.unknown()).nullish(),
+        userns_mode: z.string().optional(),
       }),
     )
     .default({}),
@@ -106,6 +118,10 @@ function docker(
   options: Pick<ExecOptions, "env" | "input" | "timeoutMs"> = {},
 ): string {
   return succeeded(exec("docker", args, { cwd, ...options }), what).stdout;
+}
+
+function outputLines(text: string): string[] {
+  return text.split(/\r?\n/).filter((line) => line.trim() !== "");
 }
 
 /**
@@ -143,15 +159,10 @@ function containersWithLabels(
   options: Pick<ExecOptions, "timeoutMs"> = {},
 ): Container[] {
   const filters = labels.flatMap((label) => ["--filter", `label=${label}`]);
-  const ids = docker(
-    cwd,
-    ["ps", "-a", ...filters, "--format", "{{json .}}"],
-    "docker ps",
-    options,
-  )
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== "")
-    .map((line) => psLineSchema.parse(JSON.parse(line)).ID);
+  // Not JSON, whose keys differ between Docker and Podman.
+  const ids = outputLines(
+    docker(cwd, ["ps", "-a", "-q", ...filters], "docker ps", options),
+  );
   if (ids.length === 0) return [];
   // ps joins labels with commas, so only inspect gives their exact values.
   const inspected = containersSchema.parse(
@@ -256,10 +267,6 @@ export function removeContainers(
   docker(cwd, ["rm", ...flags, ...ids], "docker rm");
 }
 
-function outputLines(text: string): string[] {
-  return text.split(/\r?\n/).filter((line) => line.trim() !== "");
-}
-
 /**
  * The volumes or networks that belong to the Compose project alone. One with a
  * `name` of its own in the Compose file can be shared with other projects, and
@@ -354,8 +361,9 @@ export function worktreeImages(
     .filter((ref) => ref.endsWith(":latest"))
     .map((ref) => ref.slice(0, -":latest".length))
     .filter((ref) => {
-      // Podman puts this before the name of an image that was built locally.
-      const name = ref.replace(/^localhost\//, "");
+      // Podman puts one of these before the name of an image that was built
+      // locally: the second when Compose built it, with Podman's defaults.
+      const name = ref.replace(/^(?:localhost|docker\.io\/library)\//, "");
       return (
         name === project ||
         name.startsWith(`${project}-`) ||
@@ -464,6 +472,11 @@ export function composeBuildContents(
   // If this fails, `weka rm` still removes them.
   exec("docker", ["image", "rm", ...refs], { cwd });
   return contents;
+}
+
+/** Whether `docker` runs Podman. */
+export function isPodman(cwd: string): boolean {
+  return /podman/i.test(exec("docker", ["--version"], { cwd }).stdout);
 }
 
 /** `compose` followed by a `-f` for each file. */

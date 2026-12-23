@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 
-import { confirmFromStdin } from "./confirm.mts";
 import { COMPLETE_COMMAND, completeOutput } from "./completion.mts";
 import {
   COMMANDS,
@@ -117,8 +116,9 @@ export async function run(
     color:
       options.color ??
       (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
-    confirm: confirmFromStdin,
-    // Questions are written to stderr, so that has to be visible too.
-    interactive: process.stdin.isTTY && process.stderr.isTTY,
+    // Prompts are written to stdout, and plain questions to stderr.
+    interactive:
+      process.stdin.isTTY && (process.stdout.isTTY || process.stderr.isTTY),
+    terminal: process.stdin.isTTY && process.stdout.isTTY,
   });
 }

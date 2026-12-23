@@ -10,7 +10,7 @@ import {
   configProblem,
 } from "./config.mts";
 import { canonicalPath } from "./paths.mts";
-import { setUpPowerShell } from "./powershell.mts";
+import { setUpShell } from "./shell-setup.mts";
 import { checkPrerequisites, prerequisiteError } from "./prerequisites.mts";
 import { installSchema } from "./schema.mts";
 
@@ -159,7 +159,10 @@ function clone(url: string, target: string): string | undefined {
  * repository name) or, with no arguments, adopts the clone containing the
  * current folder. Safe to run again.
  */
-export function setup(parsed: Parsed, context: Context): RunResult {
+export async function setup(
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
   const [url, dirArgument] = parsed.positionals;
 
   const problems = checkPrerequisites();
@@ -267,8 +270,8 @@ export function setup(parsed: Parsed, context: Context): RunResult {
   if (loaded.status === "none") {
     stderr += `warning: ${root} has no ${CONFIG_FILE}; run 'weka init' in it.\n`;
   }
-  const powerShell = setUpPowerShell(context);
-  stdout += powerShell.stdout;
-  stderr += powerShell.stderr;
+  const shell = await setUpShell(context);
+  stdout += shell.stdout;
+  stderr += shell.stderr;
   return { exitCode: 0, stdout, stderr };
 }

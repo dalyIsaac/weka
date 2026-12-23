@@ -39,8 +39,8 @@ const LOGIN_SHELL = [
 ].join("; ");
 
 /** Finds the worktree and checks that its folder is there and that the tools work. */
-function openTarget(context: Context, input: string | undefined): Target {
-  const target = findTarget(context, input);
+function openTarget(context: Context, parsed: Parsed): Target {
+  const target = findTarget(context, parsed);
   if (!existsSync(target.entry.path)) {
     throw new Error(`the folder ${target.entry.path} is missing`);
   }
@@ -87,7 +87,7 @@ function runInside(
   args: (target: Target) => readonly string[],
 ): RunResult {
   try {
-    const target = openTarget(context, parsed.positionals[0]);
+    const target = openTarget(context, parsed);
     const { entry } = target;
     const container = ownContainer(target);
     if (container?.running !== true) {
@@ -194,7 +194,7 @@ export async function runHarness(
   context: Context,
 ): Promise<RunResult> {
   try {
-    const target = openTarget(context, parsed.positionals[0]);
+    const target = openTarget(context, parsed);
     const { file, config } = loadTarget(target.entry, context);
     const harnesses = resolveHarnesses(config.harnesses);
     const harness = harnesses.get(name);
@@ -243,7 +243,7 @@ export async function codeWorktree(
         "VS Code's 'code' command isn't on PATH. Install VS Code (https://code.visualstudio.com). On macOS, then run 'Shell Command: Install 'code' command in PATH' from its Command Palette.",
       );
     }
-    const target = openTarget(context, parsed.positionals[0]);
+    const target = openTarget(context, parsed);
     const { entry, key } = target;
     const { started = "" } = await ensureRunning(
       target,

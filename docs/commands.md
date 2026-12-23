@@ -3,8 +3,8 @@
 Run `weka --help` to list the commands, or `weka <command> --help` for one command's arguments and options.
 
 `<branch or name>` is a worktree's branch or folder name.
-`new` and `rm` require it.
 `up`, `down`, `shell`, `exec`, `code` and the harnesses default to the current worktree.
+Otherwise, Weka [asks for it](#prompts) when you leave it out.
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.
 
@@ -12,7 +12,7 @@ The **primary clone** is the original clone of the repository, which the worktre
 weka
 ├── Set up a repository
 │   ├── init                                Create weka.json and the schema copy in this repository
-│   └── setup [<url> [<dir>]]               Clone or adopt the primary clone and create its worktrees folder
+│   └── setup [<url> [<dir>]]               Clone or adopt the primary clone, create its worktrees folder and set up your shell
 │
 │
 ├── Manage worktrees
@@ -50,6 +50,31 @@ weka
 ├── completion <shell>                      Print a script that adds tab completion to bash, zsh, fish or PowerShell
 └── about [--laser]                         Print the weka logo, version and install location
 ```
+
+## Prompts
+
+In a terminal, Weka asks for a `<branch or name>` that you leave out and that has no default:
+
+- `weka new` asks you to type a name.
+- `weka up`, `weka down`, `weka shell`, `weka exec`, `weka code` and the harnesses list the worktrees with the status of their dev containers, when you aren't in a worktree. Type to filter the list by branch or folder name.
+- `weka rm` always shows that list, without the worktree you are in. With `--yes` it asks nothing, so it needs the name.
+
+Press Ctrl+C to cancel.
+The command then prints `Aborted` and exits with 1.
+
+When stdin or stdout isn't a terminal, as in a script or a pipe, the command fails and says that the name is missing.
+
+Before Weka removes a worktree or recreates a running container, it asks yes or no.
+"No" is selected, so pressing Enter changes nothing.
+After a yes, `weka rm` and `weka prune` show checkboxes for the branches and images to remove as well.
+Use the arrow keys to move, Space to check or uncheck, and Enter to confirm.
+
+Without a terminal, these questions are plain text that a script can answer with `y` or `n` on stdin.
+
+## `weka init`
+
+`weka init` creates `weka.json` with the required keys, and the [other main keys](weka-json.md#keys) commented out.
+Uncomment `devcontainer` and set it up before you run `weka new`, which needs it to start the dev container.
 
 ## `weka new <branch or name>`
 
@@ -222,7 +247,7 @@ weka exec -- sh -c 'echo "$HOME" | wc -c'
 ```
 
 PowerShell drops the first unquoted `--`.
-Either let [`weka setup`](#powershell) fix that, or quote every `--`, as in `weka exec '--' npm test '--' --watch`.
+Either let [`weka setup`](#your-shell) fix that, or quote every `--`, as in `weka exec '--' npm test '--' --watch`.
 
 ## `weka code [<branch or name>]`
 
@@ -254,11 +279,25 @@ The worktrees folder is `worktreesFolder` from `weka.json`, or `<repo-name>.work
 
 It needs `git`, Node.js 22.18.0 or later, and Docker or [Podman](#podman).
 
-### PowerShell
+### Your shell
 
-On Windows, in a terminal, `weka setup` offers to add a block to your PowerShell profiles, so that `weka exec -- <command>` works without quotes.
+In a terminal, `weka setup` offers to add [tab completion](#weka-completion-shell) to your shell:
+
+| Shell                                         | What it changes                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| bash                                          | A block in `~/.bashrc`, or on macOS in the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` |
+| zsh                                           | A block in `.zshrc`, which also runs `compinit` when nothing before it has                              |
+| fish                                          | The file `completions/weka.fish` in fish's config folder                                                |
+| PowerShell and Windows PowerShell, on Windows | A block in the profile of each                                                                          |
+
+On macOS and Linux, it sets up your login shell, which `$SHELL` names.
+It skips bash and zsh when your startup file already has the line from [below](#weka-completion-shell).
+
+In PowerShell, the block also makes `weka exec -- <command>` work without quotes.
+
 Don't edit what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`, because running `weka setup` again overwrites it.
-To undo it, remove the block.
+Run it again after you update Weka, to update the completion script as well.
+To undo it, remove the block, or fish's file.
 
 ## Podman
 
@@ -294,7 +333,8 @@ Known limits:
 
 `weka completion <shell>` prints a script that adds tab completion to a shell.
 `<shell>` is `bash`, `zsh`, `fish` or `powershell`.
-The script starts with how to install it, which is also below.
+[`weka setup`](#your-shell) can install it for you.
+To do it yourself, follow the steps below, which are also at the start of the script.
 It asks weka for the candidates each time you press Tab, so new commands and options are completed without installing it again.
 
 Tab completes:

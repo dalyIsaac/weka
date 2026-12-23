@@ -350,6 +350,26 @@ describe("generateDevcontainer properties", () => {
     );
   });
 
+  it("mounts the history folder in every container, and changes nothing else", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        const plain = generateDevcontainer(input);
+        const full = generateDevcontainer({ ...input, historyFolder: "/h/r" });
+        assert.deepEqual(strings(full.devcontainer["mounts"]), [
+          ...strings(plain.devcontainer["mounts"]),
+          "source=/h/r,target=/weka/history,type=bind",
+        ]);
+        assert.deepEqual(
+          { ...full.devcontainer, mounts: [] },
+          { ...plain.devcontainer, mounts: [] },
+        );
+        assert.equal(full.composeOverride, plain.composeOverride);
+      },
+      { testCases: 100 },
+    );
+  });
+
   it("mounts the two corrected git files once each, over the files that hold host paths", () => {
     hegel.test(
       (tc) => {

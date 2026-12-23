@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { worktreeColour } from "../../src/colour.mts";
@@ -733,6 +733,32 @@ describe("removing the images of a worktree", () => {
 
     fx.ok("prune", "--all", "--yes");
     assert.deepEqual(images(fx), [own("c"), ...shared].toSorted());
+  });
+});
+
+describe("shell history", () => {
+  it("is in one folder for a repository's worktrees, which weka rm keeps", () => {
+    const folders = [CONFIG, COMPOSE_CONFIG].map((config) => {
+      const fx = fixture({ "weka.json": config, "compose.json": COMPOSE });
+      const sources = ["a", "b"].map((slug) => {
+        fx.ok("new", slug);
+        const file = join(fx.path(slug), ".devcontainer", "devcontainer.json");
+        const { mounts } = JSON.parse(readText(file));
+        const pattern = /^source=(.*),target=\/weka\/history,type=bind$/;
+        return [mounts].flat().flatMap((m) => pattern.exec(m)?.[1] ?? []);
+      });
+      assert.equal(sources[0]?.length, 1);
+      assert.deepEqual(sources[0], sources[1]);
+      const folder = sources[0][0]!;
+      assert.equal(dirname(folder), join(fx.stateDir, "history"));
+
+      writeText(join(folder, ".bash_history"), "kept\n");
+      fx.ok("rm", "a", "--yes");
+      fx.ok("rm", "b", "--yes");
+      assert.equal(readText(join(folder, ".bash_history")), "kept\n");
+      return basename(folder);
+    });
+    assert.notEqual(folders[0], folders[1]);
   });
 });
 

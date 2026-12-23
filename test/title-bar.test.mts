@@ -73,7 +73,7 @@ function withRoot(test: (root: string) => void): void {
 
 /** Runs the set-up with `shell` as its sh. Returns what it couldn't do. */
 function setUp(root: string, title = ODD, shell = "sh"): string {
-  const set = setUpTerminalsCommand(title, worktreeColour(title), root);
+  const set = setUpTerminalsCommand(title, worktreeColour(title), { root });
   const result = spawnSync(shell, set.command.slice(1), {
     cwd: root,
     env: env(root),

@@ -806,13 +806,14 @@ function info(format) {
   return 0;
 }
 
-/** Stands in for the scripts that set up VS Code's terminals and harnesses in a container. */
+/** Stands in for the scripts that set up VS Code's terminals, history and harnesses in a container. */
 function dockerExec(rest) {
   // A script on stdin, after `-i -u <user>`.
   const script = rest[0] === "-i" ? readFileSync(0, "utf8") : "";
   if (script.includes("weka_title")) return execInside(rest[3], script);
   const runs = (text) => [script, ...rest].some((arg) => arg.includes(text));
-  if (runs("id -u")) console.log("1000:1000");
+  if (runs("$(id -u):")) console.log("1000:1000");
+  else if (runs("id -u")) console.log("1000");
   if (runs("cat ")) {
     process.stdout.write(process.env.WEKA_FAKE_HARNESS_FILE ?? "");
   }

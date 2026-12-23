@@ -110,5 +110,6 @@ What isn't protected:
 - Forwarded values can show up in your machine's process list while a command runs.
 - Code in one worktree's container can change the kept folders, which the repository's other worktrees use.
   That includes installed plugins.
+  The same goes for [shell history](commands.md#shell-history).
 - A repository's `weka.json` chooses what is copied from your home folder, and its `initializeCommand` runs on your machine.
   Only run `weka up` in repositories that you trust.

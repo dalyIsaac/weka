@@ -426,6 +426,18 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.equal(label.split(".")[0], configHash([text, "", ""]));
   });
 
+  it("only warns when it can't set up shell history", async () => {
+    const fx = fixture();
+    fx.config(CONFIG);
+    const result = await fx.ok(["up"], {
+      fake: { WEKA_FAKE_FAIL: "docker:exec" },
+    });
+    assert.match(
+      result.stderr,
+      /warning: couldn't set up shared shell history, so it is lost with the container/,
+    );
+  });
+
   it("only warns when it can't add the title to the container's terminals", async () => {
     const fx = fixture();
     const failed = await fx.ok(["up"], {

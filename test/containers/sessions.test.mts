@@ -134,6 +134,29 @@ describe(
       assert.notEqual(weka(["exec", "--", "up", "help"]).status, 0);
     });
 
+    it("shell history outlives the shell and the container", () => {
+      const env = environment();
+      const type = (shell: string, ...input: string[]): string =>
+        inTerminal(`"${process.execPath}" "${DIST_CLI}" exec -- ${shell} -i`, {
+          cwd: worktree,
+          env,
+          input: `${input.join("\n")}\n`,
+        }).stdout;
+      const shells = { bash: "history", zsh: "fc -l 1" };
+      for (const shell of Object.keys(shells)) {
+        type(shell, `echo kept-by-${shell}`, "kill -9 $$");
+      }
+      const rebuilt = weka(["up", "--rebuild", "--yes"]);
+      assert.equal(rebuilt.status, 0, rebuilt.stderr);
+      assert.doesNotMatch(rebuilt.stderr, /^warning:.*history/m);
+      for (const [shell, list] of Object.entries(shells)) {
+        assert.match(
+          type(shell, list, "exit"),
+          new RegExp(String.raw`\d\*? +echo kept-by-${shell}\r`),
+        );
+      }
+    });
+
     it("shell runs the user's login shell", () => {
       const id = docker("ps", "-q", "--filter", `label=${repoLabel}`);
       const setShell = (path: string): string =>

@@ -25,6 +25,10 @@
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
     },
+    "./common": {
+      "types": "./dist/common.d.mts",
+      "default": "./dist/common.mjs"
+    },
     "./schema.json": "./schema.json"
   },
   "publishConfig": {

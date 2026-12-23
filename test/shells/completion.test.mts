@@ -20,7 +20,11 @@ import { z } from "zod";
 import { exec } from "../../src/exec.mts";
 import type { Completable } from "../../src/completion.mts";
 import { findCommand } from "../../src/commands.mts";
-import { completionCommand } from "../../src/completion-scripts.mts";
+import {
+  completionCommand,
+  customCompletionScript,
+  isShell,
+} from "../../src/completion-scripts.mts";
 import {
   REPO_ROOT,
   ensureBuilt,
@@ -190,7 +194,10 @@ function installLines(completion: string): string[] {
     flags: [],
     rest: [],
   }).stdout;
-  const lines = [...script.matchAll(/^# {3}(\S.*)$/gm)].map((m) => m[1] ?? "");
+  assert.ok(isShell(completion));
+  // The custom CLI's come after weka's, which load what zsh needs.
+  const scripts = `${script}\n${customCompletionScript(completion, "kaka")}`;
+  const lines = [...scripts.matchAll(/^# {3}(\S.*)$/gm)].map((m) => m[1] ?? "");
   assert.ok(lines.length > 0, `${completion} says how to install it`);
   return lines;
 }
@@ -283,6 +290,24 @@ function valueSteps(): Step[] {
   ];
 }
 
+/** The same for `kaka`, a CLI made with weka/common. */
+function customSteps(sh: Shell): Step[] {
+  return [
+    completes("kaka star", "start"),
+    completes("kaka start --w", "start", "--watch"),
+    completes("kaka test:u", "test:unit"),
+    completes("kaka deploy st", "deploy", "staging"),
+    completes("kaka deploy --region eu", "deploy", "--region", "eu-west"),
+    completes("kaka deploy --region=eu", "deploy", "--region=eu-west"),
+    completes(
+      "kaka start -- READ",
+      "start",
+      "--",
+      sh.completion === "powershell" ? "./README.md" : "README.md",
+    ),
+  ];
+}
+
 function stepsFor(sh: Shell): Step[] {
   const substitution = HOSTILE["a command substitution"] ?? "";
   const suffix = " --force";
@@ -349,6 +374,7 @@ function stepsFor(sh: Shell): Step[] {
     completes("weka rm 'cmd$(", "rm", substitution),
     ...valueSteps(),
     ...folderSteps(),
+    ...customSteps(sh),
   ];
 }
 
@@ -378,7 +404,13 @@ describe(
       ensureBuilt();
       const dir = makeTempDir("weka-shells-");
       context = dir;
-      for (const name of ["Dockerfile", "weka-spy", "driver.mjs", "repo.sh"]) {
+      for (const name of [
+        "Dockerfile",
+        "weka-spy",
+        "kaka.mjs",
+        "driver.mjs",
+        "repo.sh",
+      ]) {
         copyFileSync(join(SHELLS_DIR, name), join(dir, name));
       }
       const packed = shell(

@@ -21,6 +21,18 @@ function read(file: string): string | undefined {
   }
 }
 
+/** The path of the title file of the worktree at `path`, or undefined when git fails. */
+function titleFile(path: string): string | undefined {
+  const gitDir = git(path, ["rev-parse", "--absolute-git-dir"]);
+  return gitDir.ok ? join(gitDir.stdout, TITLE_FILE) : undefined;
+}
+
+/** The name recorded for the worktree at `path`, if there is one. Records nothing. */
+export function savedName(path: string): string | undefined {
+  const file = titleFile(path);
+  return file === undefined ? undefined : read(file);
+}
+
 /**
  * The name recorded for the worktree. Without one, records its current branch.
  * A detached worktree's folder name isn't recorded, because it can be detached
@@ -31,9 +43,8 @@ function read(file: string): string | undefined {
 export function recordedName(
   entry: Pick<Entry, "name" | "path" | "branch">,
 ): string {
-  const gitDir = git(entry.path, ["rev-parse", "--absolute-git-dir"]);
-  if (!gitDir.ok) return entry.name;
-  const file = join(gitDir.stdout, TITLE_FILE);
+  const file = titleFile(entry.path);
+  if (file === undefined) return entry.name;
   const recorded = read(file);
   if (recorded !== undefined) return recorded;
   if (entry.branch === undefined) return entry.name;

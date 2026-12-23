@@ -158,3 +158,8 @@ export function execShell(
     stderr: result.error?.message ?? "",
   };
 }
+
+/** Blocks this process, as `exec` does. */
+export function sleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}

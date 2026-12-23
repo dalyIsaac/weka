@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { listImages } from "../../src/container.mts";
 import {
   composeProjectName,
   LABEL_REPO,
@@ -79,26 +80,6 @@ function docker(...args: string[]): string {
   return result.stdout;
 }
 
-/**
- * What Docker says when an image goes while it lists them all, as another test's
- * can: the tests run at the same time.
- */
-const IMAGE_WENT = /content digest sha256:[0-9a-f]{64}: not found/;
-
-/** The lines that `docker images` prints. Lists them again when an image went meanwhile. */
-async function listImages(...args: string[]): Promise<string[]> {
-  for (let retries = 4; ; retries--) {
-    const { ok, stdout, stderr } = exec("docker", ["images", ...args], {
-      timeoutMs: 300_000,
-    });
-    if (ok) return lines(stdout);
-    const retry = retries > 0 && IMAGE_WENT.test(stderr);
-    assert.ok(retry, `docker images ${args.join(" ")}: ${stderr}`);
-    // oxlint-disable-next-line no-await-in-loop
-    await sleep(500);
-  }
-}
-
 /** Whether `docker` runs Podman, or only the given major version of it. */
 const isPodman = (major = ""): boolean =>
   docker("--version").includes(`podman version ${major}`);
@@ -153,20 +134,19 @@ function buildImage(
  * Removes the images that carry `token` in their name or their test label. An
  * image can't go before those built on it, so it takes a few passes.
  */
-async function removeImages(token: string): Promise<void> {
-  const remaining = async (): Promise<string[]> => [
+function removeImages(token: string): void {
+  const remaining = (): string[] => [
     ...new Set([
-      ...(await listImages("--format", "{{.Repository}}:{{.Tag}}")).filter(
+      ...listImages(".", "--format", "{{.Repository}}:{{.Tag}}").filter(
         (ref) => ref.includes(token) && !ref.endsWith(":<none>"),
       ),
-      ...(await listImages("-aq", "--filter", `label=${LABEL_TEST}=${token}`)),
+      ...listImages(".", "-aq", "--filter", `label=${LABEL_TEST}=${token}`),
     ]),
   ];
   for (let pass = 0; pass < 4; pass++) {
-    // oxlint-disable-next-line no-await-in-loop
-    for (const ref of await remaining()) exec("docker", ["rmi", "-f", ref]);
+    for (const ref of remaining()) exec("docker", ["rmi", "-f", ref]);
   }
-  assert.deepEqual(await remaining(), [], "the test's images are removed");
+  assert.deepEqual(remaining(), [], "the test's images are removed");
 }
 
 /** A host port that nothing is using now. */
@@ -232,7 +212,7 @@ function fixture(t: TestContext, options: FixtureOptions) {
     ),
   ];
 
-  t.after(async () => {
+  t.after(() => {
     const found = containers();
     if (found.length > 0) {
       // `rm -v` leaves an anonymous volume that Compose carried over to a new
@@ -254,7 +234,7 @@ function fixture(t: TestContext, options: FixtureOptions) {
     if (networks.length > 0) docker("network", "rm", ...networks);
     // Images are named after the worktree or the Compose project, and
     // untagged ones (left by a rebuild) carry the Dockerfile's label.
-    await removeImages(token);
+    removeImages(token);
     removeDir(dir);
   });
 
@@ -648,7 +628,7 @@ describe(
       assert.equal(removed.stderr, "");
       const image = `${isPodman() ? "localhost/" : ""}${fx.project}`;
       assert.ok(removed.stdout.includes(`  image ${image}\n`), removed.stdout);
-      const names = await listImages("--format", "{{.Repository}}");
+      const names = listImages(".", "--format", "{{.Repository}}");
       assert.deepEqual(
         names.filter((name) => name.includes(fx.slug)),
         [],

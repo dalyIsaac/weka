@@ -21,7 +21,7 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
 import { ansiRgb, worktreeColour } from "../src/colour.mts";
-import { BEGIN, END } from "../src/powershell.mts";
+import { BEGIN, END } from "../src/profile.mts";
 import {
   SHOW_TITLE,
   setUpTerminalsCommand,

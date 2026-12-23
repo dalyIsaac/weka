@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 
-import { otherClaimant, readClaims } from "./claims.mts";
-import { repoContainers, type Container } from "./container.mts";
+import { containerStates, type ContainerState } from "./container-state.mts";
 import { up } from "./container-commands.mts";
 import { loadConfig } from "./config.mts";
-import { LABEL_WORKTREE } from "./devcontainer-config.mts";
 import { fetchPrune, listWorktrees } from "./git.mts";
-import { confirmFromStdin } from "./confirm.mts";
+import { askWhatElse, askYesNo, type Extra } from "./confirm.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, releasePorts } from "./ports.mts";
 import { recordedName } from "./recorded-name.mts";
@@ -31,7 +29,6 @@ import {
   removalBlocker,
   removeEntry,
   resolveEntry,
-  slugClashes,
   type Entry,
   type PruneCandidate,
 } from "./worktrees.mts";
@@ -99,7 +96,8 @@ export async function newWorktree(
     if (!created.ok) return fail(`weka new: ${created.error}`);
 
     const { entry, how } = created;
-    recordedName(entry);
+    // A name from --name is what the title shows.
+    recordedName({ ...entry, name: entry.label });
     const branch = entry.branch ?? input;
     const origin =
       how === "existing-local"
@@ -136,8 +134,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export type ContainerState = "running" | "stopped" | "none" | "unknown";
-
 export interface PortRow {
   name: string;
   host: number;
@@ -171,9 +167,6 @@ export function renderWorktrees(rows: readonly WorktreeRow[]): string {
   ]);
 }
 
-/** How long `weka ls` waits for each Docker command. */
-const LS_TIMEOUT_MS = 10_000;
-
 /** The ports in a worktree's own weka.json. Empty when it can't be loaded. */
 function configuredPorts(
   path: string,
@@ -200,25 +193,12 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
     const repoPath = canonicalPath(repo.primary);
     const entries = listEntries(repo.primary);
     const labels = new Map(entries.map((entry) => [entry.path, entry.label]));
-    const claims = readClaims(repo.primary);
 
     let stderr = "";
-    let containers: Container[] | undefined = [];
-    // The primary clone never has a container, so alone it needs no Docker.
-    if (entries.length > 0) {
-      try {
-        containers = repoContainers(repoPath, repo.primary, LS_TIMEOUT_MS);
-      } catch (error) {
-        containers = undefined;
-        stderr += `warning: couldn't read container state: ${errorMessage(error)}\n`;
-      }
+    const states = containerStates(repo.primary, entries);
+    if (states.error !== undefined) {
+      stderr += `warning: couldn't read container state: ${states.error}\n`;
     }
-    const stateOf = (slug: string): ContainerState => {
-      if (containers === undefined) return "unknown";
-      const own = containers.filter((c) => c.labels[LABEL_WORKTREE] === slug);
-      if (own.length === 0) return "none";
-      return own.some((c) => c.running) ? "running" : "stopped";
-    };
 
     let portsError: string | undefined;
     const portsOf = (slug: string, path: string): PortRow[] => {
@@ -243,17 +223,13 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
     const rows = infos.map((info, index): WorktreeRow => {
       const slug = basename(info.path);
       const primary = index === 0;
-      // weka can't tell which of them a container or port belongs to.
-      const shared =
-        !primary &&
-        (slugClashes({ slug, path: info.path }, entries).length > 0 ||
-          otherClaimant(claims, info.path, slug) !== undefined);
+      const shared = !primary && states.isShared({ slug, path: info.path });
       return {
         current: info === current,
         name: primary ? "(primary)" : (labels.get(info.path) ?? slug),
         branch: info.branch ?? "(detached)",
         path: info.path,
-        container: primary ? "none" : shared ? "unknown" : stateOf(slug),
+        container: primary ? "none" : states.of({ slug, path: info.path }),
         ports: primary || shared ? [] : portsOf(slug, info.path),
       };
     });
@@ -516,34 +492,47 @@ function removalWords(removable: readonly Removable[]): {
  * branches and images are asked about only when someone can answer. Otherwise
  * the first question names those that go.
  */
-function askToRemove(
+async function askToRemove(
   context: Context,
   options: RemovalOptions,
   removable: readonly Removable[],
-  extra: { before: string; after: string; branchDecided: boolean },
-): RemovalOptions | undefined {
-  const ask = context.confirm ?? confirmFromStdin;
+  given: { before: string; after: string; branchDecided: boolean },
+): Promise<RemovalOptions | undefined> {
   const words = removalWords(removable);
   const interactive = context.interactive === true;
-  const askBranches =
-    interactive && words.branches !== undefined && !extra.branchDecided;
-  const askImages = interactive && words.images !== undefined;
+  const extras: Extra<"branches" | "images">[] = [];
+  if (interactive && words.branches !== undefined && !given.branchDecided) {
+    extras.push({
+      value: "branches",
+      what: words.branches,
+      checked: options.deleteBranch,
+    });
+  }
+  if (interactive && words.images !== undefined) {
+    extras.push({ value: "images", what: words.images, checked: true });
+  }
+  const isAsked = (value: "branches" | "images"): boolean =>
+    extras.some((extra) => extra.value === value);
 
   const things = [
     words.worktrees,
-    options.deleteBranch && !askBranches ? words.branches : undefined,
-    askImages ? undefined : words.images,
+    options.deleteBranch && !isAsked("branches") ? words.branches : undefined,
+    isAsked("images") ? undefined : words.images,
   ].filter((thing) => thing !== undefined);
-  const list = `${extra.before}Worktree${removable.length === 1 ? "" : "s"} to remove:\n${plannedLines(removable)}${extra.after}`;
-  if (!ask(`${list}Remove ${listed(things)}?`)) return undefined;
+  const list = `${given.before}Worktree${removable.length === 1 ? "" : "s"} to remove:\n${plannedLines(removable)}${given.after}`;
+  if (!(await askYesNo(context, list, `Remove ${listed(things)}?`))) {
+    return undefined;
+  }
+  const chosen = await askWhatElse(context, extras);
+  if (chosen === undefined) return undefined;
 
   return {
     ...options,
-    deleteBranch: askBranches
-      ? ask(`Remove ${words.branches}?`, options.deleteBranch)
+    deleteBranch: isAsked("branches")
+      ? chosen.includes("branches")
       : options.deleteBranch,
-    keepImages: askImages
-      ? !ask(`Remove ${words.images}?`, true)
+    keepImages: isAsked("images")
+      ? !chosen.includes("images")
       : options.keepImages,
   };
 }
@@ -565,7 +554,7 @@ export async function removeWorktreeCommand(
     if (typeof repo === "string") return fail(repo);
 
     // A managed worktree wins, even when its name matches the primary clone's.
-    const entry = resolveEntry(repo.primary, input);
+    const entry = resolveEntry(repo.primary, input, parsed.worktree);
     if (entry === undefined) {
       if (primaryNamed(repo.primary, input) !== undefined) {
         return fail(
@@ -601,7 +590,7 @@ export async function removeWorktreeCommand(
     }
 
     if (!yes) {
-      const answers = askToRemove(context, options, [{ entry, plan }], {
+      const answers = await askToRemove(context, options, [{ entry, plan }], {
         before: warningLines(plan.warnings),
         after: "",
         branchDecided: options.deleteBranch,
@@ -747,7 +736,7 @@ export async function pruneWorktrees(
     if (yes) {
       stderr += `${blockedLines}${planWarnings}`;
     } else {
-      const answers = askToRemove(context, options, removable, {
+      const answers = await askToRemove(context, options, removable, {
         before: `${planWarnings}${blockedLines}`,
         after: skippedNote,
         branchDecided: false,

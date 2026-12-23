@@ -138,8 +138,13 @@ export function slugClashes<T extends Pick<Entry, "slug" | "path">>(
   );
 }
 
-/** The managed worktree that `input` names, by branch name or by slug. */
-export function resolveEntry(repo: string, input: string): Entry | undefined {
+/** The managed worktree that `input` names, by branch name or by slug. One already `chosen` in a prompt wins. */
+export function resolveEntry(
+  repo: string,
+  input: string,
+  chosen?: Entry,
+): Entry | undefined {
+  if (chosen !== undefined) return chosen;
   const entries = listEntries(repo);
   const match = resolveName(input, entries);
   if (match === undefined) return undefined;

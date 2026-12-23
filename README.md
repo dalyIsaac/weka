@@ -26,21 +26,23 @@ weka init
 ```
 
 This creates `weka.json` and a local copy of its schema, and sets up editors to read `weka.json` as JSON with comments.
+Uncomment the `devcontainer` section of `weka.json` to give each worktree a dev container.
 
 ## Commands
 
-| Command                    | What it does                                                      |
-| -------------------------- | ----------------------------------------------------------------- |
-| `init`                     | Create `weka.json` and the schema copy                            |
-| `about`                    | Print the logo, version and install location                      |
-| `setup`                    | Clone or adopt the primary clone and create its worktrees folder  |
-| `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees and their dev containers |
-| `up`, `down`               | Start and stop a worktree's dev container                         |
-| `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container   |
-| `completion`               | Print a script that adds tab completion to your shell             |
+| Command                    | What it does                                                                        |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `init`                     | Create `weka.json` and the schema copy                                              |
+| `about`                    | Print the logo, version and install location                                        |
+| `setup`                    | Clone or adopt the primary clone, create its worktrees folder and set up your shell |
+| `new`, `rm`, `prune`, `ls` | Create, remove, prune and list worktrees and their dev containers                   |
+| `up`, `down`               | Start and stop a worktree's dev container                                           |
+| `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container                     |
+| `completion`               | Print a script that adds tab completion to your shell                               |
 
 `weka new` and `weka rm` need a branch or worktree name.
 `weka up`, `weka down`, `weka shell`, `weka exec` and `weka code` default to the current worktree.
+In a terminal, Weka [asks for a name](docs/commands.md#prompts) that is missing.
 `weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
 
 See [docs/commands.md](docs/commands.md) for arguments and aliases, or run `weka --help`.

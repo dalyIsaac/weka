@@ -7,6 +7,7 @@ import { after, before, describe, it, type TestContext } from "node:test";
 import { SHELLS } from "../../src/completion-scripts.mts";
 import { COMMANDS } from "../../src/commands.mts";
 import { exec } from "../../src/exec.mts";
+import { powerShellScript } from "../../src/powershell.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
 import {
   createRepoTemplate,
@@ -15,7 +16,6 @@ import {
 import {
   DIST_CLI,
   FIXTURE_REPO,
-  REPO_ROOT,
   ensureBuilt,
   envWithPathFirst,
   hashTree,
@@ -344,6 +344,8 @@ complete -C 'weka rm host'
     it(`works in the ${program} on this machine`, (t) => {
       const options = ["-NoProfile", "-NonInteractive"];
       if (skipWithout(t, program, [...options, "-Command", "exit 0"])) return;
+      const setupScript = join(root, "weka-setup.ps1");
+      writeText(setupScript, powerShellScript().toString("utf8"));
       const output = runShell(
         program,
         [...options, "-ExecutionPolicy", "Bypass", "-File"],
@@ -368,8 +370,8 @@ Try-Complete ('weka rm ' + [char]0x2018 + 'host')
 # weka.cmd would run what follows the &.
 @((TabExpansion2 'weka.cmd rm host' 16).CompletionMatches).Count
 $LASTEXITCODE
-# With the function that weka setup adds.
-. '${join(REPO_ROOT, "powershell", "weka.ps1").replaceAll("'", "''")}'
+# With what weka setup adds.
+. '${setupScript.replaceAll("'", "''")}'
 Try-Complete 'weka new x --from local'
 Try-Complete 'weka new x --from=local'
 Try-Complete 'weka rm host'

@@ -244,6 +244,8 @@ describe("weka new with a dev container", () => {
     assert.match(made.stdout, /Created the dev container for short\./);
     assert.match(made.stdout, /\n {2}weka shell short +Open/);
     assert.match(fx.row("short"), /^ +short +feat\/one .* running/);
+    const gitDir = git(fx.path("short"), ["rev-parse", "--absolute-git-dir"]);
+    assert.equal(readText(join(gitDir, "weka-title")), "short\n");
     // An existing branch, and the other form of the option.
     git(fx.primary, ["branch", "existing"]);
     fx.ok("new", "existing", "--name=other");
@@ -1002,8 +1004,8 @@ describe("asking what to remove", () => {
         ["", fallback],
       ] as const) {
         const script = `
-          import { confirmFromStdin } from ${source("confirm.mts")};
-          process.stdout.write(String(confirmFromStdin("Remove it?", ${fallback})));`;
+          import { askYesNo } from ${source("confirm.mts")};
+          process.stdout.write(String(await askYesNo({}, "", "Remove it?", ${fallback})));`;
         const result = spawnSync(
           process.execPath,
           ["--input-type=module", "-e", script],

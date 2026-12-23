@@ -388,8 +388,10 @@ Try-Complete 'weka new x --from=local'
 Try-Complete 'weka rm host'
 # README.md is in this folder, but isn't a worktree.
 @((TabExpansion2 'weka up READ' 12).CompletionMatches).Count
-@((TabExpansion2 'weka cd READ' 12).CompletionMatches).Count
-@((TabExpansion2 'weka path READ' 14).CompletionMatches).Count
+Try-Complete 'weka cd READ'
+Try-Complete "weka cd 'READ"
+Try-Complete 'weka path READ'
+(Try-Complete 'weka path x ') + '.'
 # The function runs weka.cmd when it comes first on PATH.
 $env:PATH = '${cmdBin.replaceAll("'", "''")}' + [IO.Path]::PathSeparator + $env:PATH
 @((TabExpansion2 'weka rm host' 12).CompletionMatches).Count
@@ -414,8 +416,10 @@ Try-Complete 'weka cd host'
         "weka new x --from=local/only",
         `weka rm ${quoted}`,
         "1",
-        "0",
-        "0",
+        "weka cd READ",
+        "weka cd 'READ'",
+        "weka path READ",
+        "weka path x  .",
         process.platform === "win32" ? "0" : "1",
         `weka cd ${quoted}`,
       ]);

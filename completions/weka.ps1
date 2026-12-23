@@ -65,15 +65,22 @@ Register-ArgumentCompleter -Native -CommandName 'weka', 'weka.cmd', 'weka.ps1' -
     # For 'weka cd', the function passes the name on in base64.
     if ($isFunction -and $words[0] -ceq 'cd') { $unsafe = '[^\s\S]' }
 
-    # Returning nothing makes PowerShell complete file names. $null doesn't, and
-    # a file name wouldn't be a worktree.
-    if ($text -eq '' -and $words.Count -gt 1 -and $words[0] -cin 'cd', 'path') { return $null }
+    $found = $false
     foreach ($candidate in $text.Split([char]10)) {
         if ($candidate -eq '' -or $candidate -match $unsafe) { continue }
+        $found = $true
         $quoted = $candidate
         if ($candidate -notmatch '^[\p{L}\p{N}_./+=-]+$') {
             $quoted = "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($candidate) + "'"
         }
         [System.Management.Automation.CompletionResult]::new($quoted, $candidate, 'ParameterValue', $candidate)
+    }
+
+    # Returning nothing makes PowerShell complete file names, which wouldn't be
+    # worktrees. Offering the typed word keeps it as it is. It can't be empty, and
+    # $null is an error before PowerShell 7.7.
+    if (-not $found -and $words.Count -gt 1 -and $words[0] -cin 'cd', 'path') {
+        $typed = if ($wordToComplete) { $wordToComplete } else { ' ' }
+        [System.Management.Automation.CompletionResult]::new($typed, $typed, 'ParameterValue', $typed)
     }
 }

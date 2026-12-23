@@ -17,7 +17,8 @@ weka
 │
 ├── Manage worktrees
 │   ├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
-│   │   └── --from <branch>                 Create the branch from this one, instead of from the default branch
+│   │   ├── --from <branch>                 Create the branch from this one, instead of from the default branch
+│   │   └── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
 │   │
 │   ├── ls                                  List worktrees, with their dev containers and ports (alias list)
 │   ├── rm <branch or name>                 Remove a worktree and its dev container (alias remove)
@@ -81,6 +82,15 @@ If the name matches a local or remote branch, that branch is used.
 Otherwise, a new branch is created from the [default branch](weka-json.md#default-branch).
 
 The worktree goes in `worktreesFolder` from `weka.json`, or else in `<repo-name>.worktrees/` beside the clone.
+Its folder is named after the branch, and `--name` overrides that:
+
+```sh
+weka new feature/long-branch-name --name short
+```
+
+The dev container is named after the folder, and the branch keeps its own name.
+Other commands accept either name, and `weka ls` lists the worktree under its folder name.
+`weka new` refuses a `--name` that is taken, or that can't be used as a folder and container name, such as one with a `/`.
 
 If the dev container can't start, the worktree is kept.
 Fix the problem, then run [`weka up`](#weka-up-branch-or-name).
@@ -177,7 +187,7 @@ If another program takes it while the container is stopped, Weka picks a new one
 
 ### Colours and title
 
-Each worktree has a colour, derived from its branch name.
+Each worktree has a colour, derived from its branch name, or from its `--name` if `weka new` got one.
 Both the name and the colour stay the same when you rename the branch or check out another one.
 A worktree that has had no branch checked out since Weka first saw it uses its folder name.
 

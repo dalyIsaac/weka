@@ -3,25 +3,34 @@ import { readFileSync } from "node:fs";
 import type { Parsed, RunResult } from "./commands.mts";
 
 /** The script for each shell, in the package's completions folder. */
-const SCRIPTS: Readonly<Record<string, string>> = {
+const SCRIPTS = {
   bash: "weka.bash",
   zsh: "weka.zsh",
   fish: "weka.fish",
   powershell: "weka.ps1",
-};
+} as const;
+
+type Shell = keyof typeof SCRIPTS;
 
 export const SHELLS: readonly string[] = Object.keys(SCRIPTS);
+
+function isShell(name: string): name is Shell {
+  return Object.hasOwn(SCRIPTS, name);
+}
+
+/** The script that adds tab completion to a shell. */
+export function completionScript(shell: Shell): Buffer {
+  return readFileSync(
+    new URL(`../completions/${SCRIPTS[shell]}`, import.meta.url),
+  );
+}
 
 /** `weka completion <shell>`: prints the script that adds tab completion to a shell. */
 export function completionCommand(parsed: Parsed): RunResult {
   const shell = parsed.positionals[0];
-  const file =
-    shell !== undefined && Object.hasOwn(SCRIPTS, shell)
-      ? SCRIPTS[shell]
-      : undefined;
-  if (file !== undefined) {
-    const url = new URL(`../completions/${file}`, import.meta.url);
-    return { exitCode: 0, stdout: readFileSync(url, "utf8"), stderr: "" };
+  if (shell !== undefined && isShell(shell)) {
+    const stdout = completionScript(shell).toString("utf8");
+    return { exitCode: 0, stdout, stderr: "" };
   }
   const problem =
     shell === undefined

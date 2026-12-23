@@ -6,9 +6,9 @@ import type { Entry } from "./worktrees.mts";
 
 /**
  * A file in a worktree's git admin directory with the name that weka first knew
- * the worktree by, exactly, and then a line break. It is the first branch that
- * weka saw in it. The colour and the title
- * come from it, so they stay the same when another branch is checked out.
+ * the worktree by, exactly, and then a line break. It is the name
+ * from `weka new --name`, or else the first branch that weka saw in it. The
+ * colour and the title come from it, so they stay the same when another branch is checked out.
  */
 const TITLE_FILE = "weka-title";
 

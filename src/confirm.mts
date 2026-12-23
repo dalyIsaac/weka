@@ -1,5 +1,7 @@
 import { readSync } from "node:fs";
 
+import type { Context } from "./commands.mts";
+
 /** How long to wait before reading stdin again after it reports EAGAIN. */
 const RETRY_MS = 10;
 
@@ -39,9 +41,77 @@ function readLine(): string {
  * or `yes` and false for `n` or `no`, in any case. Anything else, including no
  * input (EOF or a closed stdin), gives `fallback`.
  */
-export function confirmFromStdin(question: string, fallback = false): boolean {
+function confirmFromStdin(question: string, fallback = false): boolean {
   process.stderr.write(`${question} ${fallback ? "[Y/n]" : "[y/N]"} `);
   const answer = readLine().trim().toLowerCase();
   if (fallback) return answer !== "n" && answer !== "no";
   return answer === "y" || answer === "yes";
+}
+
+type Asker = Pick<Context, "confirm" | "terminal">;
+
+/** Whether to ask with radio buttons and checkboxes, instead of a line of text. */
+function usesPrompts(context: Asker): boolean {
+  return context.confirm === undefined && context.terminal === true;
+}
+
+/**
+ * Asks a yes/no question, after printing `details`, which are whole lines. In a
+ * terminal it shows radio buttons that start at `fallback`, and Ctrl+C means no.
+ */
+export async function askYesNo(
+  context: Asker,
+  details: string,
+  question: string,
+  fallback = false,
+): Promise<boolean> {
+  if (!usesPrompts(context)) {
+    return (context.confirm ?? confirmFromStdin)(
+      `${details}${question}`,
+      fallback,
+    );
+  }
+  const { confirm } = await import("@clack/prompts");
+  // Where the prompt goes too, so that nobody answers without seeing them.
+  process.stdout.write(details);
+  return (
+    (await confirm({ message: question, initialValue: fallback })) === true
+  );
+}
+
+export interface Extra<T extends string> {
+  value: T;
+  /** What to remove, for example `its branch`. */
+  what: string;
+  /** Whether it is removed when the user just presses Enter. */
+  checked: boolean;
+}
+
+/**
+ * Asks which of `extras` to remove as well. In a terminal it shows checkboxes.
+ * Undefined when the user cancels.
+ */
+export async function askWhatElse<T extends string>(
+  context: Asker,
+  extras: readonly Extra<T>[],
+): Promise<T[] | undefined> {
+  if (extras.length === 0) return [];
+  if (!usesPrompts(context)) {
+    const ask = context.confirm ?? confirmFromStdin;
+    return extras
+      .filter(({ what, checked }) => ask(`Remove ${what}?`, checked))
+      .map(({ value }) => value);
+  }
+  const { isCancel, multiselect } = await import("@clack/prompts");
+  const chosen = await multiselect<string>({
+    message: "What else should be removed?",
+    options: extras.map(({ value, what }) => ({
+      value,
+      label: `${what.charAt(0).toUpperCase()}${what.slice(1)}`,
+    })),
+    initialValues: extras.filter((e) => e.checked).map((e) => e.value),
+    required: false,
+  });
+  if (isCancel(chosen)) return undefined;
+  return extras.map((e) => e.value).filter((value) => chosen.includes(value));
 }

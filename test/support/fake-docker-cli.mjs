@@ -729,10 +729,16 @@ function ps(rest) {
   return 0;
 }
 
-/** `docker volume create`, which keeps a volume that is there already. */
+/** `docker volume create`. Docker keeps a volume that is there already, and Podman fails. */
 function createVolume(rest) {
   const state = loadState();
   const name = rest.at(-1);
+  if (PODMAN && name in state.volumes) {
+    console.error(
+      `Error: volume with name ${name} already exists: volume already exists`,
+    );
+    return 125;
+  }
   state.volumes[name] ??= { labels: keyValues(flagValues(rest, "--label")) };
   saveState(state);
   console.log(name);

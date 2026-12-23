@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -80,6 +81,11 @@ describe(
         env: {
           ...isolatedGitEnv(),
           HOME: home,
+          // Rootless Podman would keep its images and settings in the new home.
+          XDG_DATA_HOME:
+            process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local/share"),
+          XDG_CONFIG_HOME:
+            process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config"),
           CLAUDE_CONFIG_DIR: "",
           CLAUDE_CODE_OAUTH_TOKEN: "",
           WEKA_STATE_DIR: join(dir, "state"),

@@ -43,13 +43,14 @@ export function harnessVolume(repo: string): string {
 /** Makes the volume, unless it is there. Compose would name it after one worktree's project. */
 export function createHarnessVolume(repo: string, cwd: string): void {
   const label = `${LABEL_REPO}=${shortHash(repo)}`;
-  const result = exec(
-    "docker",
-    ["volume", "create", "--label", label, harnessVolume(repo)],
-    { cwd },
-  );
-  if (!result.ok)
-    throw new Error(`docker volume create failed: ${result.stderr}`);
+  const name = harnessVolume(repo);
+  const result = exec("docker", ["volume", "create", "--label", label, name], {
+    cwd,
+  });
+  if (result.ok) return;
+  // Podman fails when the volume is there already. Docker doesn't.
+  if (exec("docker", ["volume", "inspect", name], { cwd }).ok) return;
+  throw new Error(`docker volume create failed: ${result.stderr}`);
 }
 
 /** Where `path`, which starts with `~`, is on this machine. */

@@ -7,12 +7,14 @@ import {
   failure,
   findTarget,
   requireTools,
+  targetVariables,
   up,
   type Target,
 } from "./container-commands.mts";
 import { findContainers, projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
+import { remoteEnvOptions, sessionHostEnv } from "./env.mts";
 import { exec } from "./exec.mts";
 import { defaultRunner } from "./prerequisites.mts";
 
@@ -63,6 +65,7 @@ function runInside(
           : `the dev container for ${entry.name} isn't running. Start it with 'weka up ${entry.name}'.`,
       );
     }
+    const declared = targetVariables(entry, context);
     const result = runDevcontainer(
       [
         "exec",
@@ -70,13 +73,18 @@ function runInside(
         container.id,
         "--workspace-folder",
         ".",
+        // Also in devcontainer.json, except for one that wasn't set when weka up wrote it.
+        ...remoteEnvOptions(declared, "session"),
         // Without it, the CLI reads a command that starts with a dash as an option.
         "--",
         ...args,
       ],
       {
         cwd: entry.path,
-        env: projectEnv(composeProjectName(key.repo, key.worktree)),
+        env: {
+          ...projectEnv(composeProjectName(key.repo, key.worktree)),
+          ...sessionHostEnv(declared),
+        },
         output: "inherit",
       },
     );
@@ -165,7 +173,10 @@ export async function codeWorktree(
       cwd: entry.path,
       // The Dev Containers extension finds a Compose project as the CLI does,
       // and VS Code gives a new window this environment.
-      env: projectEnv(composeProjectName(key.repo, key.worktree)),
+      env: {
+        ...projectEnv(composeProjectName(key.repo, key.worktree)),
+        ...sessionHostEnv(targetVariables(entry, context)),
+      },
       output: "stream",
     });
     if (!result.ok) {

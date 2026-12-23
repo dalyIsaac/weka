@@ -4,7 +4,7 @@ Run `weka --help` to list the commands, or `weka <command> --help` for one comma
 
 `<branch or name>` is a worktree's branch or folder name.
 `new` and `rm` require it.
-`up`, `down`, `shell`, `exec` and `code` default to the current worktree.
+`up`, `down`, `shell`, `exec`, `code` and `env` default to the current worktree.
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.
 
@@ -43,7 +43,9 @@ weka
 │   ├── down [<branch or name>]             Stop the dev container
 │   ├── shell [<branch or name>]            Open a shell in the dev container
 │   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
-│   └── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
+│   ├── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
+│   └── env [<branch or name>]              List the environment variables that the dev container gets
+│       └── --reveal                        Show the values that come from the host, instead of ********
 │
 │
 ├── completion <shell>                      Print a script that adds tab completion to bash, zsh, fish or PowerShell
@@ -205,6 +207,25 @@ If the container is already running, `weka code` doesn't apply changes to `weka.
 Run [`weka up`](#weka-up-branch-or-name) first to apply them.
 
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
+
+## `weka env [<branch or name>]`
+
+`weka env` lists the variables from the [`env` section](weka-json.md#env) of the worktree's `weka.json`, and those that Weka sets itself:
+
+```text
+GITHUB_TOKEN=******** (host WEKA_GITHUB_TOKEN, session)
+LOG_LEVEL=debug (weka.json, container)
+NPM_TOKEN isn't set (host WEKA_NPM_TOKEN, setup)
+WEKA_DEVCONTAINER=1 (weka, container)
+```
+
+After each value is where it comes from, and its [lifetime](weka-json.md#lifetime).
+Values from the host are masked, because they can be secrets.
+`--reveal` shows them.
+
+It reads `weka.json` and the environment that you run it in, not the container.
+So it shows what the container would get from `weka up` now, which can differ from what a running container has.
+It doesn't list variables from `containerEnv` or `remoteEnv` in the `devcontainer` section.
 
 ## `weka setup [<url> [<dir>]]`
 

@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { WEKA_PORT_ENV_PATTERN, parseConfigValue } from "../src/config.mts";
+import { OWNED_ENV_PATTERN, parseConfigValue } from "../src/config.mts";
 import {
   GITDIR_COPY,
   GITFILE_COPY,
@@ -15,12 +15,12 @@ import {
   configHash,
   containerName,
   containerPath,
-  envSuffix,
   generateDevcontainer,
   renderDevcontainer,
   type GenerateInput,
   type PortMapping,
 } from "../src/devcontainer-config.mts";
+import { envSuffix } from "../src/env.mts";
 import { assignSlugs, shortHash } from "../src/names.mts";
 import {
   drawConflictingRunArgs,
@@ -230,15 +230,17 @@ describe("generateDevcontainer properties", () => {
             String(mapping.host),
           );
         }
+        assert.equal(env["WEKA_DEVCONTAINER"], "1");
         // No WEKA_PORT_ or WEKA_HOST_PORT_ key that weka didn't set.
-        const wekaKeys = new Set(
-          Object.keys(input.ports).flatMap((portKey) => [
+        const wekaKeys = new Set([
+          "WEKA_DEVCONTAINER",
+          ...Object.keys(input.ports).flatMap((portKey) => [
             `WEKA_PORT_${envSuffix(portKey)}`,
             `WEKA_HOST_PORT_${envSuffix(portKey)}`,
           ]),
-        );
+        ]);
         for (const key of Object.keys(env)) {
-          if (WEKA_PORT_ENV_PATTERN.test(key)) {
+          if (OWNED_ENV_PATTERN.test(key)) {
             assert.ok(wekaKeys.has(key), `stray ${key}`);
           }
         }
@@ -478,7 +480,11 @@ describe("generateDevcontainer properties", () => {
             section["containerEnv"] = {
               ...record(section["containerEnv"] ?? {}),
               [tc.draw(
-                gs.sampledFrom(["WEKA_PORT_WEB", "WEKA_HOST_PORT_WEB"]),
+                gs.sampledFrom([
+                  "WEKA_PORT_WEB",
+                  "WEKA_HOST_PORT_WEB",
+                  "WEKA_DEVCONTAINER",
+                ]),
               )]: "1",
             };
           }
@@ -557,7 +563,7 @@ describe("generateDevcontainer properties", () => {
           delete env[`GIT_CONFIG_VALUE_${i}`];
         }
         const fedEnv = Object.entries(env).filter(
-          ([key]) => !WEKA_PORT_ENV_PATTERN.test(key),
+          ([key]) => !OWNED_ENV_PATTERN.test(key),
         );
         const again = generateDevcontainer({
           ...input,
@@ -656,6 +662,7 @@ describe("generateDevcontainer", () => {
     assert.equal(composeOverride, undefined);
     assert.equal("appPort" in devcontainer, false);
     assert.deepEqual(Object.keys(record(devcontainer["containerEnv"])), [
+      "WEKA_DEVCONTAINER",
       "GIT_CONFIG_COUNT",
       "GIT_CONFIG_KEY_0",
       "GIT_CONFIG_VALUE_0",

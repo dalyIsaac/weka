@@ -36,6 +36,7 @@ const EXPECTED: Expected[] = [
   { name: "shell", args: BRANCH },
   { name: "exec", args: `${BRANCH} -- <command>` },
   { name: "code", args: BRANCH },
+  { name: "env", args: BRANCH },
   { name: "rm", aliases: ["remove"], args: REQUIRED_BRANCH },
   { name: "prune", args: "" },
   { name: "ls", aliases: ["list"], args: "" },

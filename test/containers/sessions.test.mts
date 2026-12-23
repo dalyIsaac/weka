@@ -36,6 +36,9 @@ const IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
  */
 const PRINT_WORDS = ["sh", "-c", 'printf "%s\\0" "$@"', "sh"];
 
+/** The host's variables when the container is made. */
+const HOST = { T_KEPT: "two\nlines $HOME 'x'", T_ONCE: "once" };
+
 /** Runs docker, fails when it does, and returns its output. */
 function docker(...args: string[]): string {
   const result = exec("docker", args, { timeoutMs: 300_000 });
@@ -52,10 +55,18 @@ describe(
     let worktree: string;
     let repoLabel: string;
 
-    const weka = (args: readonly string[], input = "") => {
+    const weka = (
+      args: readonly string[],
+      input = "",
+      env: Record<string, string> = {},
+    ) => {
       const result = spawnSync(process.execPath, [DIST_CLI, ...args], {
         cwd: worktree,
-        env: { ...isolatedGitEnv(), WEKA_STATE_DIR: join(dir, "state") },
+        env: {
+          ...isolatedGitEnv(),
+          WEKA_STATE_DIR: join(dir, "state"),
+          ...env,
+        },
         encoding: "utf8",
         input,
         timeout: 480_000,
@@ -85,10 +96,21 @@ describe(
       assert.ok(added.ok, added.stderr);
       const config = {
         minimumVersion: "0.1.0",
-        devcontainer: { image: IMAGE, remoteUser: "vscode" },
+        env: {
+          KEPT: { fromHost: "T_KEPT" },
+          LATER: { fromHost: "T_LATER", lifetime: "session" },
+          LEVEL: { fromHost: "T_LEVEL", value: "a:b", lifetime: "session" },
+          ONCE: { fromHost: "T_ONCE", lifetime: "setup" },
+        },
+        devcontainer: {
+          image: IMAGE,
+          remoteUser: "vscode",
+          postCreateCommand:
+            'printf "%s|%s|%s" "$KEPT" "$LEVEL" "$ONCE" > /tmp/setup',
+        },
       };
       writeText(join(worktree, "weka.json"), JSON.stringify(config));
-      const up = weka(["up"]);
+      const up = weka(["up"], "", HOST);
       assert.equal(up.status, 0, up.stderr);
     });
 
@@ -98,6 +120,23 @@ describe(
         if (ids !== "") docker("rm", "-f", ...ids.split(/\r?\n/));
       }
       if (dir !== undefined) removeDir(dir);
+    });
+
+    const inside = (script: string, env: Record<string, string> = {}) => {
+      const result = weka(["exec", "--", "sh", "-c", script], "", env);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+
+    it("gives variables from the host their lifetimes", () => {
+      assert.equal(inside("cat /tmp/setup"), `${HOST.T_KEPT}|a:b|once`);
+      const print =
+        'printf "%s|%s|%s|%s|%s" "$KEPT" "${LATER-unset}" "$LEVEL" "${ONCE-unset}" "$WEKA_DEVCONTAINER"';
+      assert.equal(inside(print, HOST), `${HOST.T_KEPT}|unset|a:b|unset|1`);
+      assert.equal(
+        inside(print, { T_LATER: "=now", T_LEVEL: "high" }),
+        `${HOST.T_KEPT}|=now|high|unset|1`,
+      );
     });
 
     it("exec runs as the remote user in the workspace, with stdin and streams", () => {

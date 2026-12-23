@@ -114,6 +114,8 @@ describe(
         minimumVersion: "0.1.0",
         ports: { web: PORT },
         cli: { kaka: "tools/kaka.mts" },
+        // The image has no iptables, which the allowlist needs.
+        network: false,
         devcontainer: { image: IMAGE },
       };
       writeText(join(worktree, "weka.json"), JSON.stringify(config));

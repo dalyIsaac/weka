@@ -11,9 +11,9 @@ import type { Context } from "./commands.mts";
 import { askYesNo } from "./confirm.mts";
 import { stateDir } from "./ports.mts";
 
-/** Around what weka writes in a profile, as Ansible's blockinfile does. Everything between them is weka's. */
-const BEGIN = "# BEGIN WEKA MANAGED BLOCK";
-const END = "# END WEKA MANAGED BLOCK";
+/** Around what weka writes in a profile or a shell's startup file, as Ansible's blockinfile does. Everything between them is weka's. */
+export const BEGIN = "# BEGIN WEKA MANAGED BLOCK";
+export const END = "# END WEKA MANAGED BLOCK";
 
 /** Lines for a shell's startup file, between weka's markers. */
 export function managedBlock(lines: readonly string[], newline: string) {

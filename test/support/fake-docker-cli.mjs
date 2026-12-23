@@ -28,7 +28,7 @@
 //                          localhost/ before the names of built images. It
 //                          also has no containerd image store, and `--version`
 //                          names Podman.
-//   WEKA_FAKE_EXEC         What the command given to `devcontainer exec` does, as
+//   WEKA_FAKE_EXEC         What the command given to `docker exec` or `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
 //                          first, and "env" names a variable to print the value of.
@@ -37,6 +37,8 @@
 //   docker --version | info
 //   docker ps [-a] [-q] [--filter label=k[=v]]...
 //                          Prints names, or ids with -q.
+//   docker exec -i -u <user> <id> <cmd>...
+//                          As `devcontainer exec`, below.
 //   docker buildx version | bake -f -
 //   docker inspect | container inspect <name or id>...
 //   docker image inspect <ref or id>...
@@ -769,15 +771,23 @@ function info(format) {
   return 0;
 }
 
+/** `docker --version` */
+function version() {
+  console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
+  return 0;
+}
+
 function docker(sub, rest) {
   switch (sub) {
     case "--version":
-      console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
-      return 0;
+      return version();
     case "info":
       return info(flagValue(rest, "--format"));
     case "ps":
       return ps(rest);
+    case "exec":
+      // After `-i -u <user>`, which weka always passes.
+      return execInside(rest[3]);
     case "inspect":
       return inspectContainers(rest);
     case "container":
@@ -850,7 +860,7 @@ function devcontainer(sub, rest) {
     case "build":
       return build(rest);
     case "exec":
-      return execInside(rest);
+      return execInside(flagValue(rest, "--container-id"));
     default:
       return 0;
   }
@@ -1113,8 +1123,7 @@ function up(rest) {
 }
 
 /** Stands in for running a command in a container (see WEKA_FAKE_EXEC). */
-function execInside(rest) {
-  const id = flagValue(rest, "--container-id");
+function execInside(id) {
   const container = findContainer(loadState(), id);
   if (!container) return noSuchContainer(id);
   if (!container.running) {

@@ -11,7 +11,8 @@
     // test/support/terminal.mts starts it as a separate process.
     "test/support/terminal-host.mts",
   ],
-  "ignoreBinaries": ["tmux"],
+  // script comes with Linux. test/support/terminal.mts runs it.
+  "ignoreBinaries": ["tmux", "script"],
   "ignoreExports": [
     // Used by weka shell, exec and code (#29). Remove these when they land.
     { "file": "src/container.mts", "exports": ["findContainers"] },

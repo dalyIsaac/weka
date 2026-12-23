@@ -30,6 +30,7 @@ import {
   FIXTURE_REPO,
   ensureBuilt,
   makeTempDir,
+  readText,
   removeDir,
   runCli,
   writeText,
@@ -131,7 +132,96 @@ const behaviour = (value: {
   stderr?: string;
   stdin?: boolean;
   env?: string;
+  inside?: string;
 }): Record<string, string> => ({ WEKA_FAKE_EXEC: JSON.stringify(value) });
+
+const ENV_CONFIG = {
+  ...CONFIG,
+  ports: { web: 3000 },
+  env: {
+    KEPT: { fromHost: "T_KEPT" },
+    LATER: { fromHost: "T_LATER", lifetime: "session" },
+    LEVEL: { fromHost: "T_LEVEL", value: "a:b", lifetime: "session" },
+    ONCE: { fromHost: "T_ONCE", lifetime: "setup" },
+  },
+};
+
+/** What `weka env` prints for ENV_CONFIG when only T_KEPT is set. */
+const envLines = (kept: string): string =>
+  [
+    `KEPT=${kept} (host T_KEPT, container)`,
+    "LATER isn't set (host T_LATER, session)",
+    "LEVEL=a:b (weka.json, session)",
+    "ONCE isn't set (host T_ONCE, setup)",
+    "WEKA_DEVCONTAINER=1 (weka, container)",
+    "WEKA_HOST_PORT_WEB isn't reserved yet (weka, container)",
+    "WEKA_PORT_WEB=3000 (weka, container)",
+    "",
+  ].join("\n");
+
+describe("the env section of weka.json", () => {
+  it("gives each variable its lifetime, and keeps host values out of files", () => {
+    const fx = fixture();
+    writeText(join(fx.worktree, "weka.json"), JSON.stringify(ENV_CONFIG));
+    const inside = (
+      name: string,
+      env: Record<string, string> = {},
+      command = ["exec", "--", "x"],
+    ): string =>
+      fx.ok(command, { fake: { ...behaviour({ inside: name }), ...env } })
+        .stdout;
+
+    const host = { T_KEPT: "secret\nkept", T_ONCE: "secret-once" };
+    const up = fx.ok(["up"], { fake: host });
+    assert.match(up.stderr, /warning: T_LATER isn't set on the host, so LATER/);
+    assert.doesNotMatch(up.stderr, /LEVEL|ONCE|KEPT/);
+    const [container] = fx.fake.state().containers;
+    assert.ok(container);
+    assert.equal(container.env?.["KEPT"], "secret\nkept");
+    assert.equal(container.env?.["WEKA_DEVCONTAINER"], "1");
+    assert.equal(container.lifecycleEnv?.["ONCE"], "secret-once");
+    assert.equal(container.lifecycleEnv?.["LEVEL"], "a:b");
+    const file = join(fx.worktree, ".devcontainer", "devcontainer.json");
+    assert.doesNotMatch(readText(file), /secret/);
+
+    assert.equal(inside("ONCE", host), "unset");
+    assert.equal(inside("KEPT"), "secret\nkept");
+    assert.equal(inside("LATER"), "unset");
+    assert.equal(inside("LATER", { T_LATER: "=now" }), "=now");
+    assert.equal(inside("LEVEL"), "a:b");
+    assert.equal(inside("LEVEL", { T_LEVEL: "" }, ["shell"]), "");
+
+    // Only a container variable makes the container out of date.
+    const again = fx.ok(["up"], {
+      fake: { ...host, T_ONCE: "2", T_LATER: "3", T_LEVEL: "4" },
+    });
+    assert.match(again.stdout, /already running/);
+    const changed = fx.ok(["up", "--yes"], {
+      fake: { ...host, T_KEPT: "other" },
+    });
+    assert.match(changed.stdout, /because the configuration changed/);
+    assert.equal(inside("KEPT"), "other");
+  });
+
+  it("is listed by weka env, without a container engine", () => {
+    const fx = fixture();
+    writeText(join(fx.worktree, "weka.json"), JSON.stringify(ENV_CONFIG));
+    const host = { T_KEPT: "secret", WEKA_FAKE_DOCKER_DOWN: "1" };
+    assert.equal(fx.ok(["env"], { fake: host }).stdout, envLines("********"));
+    assert.equal(
+      fx.ok(["env", "feat/one", "--reveal"], { fake: host }).stdout,
+      envLines("secret"),
+    );
+    fx.ok(["up"]);
+    assert.match(fx.ok(["env"]).stdout, /^WEKA_HOST_PORT_WEB=\d+ \(weka/m);
+
+    writeText(
+      join(fx.worktree, "weka.json"),
+      JSON.stringify({ minimumVersion: "0.1.0" }),
+    );
+    assert.match(fx.ok(["env"]).stdout, /no variables are set/);
+  });
+});
 
 describe("weka exec and shell", () => {
   it("run in the worktree's own container, by name or by current folder", () => {

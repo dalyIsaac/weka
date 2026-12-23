@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { VSCODE_AREAS, type Colour } from "./colour.mts";
 import { ownedFieldProblems } from "./config.mts";
+import { wekaVariables, type EnvEntries } from "./env.mts";
 import { shortHash, slugify } from "./names.mts";
 
 /** The label that marks a container as weka's, with the repository and worktree it belongs to. */
@@ -44,6 +45,8 @@ export interface GenerateInput {
   colour?: Colour;
   /** Named ports from `weka.json`, with their reserved host ports. */
   ports: Readonly<Record<string, PortMapping>>;
+  /** The `env` section's variables. They replace those of the section with the same names. */
+  env?: EnvEntries;
   /** Set when the engine is Podman on Linux. Only for Compose: the dev container CLI handles the rest itself. */
   podman?: PodmanOptions | undefined;
 }
@@ -88,11 +91,6 @@ export function containerName(repo: string, worktree: string): string {
 export function composeProjectName(repo: string, worktree: string): string {
   const name = containerName(repo, worktree);
   return `${name.toLowerCase().replace(/[^a-z0-9]/g, "-")}-${shortHash(name)}`;
-}
-
-/** `WEB_APP` for `web-app`. */
-export function envSuffix(portName: string): string {
-  return portName.toUpperCase().replaceAll("-", "_");
 }
 
 /** Where a host path is mounted inside the container. On Windows `C:\a\b` becomes `/c/a/b`. */
@@ -225,6 +223,16 @@ function gitConfigEnv(
   return out;
 }
 
+/** The `remoteEnv` field, when there are variables to add to the user's own. */
+function remoteEnvField(
+  user: Record<string, unknown>,
+  env: EnvEntries | undefined,
+): Record<string, unknown> {
+  const added = env?.remoteEnv ?? {};
+  if (Object.keys(added).length === 0) return {};
+  return { remoteEnv: { ...asRecord(user["remoteEnv"]), ...added } };
+}
+
 function yamlString(value: string): string {
   return JSON.stringify(value);
 }
@@ -245,7 +253,7 @@ function podmanLines(podman: PodmanOptions | undefined): string[] {
  * section plus the fields weka owns. A section that sets something weka owns
  * (see ownedFieldProblems) is an error and throws. weka's `name`, `appPort`
  * and `workspaceMount` replace the section's, and `mounts`, `runArgs`,
- * `containerEnv` and (for Compose) `dockerComposeFile` are merged rather than
+ * `containerEnv`, `remoteEnv` and (for Compose) `dockerComposeFile` are merged rather than
  * replaced. The worktree's colour is added to the VS Code settings in
  * `customizations`, where the user's own colours win.
  *
@@ -306,13 +314,6 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     mountString(gitdir.path, `${gitAdminTarget}/gitdir`),
   ];
 
-  const containerEnv: Record<string, string> = {};
-  for (const [portName, mapping] of Object.entries(input.ports)) {
-    const suffix = envSuffix(portName);
-    containerEnv[`WEKA_PORT_${suffix}`] = String(mapping.container);
-    containerEnv[`WEKA_HOST_PORT_${suffix}`] = String(mapping.host);
-  }
-
   const portSpecs = Object.values(input.ports).map(
     (mapping) => `${mapping.host}:${mapping.container}`,
   );
@@ -320,7 +321,8 @@ export function generateDevcontainer(input: GenerateInput): Generated {
   const userEnv = asRecord(user["containerEnv"]);
   const containerEnvOut: Record<string, unknown> = {
     ...userEnv,
-    ...containerEnv,
+    ...input.env?.containerEnv,
+    ...wekaVariables(input.ports),
     ...gitConfigEnv(userEnv, [
       ["safe.directory", folder || "/"],
       ["gc.worktreePruneExpire", "never"],
@@ -332,6 +334,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     containerEnv: containerEnvOut,
     mounts: mergeArrays(asArray(user["mounts"]), mounts),
   };
+  Object.assign(result, remoteEnvField(user, input.env));
   // weka owns the published ports; the non-Compose branch sets them again below.
   delete result["appPort"];
   // weka owns the workspace mount too: the Compose service mounts it instead.

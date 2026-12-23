@@ -5,8 +5,11 @@ export interface LocalVariables {
   env: NodeJS.ProcessEnv;
 }
 
-/** Windows ignores the case of environment variable names. */
-function lookup(env: NodeJS.ProcessEnv, name: string): string | undefined {
+/** The value of a host variable. Windows ignores the case of the names. */
+export function envVariable(
+  env: NodeJS.ProcessEnv,
+  name: string,
+): string | undefined {
   if (process.platform !== "win32") {
     return Object.hasOwn(env, name) ? env[name] : undefined;
   }
@@ -40,7 +43,7 @@ export function substituteVariables(
           ? variables.localWorkspaceFolder
           : basename(variables.localWorkspaceFolder);
       }
-      return lookup(variables.env, name ?? "") || (fallback ?? "");
+      return envVariable(variables.env, name ?? "") || (fallback ?? "");
     },
   );
 }

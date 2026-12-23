@@ -4,9 +4,9 @@ import { z } from "zod";
 
 import {
   LOCAL_SCHEMA_PATH,
+  OWNED_ENV_PATTERN,
   OWNED_RUN_ARGS,
   UNSUPPORTED_DEVCONTAINER_PROPERTIES,
-  WEKA_PORT_ENV_PATTERN,
   configSchema,
 } from "./config.mts";
 
@@ -161,7 +161,7 @@ function constrainOwnedFields(definitions: unknown): unknown {
     const containerEnv: unknown = Reflect.get(properties, "containerEnv");
     if (typeof containerEnv === "object" && containerEnv !== null) {
       Reflect.set(containerEnv, "propertyNames", {
-        not: { pattern: WEKA_PORT_ENV_PATTERN.source },
+        not: { pattern: OWNED_ENV_PATTERN.source },
       });
       containerEnvFound = true;
     }

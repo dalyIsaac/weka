@@ -11,7 +11,11 @@ import {
   configProblem,
 } from "./config.mts";
 import { SHELLS, completionCommand } from "./completion-scripts.mts";
-import { downWorktree, upWorktree } from "./container-commands.mts";
+import {
+  downWorktree,
+  envWorktree,
+  upWorktree,
+} from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
 import { cdCommand, pathCommand } from "./folder-commands.mts";
 import { logo } from "./logo.mts";
@@ -212,6 +216,20 @@ export const COMMANDS: readonly Command[] = [
     passthrough: false,
     refreshesSchema: false,
     handler: codeWorktree,
+  },
+  {
+    name: "env",
+    aliases: [],
+    args: BRANCH,
+    summary: "List the environment variables that the dev container gets",
+    maxPositionals: 1,
+    flags: {
+      "--reveal":
+        "Show the values that come from the host, instead of ********",
+    },
+    passthrough: false,
+    refreshesSchema: false,
+    handler: envWorktree,
   },
   {
     name: "rm",
@@ -574,6 +592,11 @@ function configTemplate(version: string): string {
   // Container ports, by name. Each worktree gets its own host port for each.
   // "ports": {
   //   "web": 3000,
+  // },
+
+  // Environment variables for the dev container, from the host or set here.
+  // "env": {
+  //   "NPM_TOKEN": { "fromHost": "WEKA_NPM_TOKEN", "lifetime": "setup" },
   // },
 
   // Where worktrees go. Defaults to <repo-name>.worktrees/ beside the clone.

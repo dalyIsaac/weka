@@ -868,7 +868,7 @@ export function envWorktree(parsed: Parsed, context: Context): RunResult {
     if (config.devcontainer === undefined) {
       return {
         exitCode: 0,
-        stdout: `${entry.name} has no "devcontainer" section in its ${CONFIG_FILE}, so no variables are set.\n`,
+        stdout: `${entry.label} has no "devcontainer" section in its ${CONFIG_FILE}, so no variables are set.\n`,
         stderr: "",
       };
     }

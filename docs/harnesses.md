@@ -31,17 +31,22 @@ The login is kept for all the worktrees of that repository.
 
 ### Amazon Bedrock and API keys
 
-Set the variables in the `devcontainer` section, and read secrets from your machine:
+Weka copies the variables that turn Bedrock on, and choose its region and models, from `env` in your `~/.claude/settings.json`.
+It leaves the others there out, such as keys and endpoint URLs.
+Claude Code uses these instead of variables with the same names in `weka.json`.
+
+Forward your credentials with the `devcontainer` section:
 
 ```jsonc
 "devcontainer": {
   "remoteEnv": {
-    "CLAUDE_CODE_USE_BEDROCK": "${localEnv:CLAUDE_CODE_USE_BEDROCK}",
-    "AWS_REGION": "${localEnv:AWS_REGION}",
     "AWS_BEARER_TOKEN_BEDROCK": "${localEnv:AWS_BEARER_TOKEN_BEDROCK}",
   },
 },
 ```
+
+If `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION` are variables on your machine instead, add them in the same way.
+Weka doesn't copy `~/.aws`, so `AWS_PROFILE` doesn't work in the container.
 
 Prefer Bedrock's short-term keys, or a long-term key that expires.
 
@@ -75,7 +80,8 @@ An entry can also be an object:
 
 For Claude Code, Weka copies:
 
-- `settings.json`, without `env` and `apiKeyHelper`, because they can hold secrets
+- `settings.json`, without `apiKeyHelper` and most of `env`, because they can hold secrets.
+  The [Bedrock settings](#amazon-bedrock-and-api-keys) in `env` are copied.
 - `CLAUDE.md`, `agents`, `commands` and `skills`
 - your own MCP servers from `~/.claude.json`
 

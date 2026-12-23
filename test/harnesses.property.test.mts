@@ -17,6 +17,7 @@ import { configSchema, parseConfigValue } from "../src/config.mts";
 import { declaredVariables } from "../src/env.mts";
 import type { Config } from "../src/config.mts";
 import {
+  isSignedIn,
   mergeJson,
   stageCopies,
   withoutSecretServers,
@@ -271,6 +272,74 @@ describe("copied settings", () => {
       });
       assert.equal(existsSync(join(to, "0")), false);
       assert.match(warnings.join("\n"), /settings\.json isn't a valid JSON/);
+    });
+  });
+});
+
+describe("Bedrock settings", () => {
+  const SAFE = [
+    "CLAUDE_CODE_USE_BEDROCK",
+    "AWS_REGION",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
+  ];
+  const OTHERS = [
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "MY_AWS_REGION",
+    "AWS_REGION_KEY",
+  ];
+
+  it("are the only variables copied from the settings, and sign Claude Code in when they turn it on", () => {
+    const harnesses = resolved({});
+    const entry = harnesses.get("claude")!.copy[0]!;
+    hegel.test(
+      (tc) => {
+        const names = tc.draw(
+          gs.arrays(
+            gs.oneOf(gs.sampledFrom([...SAFE, ...OTHERS]), variableName()),
+            { unique: true },
+          ),
+        );
+        const on = tc.draw(gs.sampledFrom(["1", "true", "0", "false", ""]));
+        const env = Object.fromEntries(
+          names.map((name) => [name, name === SAFE[0] ? on : "value"]),
+        );
+        const kept = Object.entries(env).filter(([n]) => SAFE.includes(n));
+        const host = { model: "m", env };
+        assert.deepEqual(mergeJson(entry, host, {}), {
+          model: "m",
+          ...(kept.length > 0 ? { env: Object.fromEntries(kept) } : {}),
+        });
+
+        withTempDir((dir) => {
+          writeText(join(dir, "settings.json"), JSON.stringify(host));
+          assert.equal(
+            isSignedIn(harnesses, {}, [], { CLAUDE_CONFIG_DIR: dir }),
+            names.includes(SAFE[0]!) && ["1", "true"].includes(on),
+          );
+        });
+      },
+      { testCases: 200 },
+    );
+  });
+
+  it("don't sign Claude Code in when weka doesn't copy them", () => {
+    withTempDir((dir) => {
+      const env = { CLAUDE_CONFIG_DIR: dir };
+      assert.equal(isSignedIn(resolved({}), {}, [], env), false);
+      writeText(
+        join(dir, "settings.json"),
+        '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}',
+      );
+      const none = resolved({ claude: { copy: [] } });
+      assert.equal(isSignedIn(none, {}, [], env), false);
     });
   });
 });

@@ -131,6 +131,8 @@ export interface CopyEntry {
   to: string;
   only?: readonly string[] | undefined;
   omit?: readonly string[] | undefined;
+  /** For a JSON file whose `env` is left out: the variables in it to copy anyway. */
+  keepEnv?: RegExp;
 }
 
 export interface Harness {
@@ -147,15 +149,34 @@ const CLAUDE_DIR = "~/.claude";
 /** Claude Code's own state, which also holds the user's MCP servers. */
 export const CLAUDE_STATE = `${CLAUDE_DIR}/.claude.json`;
 
+export const CLAUDE_SETTINGS = `${CLAUDE_DIR}/settings.json`;
+
+/**
+ * The variables that turn Amazon Bedrock on and choose its region and models.
+ * Keys and endpoint URLs aren't here, because those can be secret.
+ */
+const BEDROCK_SETTINGS = new RegExp(
+  `^(${[
+    "CLAUDE_CODE_USE_(BEDROCK|MANTLE)",
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+    "AWS_(DEFAULT_)?REGION",
+    "ANTHROPIC_(DEFAULT_)?MODEL",
+    "ANTHROPIC_DEFAULT_(FABLE|HAIKU|OPUS|SONNET)_MODEL(_NAME|_DESCRIPTION|_SUPPORTED_CAPABILITIES)?",
+    "ANTHROPIC_SMALL_FAST_MODEL(_AWS_REGION)?",
+    "ANTHROPIC_BEDROCK_(REGION_PREFIX|SERVICE_TIER)",
+  ].join("|")})$`,
+);
+
 const CLAUDE: Harness = {
   command: ["claude"],
   env: ["CLAUDE_CODE_OAUTH_TOKEN"],
   copy: [
     // Both can hold credentials.
     {
-      from: `${CLAUDE_DIR}/settings.json`,
-      to: `${CLAUDE_DIR}/settings.json`,
+      from: CLAUDE_SETTINGS,
+      to: CLAUDE_SETTINGS,
       omit: ["apiKeyHelper", "env"],
+      keepEnv: BEDROCK_SETTINGS,
     },
     ...["CLAUDE.md", "agents", "commands", "skills"].map((name) => ({
       from: `${CLAUDE_DIR}/${name}`,

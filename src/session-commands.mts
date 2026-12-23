@@ -20,8 +20,8 @@ import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
 import { declaredVariables } from "./env.mts";
 import { exec } from "./exec.mts";
-import { TOKEN_HINT, hasSavedLogin } from "./harness-files.mts";
-import { claudeIsSignedIn, resolveHarnesses } from "./harnesses.mts";
+import { TOKEN_HINT, hasSavedLogin, isSignedIn } from "./harness-files.mts";
+import { resolveHarnesses } from "./harnesses.mts";
 import { defaultRunner } from "./prerequisites.mts";
 import { recordedName } from "./recorded-name.mts";
 import { keepNetworkLimited } from "./network.mts";
@@ -236,7 +236,7 @@ export async function runHarness(
     if (
       started === undefined &&
       name === "claude" &&
-      !claudeIsSignedIn(
+      !isSignedIn(
         harnesses,
         config.devcontainer ?? {},
         declared,

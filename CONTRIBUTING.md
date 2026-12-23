@@ -15,22 +15,43 @@ cd weka
 npm install
 ```
 
+### Run your local Weka
+
+A setup script makes `weka` run this checkout's source, in the current shell only:
+
+| Shell                                      | Command                                |
+| ------------------------------------------ | -------------------------------------- |
+| PowerShell 7 or Windows PowerShell 5.1     | `./scripts/setup-local-weka.ps1`       |
+| bash (Git Bash on Windows included) or zsh | `source scripts/setup-local-weka.sh`   |
+| fish                                       | `source scripts/setup-local-weka.fish` |
+
+Then run `weka` from any folder, in any repository.
+Your edits to `src/` apply the next time you run it, with no build.
+`weka about` shows which checkout it runs from.
+
+The script runs `npm ci` first when `node_modules` is missing or older than `package-lock.json`.
+Each worktree has its own copy of the scripts, so to switch to another worktree's Weka, run the script there.
+To go back to the installed Weka, open a new shell.
+
 ### In a dev container
 
 Weka has a dev container of its own, set up by `weka.json` and `.devcontainer/`.
 It has Node.js 24 and its own Docker engine, so every test runs in it, including the [real-container tests](#dev-container-tests).
 
 You need Docker on your machine.
-After `npm install`, run Weka from source:
+[Set up your local Weka](#run-your-local-weka), then create a worktree and open a shell in its dev container:
 
 ```sh
-npm start -- new my-branch
-npm start -- shell my-branch
+weka new my-branch
+weka shell my-branch
 ```
 
-`npm start -- code my-branch` opens it in VS Code.
-Inside the container, `weka` runs the worktree's own source.
+`weka code my-branch` opens it in VS Code.
+Inside the container, `weka` already runs the worktree's own source, so you don't need a setup script.
 Commands that manage worktrees, such as `weka ls`, don't work there, so run those on your machine.
+
+`npm ci` runs each time the container starts.
+After you change `package-lock.json` while it is running, run `npm ci` in it yourself.
 
 `node_modules` is a volume, so the container's packages stay apart from your machine's.
 `weka rm` deletes it, together with the images and containers of the inner Docker engine.
@@ -235,7 +256,8 @@ A branch name can hold shell syntax such as `$(command)`, so a script must never
 Tests in `test/shells/` run each shell in a terminal, in a Docker container, with weka installed from its package.
 They type a line, press Tab and Enter, and check the arguments that weka gets.
 They cover bash 5.2 and 3.2, zsh, fish 4 and 3, and PowerShell 7.
-`test/e2e/completion.test.mts` also tries the shells installed on your machine, including Windows PowerShell 5.1.
+They also run the [setup scripts](#run-your-local-weka) in each of those shells.
+`test/e2e/completion.test.mts` and `test/e2e/setup-local-weka.test.mts` also try the shells installed on your machine, including Windows PowerShell 5.1.
 
 The container tests run only when `WEKA_SHELL_TESTS=1`, and skip otherwise.
 With the variable set, a missing Docker fails them.

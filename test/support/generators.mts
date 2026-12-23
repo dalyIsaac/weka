@@ -302,6 +302,45 @@ const EDITED_ENVS: unknown[] = [
   { A: { fromHost: "B", other: 1 } },
 ];
 
+/** A valid `cli` section of weka.json, with paths that a shell could trip over. */
+export function drawCliSection(tc: TestCase): Record<string, string> {
+  const names = tc.draw(
+    gs.arrays(
+      gs.fromRegex("[a-v0-9][A-Za-z0-9._-]{0,6}", { fullmatch: true }),
+      { maxSize: 3, unique: true },
+    ),
+  );
+  const part = gs.sampledFrom(["a", "é b", "$HOME", "it's", '"', "..x", "`w`"]);
+  return Object.fromEntries(
+    names
+      .filter((name) => name !== "node")
+      .map((name, index) => [
+        name,
+        [...tc.draw(gs.arrays(part, { maxSize: 2 })), `${index}.mjs`].join("/"),
+      ]),
+  );
+}
+
+/** `cli` sections that are valid, or just barely not. */
+const EDITED_CLIS: unknown[] = [
+  { weka: "a.mts" },
+  { node: "a.mts" },
+  { nodes: "a.mts" },
+  { "my cli": "a.mts" },
+  { "-x": "a.mts" },
+  { "": "a.mts" },
+  { "a;b": "a.mts" },
+  { kaka: "" },
+  { kaka: "/a.mts" },
+  { kaka: "../a.mts" },
+  { kaka: "tools/../../a.mts" },
+  { kaka: "tools/.." },
+  { kaka: "..tools/a..mts" },
+  { kaka: "tools\\a.mts" },
+  { kaka: "a\nb" },
+  { kaka: 1 },
+];
+
 /** A valid weka.json value (never with duplicate port numbers). */
 export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
   const config: Record<string, unknown> = {
@@ -331,6 +370,7 @@ export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
   }
   if (tc.draw(gs.booleans())) config["harnesses"] = drawHarnesses(tc);
   if (tc.draw(gs.booleans())) config["env"] = drawEnvSection(tc);
+  if (tc.draw(gs.booleans())) config["cli"] = drawCliSection(tc);
   if (tc.draw(gs.booleans())) config["devcontainer"] = drawDevcontainer(tc);
   return config;
 }
@@ -528,6 +568,7 @@ const TOP_LEVEL_KEYS = [
   "defaultBranch",
   "ports",
   "env",
+  "cli",
 ] as const;
 
 /** Default branch values weka.json rejects: empty, spaces, git-forbidden characters and shapes. */
@@ -567,7 +608,7 @@ function drawConfigEdit(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...config };
-  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 10 }));
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 11 }));
   switch (kind) {
     case 0: {
       const key = tc.draw(gs.sampledFrom([...TOP_LEVEL_KEYS]));
@@ -624,6 +665,10 @@ function drawConfigEdit(
     }
     case 9: {
       copy["env"] = tc.draw(gs.sampledFrom(EDITED_ENVS));
+      return copy;
+    }
+    case 10: {
+      copy["cli"] = tc.draw(gs.sampledFrom(EDITED_CLIS));
       return copy;
     }
     default: {

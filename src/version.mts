@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$/;
 
@@ -66,4 +68,19 @@ export function isOlderThan(version: string, minimum: string): boolean {
   if (a === undefined) throw new Error(`invalid version '${version}'`);
   if (b === undefined) throw new Error(`invalid version '${minimum}'`);
   return compareVersions(a, b) < 0;
+}
+
+/** The version of this weka package. */
+export function getVersion(): string {
+  const pkgUrl = new URL("../package.json", import.meta.url);
+  const pkg: unknown = JSON.parse(readFileSync(pkgUrl, "utf8"));
+  if (
+    typeof pkg !== "object" ||
+    pkg === null ||
+    !("version" in pkg) ||
+    typeof pkg.version !== "string"
+  ) {
+    throw new Error("package.json has no version");
+  }
+  return pkg.version;
 }

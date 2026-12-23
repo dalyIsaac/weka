@@ -153,6 +153,76 @@ describe("packed package", () => {
   );
 
   it(
+    "resolves @dalyisaac/weka/common and its types, and runs a custom CLI with it",
+    { timeout: TIMEOUT },
+    (t) => {
+      if (skipOffline(t)) return;
+      const script = join(project, "kaka.mts");
+      writeText(
+        script,
+        `import * as common from "@dalyisaac/weka/common";
+import { runCli, type CliInput, type Config } from "@dalyisaac/weka/common";
+
+const config: Config = common.parseConfig('{ "minimumVersion": "0.1.0" }');
+await runCli({
+  name: "kaka",
+  commands: [
+    {
+      name: "show",
+      summary: "Show the exports",
+      flags: { "--config": "Show the config instead" },
+      run({ flags }: CliInput) {
+        const shown = flags.includes("--config") ? config : Object.keys(common);
+        console.log(JSON.stringify(shown));
+      },
+    },
+  ],
+});
+`,
+      );
+      const run = (args: string) => {
+        const result = shell(`node ${quote(script)} ${args}`, project, TIMEOUT);
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      };
+      assert.deepEqual(JSON.parse(run("show")), [
+        "ExecError",
+        "WekaError",
+        "exec",
+        "loadConfig",
+        "parseConfig",
+        "port",
+        "runCli",
+        "slugify",
+        "worktree",
+      ]);
+      assert.deepEqual(JSON.parse(run("show --config")), {
+        minimumVersion: "0.1.0",
+      });
+      // The scripts are read from the package.
+      assert.match(run("completion bash"), /kaka __complete/);
+
+      // As in a project with TypeScript and @types/node.
+      writeText(
+        join(project, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            module: "nodenext",
+            strict: true,
+            noEmit: true,
+            types: ["node"],
+            typeRoots: [join(REPO_ROOT, "node_modules", "@types")],
+          },
+          files: ["kaka.mts"],
+        }),
+      );
+      const tsc = join(REPO_ROOT, "node_modules", "typescript", "bin", "tsc");
+      const checked = shell(`node ${quote(tsc)} -p .`, project, TIMEOUT);
+      assert.equal(checked.status, 0, checked.stdout);
+    },
+  );
+
+  it(
     "runs the bin shim npm installed for --help",
     { timeout: TIMEOUT },
     (t) => {

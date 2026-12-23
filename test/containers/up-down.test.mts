@@ -100,18 +100,29 @@ function buildImage(
 }
 
 /**
+ * The lines that `docker images` prints. Docker fails when a test running at
+ * the same time removes an image while it lists them, so then this lists again.
+ */
+function imageLines(...args: string[]): string[] {
+  for (let attempt = 1; ; attempt++) {
+    const result = exec("docker", ["images", ...args], { timeoutMs: 300_000 });
+    if (result.ok) return lines(result.stdout);
+    const raced = /content digest sha256:\w+: not found/.test(result.stderr);
+    assert.ok(raced && attempt < 10, `docker images: ${result.stderr}`);
+  }
+}
+
+/**
  * Removes the images that carry `token` in their name or their test label. An
  * image can't go before those built on it, so it takes a few passes.
  */
 function removeImages(token: string): void {
   const remaining = (): string[] => [
     ...new Set([
-      ...lines(docker("images", "--format", "{{.Repository}}:{{.Tag}}")).filter(
+      ...imageLines("--format", "{{.Repository}}:{{.Tag}}").filter(
         (ref) => ref.includes(token) && !ref.endsWith(":<none>"),
       ),
-      ...lines(
-        docker("images", "-aq", "--filter", `label=${LABEL_TEST}=${token}`),
-      ),
+      ...imageLines("-aq", "--filter", `label=${LABEL_TEST}=${token}`),
     ]),
   ];
   for (let pass = 0; pass < 4; pass++) {

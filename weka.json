@@ -7,7 +7,10 @@
     "service": "dev",
     "workspaceFolder": "/workspaces/weka",
     "remoteUser": "node",
-    "postCreateCommand": "sh .devcontainer/post-create.sh",
+    // Docker creates the volume as root.
+    "postCreateCommand": "sudo chown node:node node_modules",
+    // On each start, so that `weka up` picks up changes to package-lock.json.
+    "postStartCommand": "npm ci --prefer-offline",
     "customizations": {
       "vscode": {
         "extensions": ["oxc.oxc-vscode"]

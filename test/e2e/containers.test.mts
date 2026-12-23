@@ -16,7 +16,11 @@ import { z } from "zod";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { composeProjectName } from "../../src/devcontainer-config.mts";
+import { VSCODE_AREAS, worktreeColour } from "../../src/colour.mts";
+import {
+  composeProjectName,
+  configHash,
+} from "../../src/devcontainer-config.mts";
 import { exec } from "../../src/exec.mts";
 import { canonicalPath } from "../../src/paths.mts";
 import { readRegistry, registryPath, writeRegistry } from "../../src/ports.mts";
@@ -186,6 +190,34 @@ const generatedSchema = z.looseObject({
   build: z.looseObject({ options: z.unknown().optional() }).optional(),
 });
 
+/** What weka adds to workbench.colorCustomizations for a worktree called `name`. */
+function coloursOf(name: string): Record<string, string> {
+  const { background, foreground } = worktreeColour(name);
+  const colours: Record<string, string> = {};
+  for (const area of VSCODE_AREAS) {
+    colours[area.background] = background;
+    for (const key of area.foregrounds) colours[key] = foreground;
+  }
+  return colours;
+}
+
+/** The customizations of a worktree called `name`, for a user with the others and a status bar of their own. */
+function withOwnStatusBar(name: string): unknown {
+  const { "statusBar.foreground": _, ...rest } = coloursOf(name);
+  return {
+    vscode: {
+      extensions: ["a.b"],
+      settings: {
+        "editor.tabSize": 2,
+        "workbench.colorCustomizations": {
+          ...rest,
+          "statusBar.background": "#010203",
+        },
+      },
+    },
+  };
+}
+
 function generated(worktree: string) {
   return generatedSchema.parse(JSON.parse(readText(generatedPath(worktree))));
 }
@@ -304,6 +336,111 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.deepEqual(fx.cliCalls(from), ["up"]);
     assert.equal(fx.container().id, first.id);
     assert.equal(fx.container().running, true);
+  });
+
+  it("colours VS Code by the name that the worktree was first known by", async () => {
+    const fx = fixture();
+    fx.config({
+      ...CONFIG,
+      devcontainer: {
+        image: IMAGE,
+        customizations: {
+          vscode: {
+            extensions: ["a.b"],
+            settings: {
+              "editor.tabSize": 2,
+              "workbench.colorCustomizations": {
+                "statusBar.background": "#010203",
+              },
+            },
+          },
+        },
+      },
+    });
+    const colours = (): unknown =>
+      Reflect.get(
+        JSON.parse(readText(generatedPath(fx.worktree))),
+        "customizations",
+      );
+    // Not the folder's name, feat-one. A plain `weka up` is enough.
+    await fx.ok(["up"]);
+    assert.deepEqual(colours(), withOwnStatusBar("feat/one"));
+    const { id } = fx.container();
+
+    for (const args of [
+      ["switch", "-q", "-c", "other"],
+      ["branch", "-m", "renamed"],
+      ["switch", "-q", "--detach"],
+    ]) {
+      git(fx.worktree, args);
+      // Each step starts from the one before.
+      // oxlint-disable-next-line no-await-in-loop
+      assert.match((await fx.ok(["up"])).stdout, /already running/);
+      assert.deepEqual(colours(), withOwnStatusBar("feat/one"));
+      const calls = fx.fake.calls().filter((c) => c.args[0] === "exec");
+      const last = calls.findLast((c) => c.args.includes("feat/one"));
+      assert.equal(last?.tool, "docker");
+      assert.deepEqual(last.args.slice(0, 9), [
+        "exec",
+        "-i",
+        "-u",
+        "0",
+        id,
+        "sh",
+        "-s",
+        "--",
+        "feat/one",
+      ]);
+      // On Windows, a docker.cmd can't take line breaks. The script is on stdin.
+      const all = calls.flatMap((call) => call.args);
+      assert.ok(all.every((arg) => !arg.includes("\n")));
+    }
+
+    // Even another colour is no reason to recreate the container.
+    const gitDir = git(fx.worktree, ["rev-parse", "--absolute-git-dir"]);
+    writeText(join(gitDir, "weka-title"), "another\n");
+    assert.match((await fx.ok(["up"])).stdout, /already running/);
+    assert.deepEqual(colours(), withOwnStatusBar("another"));
+    assert.equal(fx.container().id, id);
+    assert.ok(!existsSync(join(fx.worktree, ".vscode", "settings.json")));
+  });
+
+  it("labels the container as a weka without colours does", async () => {
+    const fx = fixture();
+    fx.config(CONFIG);
+    await fx.ok(["up"]);
+    const label = fx.container().labels["weka.config"]!;
+    const file = JSON.parse(readText(generatedPath(fx.worktree)));
+    assert.deepEqual(file.customizations, {
+      vscode: {
+        settings: { "workbench.colorCustomizations": coloursOf("feat/one") },
+      },
+    });
+    // What the previous release hashed: no colours, and no label yet.
+    delete file.customizations;
+    assert.deepEqual(file.runArgs.splice(-2), [
+      "--label",
+      `weka.config=${label}`,
+    ]);
+    const text = `${JSON.stringify(file, null, 2)}\n`;
+    assert.equal(label.split(".")[0], configHash([text, "", ""]));
+  });
+
+  it("only warns when it can't add the title to the container's terminals", async () => {
+    const fx = fixture();
+    const failed = await fx.ok(["up"], {
+      fake: { WEKA_FAKE_FAIL: "docker:exec" },
+    });
+    assert.match(failed.stdout, /^Created/);
+    assert.match(failed.stderr, /warning: couldn't add the worktree's name/);
+    const partly = await fx.ok(["up"], {
+      fake: { WEKA_FAKE_EXEC: JSON.stringify({ stdout: "can't write x\n" }) },
+    });
+    assert.match(partly.stderr, /warning: in the dev container: can't write x/);
+    await fx.ok(["down"]);
+    const started = await fx.ok(["up"]);
+    assert.match(started.stdout, /^Started/);
+    assert.equal(started.stderr, "");
   });
 
   it("recreates for a changed config, asking first when running", async () => {

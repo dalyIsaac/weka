@@ -284,7 +284,7 @@ The tests remove the containers and images that they create, but keep the base i
 
 1. On an up-to-date `main`, run `npm run release -- patch` (or `minor`, `major`, `x.y.z`; add `--dry-run` to check first).
    This opens a version bump PR.
-   The PR also updates `schema.json`, so its `$id` matches the new version.
+   The PR also updates `schema.json`, so its `$id` matches the new version, and sets `minimumVersion` in `weka.json` to the new version.
 2. Merge it.
    The [Release workflow](.github/workflows/release.yml) tags the version, stages it on npm and creates a GitHub release.
 3. Approve the staged version on npmjs.com.

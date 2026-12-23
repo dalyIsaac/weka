@@ -28,7 +28,7 @@
 //                          localhost/ before the names of built images. It
 //                          also has no containerd image store, and `--version`
 //                          names Podman.
-//   WEKA_FAKE_EXEC         What the command given to `devcontainer exec` does, as
+//   WEKA_FAKE_EXEC         What the command given to `docker exec` or `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
 //                          first, and "env" names a variable to print the value of.
@@ -39,6 +39,8 @@
 //   docker --version | info
 //   docker ps [-a] [-q] [--filter label=k[=v]]...
 //                          Prints names, or ids with -q.
+//   docker exec -i -u <user> <id> <cmd>...
+//                          As `devcontainer exec`, below.
 //   docker buildx version | bake -f -
 //   docker inspect | container inspect <name or id>...
 //   docker image inspect <ref or id>...
@@ -804,9 +806,12 @@ function info(format) {
   return 0;
 }
 
-/** Stands in for the scripts that set up harnesses in a container. */
+/** Stands in for the scripts that set up VS Code's terminals and harnesses in a container. */
 function dockerExec(rest) {
-  const runs = (text) => rest.some((arg) => arg.includes(text));
+  // A script on stdin, after `-i -u <user>`.
+  const script = rest[0] === "-i" ? readFileSync(0, "utf8") : "";
+  if (script.includes("weka_title")) return execInside(rest[3], script);
+  const runs = (text) => [script, ...rest].some((arg) => arg.includes(text));
   if (runs("id -u")) console.log("1000:1000");
   if (runs("cat ")) {
     process.stdout.write(process.env.WEKA_FAKE_HARNESS_FILE ?? "");
@@ -838,12 +843,17 @@ const dockerCommands = {
     rest[0] === "create" ? createVolume(rest) : resource("volume", rest),
 };
 
+/** `docker --version` */
+function version() {
+  console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
+  return 0;
+}
+
 function docker(sub, rest) {
   if (Object.hasOwn(dockerCommands, sub)) return dockerCommands[sub](rest);
   switch (sub) {
     case "--version":
-      console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
-      return 0;
+      return version();
     case "info":
       return info(flagValue(rest, "--format"));
     case "container":
@@ -907,7 +917,7 @@ function devcontainer(sub, rest) {
     case "build":
       return build(rest);
     case "exec":
-      return execInside(rest);
+      return execInside(flagValue(rest, "--container-id"));
     default:
       return 0;
   }
@@ -1174,8 +1184,7 @@ function up(rest) {
 }
 
 /** Stands in for running a command in a container (see WEKA_FAKE_EXEC). */
-function execInside(rest) {
-  const id = flagValue(rest, "--container-id");
+function execInside(id, input) {
   const container = findContainer(loadState(), id);
   if (!container) return noSuchContainer(id);
   if (!container.running) {
@@ -1183,7 +1192,7 @@ function execInside(rest) {
     return 1;
   }
   const fake = JSON.parse(process.env.WEKA_FAKE_EXEC ?? "{}");
-  if (fake.stdin) process.stdout.write(readFileSync(0));
+  if (fake.stdin) process.stdout.write(input ?? readFileSync(0));
   process.stdout.write(fake.stdout ?? "");
   if (fake.env) process.stdout.write(process.env[fake.env] ?? "unset");
   process.stderr.write(fake.stderr ?? "");

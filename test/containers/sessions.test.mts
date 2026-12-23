@@ -22,6 +22,7 @@ import {
   writeText,
 } from "../e2e/helpers.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
+import { inTerminal } from "../support/terminal.mts";
 import { createRepoTemplate } from "../support/repo-template.mts";
 
 const ENABLED = process.env["WEKA_REAL_CONTAINERS"] === "1";
@@ -52,10 +53,15 @@ describe(
     let worktree: string;
     let repoLabel: string;
 
+    const environment = (): NodeJS.ProcessEnv => ({
+      ...isolatedGitEnv(),
+      WEKA_STATE_DIR: join(dir, "state"),
+    });
+
     const weka = (args: readonly string[], input = "") => {
       const result = spawnSync(process.execPath, [DIST_CLI, ...args], {
         cwd: worktree,
-        env: { ...isolatedGitEnv(), WEKA_STATE_DIR: join(dir, "state") },
+        env: environment(),
         encoding: "utf8",
         input,
         timeout: 480_000,
@@ -136,6 +142,19 @@ describe(
       const bash = weka(["shell"], script);
       assert.equal(bash.status, 3, bash.stderr);
       assert.match(bash.stdout, /bash\nlogin\n$/);
+
+      // In a terminal, the title is first.
+      const terminal = inTerminal(`"${process.execPath}" "${DIST_CLI}" shell`, {
+        cwd: worktree,
+        env: environment(),
+        input: "exit\n",
+      });
+      assert.equal(terminal.status, 0, terminal.stdout);
+      assert.equal(
+        terminal.stdout.split(` ${slug}\x1b[K\x1b[0m`).length,
+        2,
+        JSON.stringify(terminal.stdout),
+      );
 
       setShell("/bin/zsh");
       const zsh = weka(["shell"], 'echo "zsh $ZSH_VERSION"\n');

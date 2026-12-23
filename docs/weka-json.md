@@ -157,6 +157,32 @@ Add both to `.gitignore`, and don't edit them: `weka up` overwrites them, and re
 
 If you already have a `devcontainer.json`, move its contents into `weka.json` and delete it.
 
+### VS Code colours
+
+`weka up` adds the worktree's [colour](commands.md#colours-and-title) to `customizations.vscode.settings["workbench.colorCustomizations"]`, for the title bar, the activity bar and the status bar.
+It keeps your other customizations.
+
+The colours in your `weka.json` win.
+When you set the background or a text colour of one of these areas, also in a `[Theme]` block, Weka leaves that area to you:
+
+```jsonc
+"customizations": {
+  "vscode": {
+    "settings": {
+      "workbench.colorCustomizations": {
+        // Weka doesn't colour the status bar.
+        "statusBar.background": "#222222",
+      },
+    },
+  },
+},
+```
+
+The active and inactive title bar are separate areas, and so is the status bar while debugging.
+
+VS Code puts these settings above your user settings and below the repository's `.vscode/settings.json`.
+Weka doesn't read either, so if you set a background in `.vscode/settings.json`, set its text colour there too.
+
 ## JSON Schema
 
 `$schema` points at `.weka/schema.json`, a copy of the schema that `weka init` writes and `weka up` and `weka new` keep current.

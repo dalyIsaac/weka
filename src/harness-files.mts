@@ -263,7 +263,10 @@ export interface SetUp {
   warn: Warn;
 }
 
-/** Runs a sh script in the container, and returns its output. */
+/**
+ * Runs a sh script in the container, and returns its output. The script is on
+ * stdin: on Windows, a `docker` that is a .cmd file can't take line breaks.
+ */
 function runScript(
   { id, cwd }: Pick<SetUp, "id" | "cwd">,
   user: string,
@@ -272,8 +275,8 @@ function runScript(
 ): string {
   const result = exec(
     "docker",
-    ["exec", "-u", user, id, "sh", "-c", script, "sh", ...args],
-    { cwd },
+    ["exec", "-i", "-u", user, id, "sh", "-s", "--", ...args],
+    { cwd, input: script },
   );
   if (!result.ok) {
     throw new Error(result.stderr || `exit code ${result.status}`);

@@ -1,23 +1,32 @@
 /** `weka shell`, `weka exec` and `weka code`, against the fake tools. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
+import { ansiRgb, worktreeColour } from "../../src/colour.mts";
 import { composeProjectName } from "../../src/devcontainer-config.mts";
 import { canonicalPath } from "../../src/paths.mts";
 import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
 import { drawCommandArgument } from "../support/generators.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
+import { NO_TERMINAL, inTerminal } from "../support/terminal.mts";
 import {
   createRepoTemplate,
   type RepoTemplate,
 } from "../support/repo-template.mts";
 import {
+  DIST_CLI,
   FIXTURE_REPO,
   ensureBuilt,
   makeTempDir,
@@ -154,6 +163,46 @@ describe("weka exec and shell", () => {
     assert.match(script ?? "", /\/etc\/passwd/);
   });
 
+  it("shell passes the title and the colours apart from its script", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    fx.ok(["shell"]);
+    const [, , script, name, ...rest] = fx.lastCommand();
+    // Not a terminal, so no colours.
+    assert.deepEqual([name, ...rest], ["sh", "feat/one", "", ""]);
+    assert.ok(!script?.includes("feat/one"));
+
+    fx.ok(["exec", "--", "true"]);
+    assert.deepEqual(fx.lastCommand(), ["true"]);
+  });
+
+  it(
+    "shell passes the colours in a terminal, unless NO_COLOR is set",
+    { skip: NO_TERMINAL },
+    () => {
+      const fx = fixture();
+      const odd = "it's$(touch${IFS}pwned)";
+      execFileSync("git", ["switch", "-q", "-c", odd], { cwd: fx.worktree });
+      fx.ok(["up"]);
+      const { background, foreground } = worktreeColour(odd);
+      const colours = [ansiRgb(background), ansiRgb(foreground)];
+      for (const [NO_COLOR, expected] of [
+        [undefined, colours],
+        ["1", ["", ""]],
+      ] as const) {
+        const result = inTerminal(`"${process.execPath}" "${DIST_CLI}" shell`, {
+          cwd: fx.worktree,
+          env: { ...fx.environment(), NO_COLOR },
+        });
+        assert.equal(result.status, 0, result.stdout);
+        const [, , script, , ...rest] = fx.lastCommand();
+        assert.deepEqual(rest, [odd, ...expected]);
+        assert.ok(!script?.includes("touch"));
+      }
+      assert.ok(!existsSync(join(fx.worktree, "pwned")));
+    },
+  );
+
   it("pass on the exit code, and keep the streams apart and untouched", () => {
     const fx = fixture();
     fx.ok(["up"]);
@@ -190,7 +239,10 @@ describe("weka exec and shell", () => {
 
   it("say so when there is no running container", () => {
     const fx = fixture();
+    const execs = (): number =>
+      fx.calls("devcontainer").filter((args) => args[0] === "exec").length;
     const refused = (pattern: RegExp, fake = {}): void => {
+      const execsBefore = execs();
       for (const args of [["exec", "--", "x"], ["shell"]]) {
         const result = fx.weka(args, { fake });
         assert.equal(result.status, 1);
@@ -198,13 +250,13 @@ describe("weka exec and shell", () => {
         assert.ok(result.stderr.startsWith(`weka ${args[0]}: `));
         assert.match(result.stderr, pattern);
       }
+      assert.equal(execs(), execsBefore);
     };
     refused(/feat\/one has no dev container.*'weka up feat\/one'/);
     fx.ok(["up"]);
     fx.ok(["down"]);
     refused(/feat\/one isn't running.*'weka up feat\/one'/);
     refused(/container engine isn't running/, { WEKA_FAKE_DOCKER_DOWN: "1" });
-    assert.ok(!fx.calls("devcontainer").some((args) => args[0] === "exec"));
   });
 
   it("exec passes everything after -- to the container unchanged", () => {

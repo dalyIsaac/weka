@@ -10,24 +10,28 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
+import { worktreeColour, type Colour } from "./colour.mts";
 import {
   FIXED_TIMES_OUTPUT,
   composeArgs,
   composeBuildContents,
   composeConfig,
   ensureImage,
+  findContainers,
   fixedTimesEnv,
   imageContents,
   isPodman,
   projectEnv,
   pullImage,
   removeContainers,
+  runAsRoot,
   stopContainers,
   stopRunning,
   supportsFixedTimes,
   worktreeContainers,
   type ComposeBuild,
   type ComposeModel,
+  type Container,
 } from "./container.mts";
 import {
   CONFIG_FILE,
@@ -74,7 +78,9 @@ import {
   checkPrerequisites,
   prerequisiteError,
 } from "./prerequisites.mts";
+import { recordedName } from "./recorded-name.mts";
 import { installSchema } from "./schema.mts";
+import { setUpTerminalsCommand } from "./title-bar.mts";
 import { substituteVariables, type LocalVariables } from "./variables.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
@@ -195,6 +201,11 @@ export function findTarget(
   }
   const key = { repo: canonicalPath(repo.primary), worktree: entry.slug };
   return { repo, entry, key };
+}
+
+/** The worktree's dev container, running or not. */
+export function ownContainer({ key, entry }: Target): Container | undefined {
+  return findContainers(key, entry.path)[0];
 }
 
 /** Throws unless the tools are installed and the container engine answers. */
@@ -611,13 +622,42 @@ function prepareHarnesses(
   }
 }
 
+/** Far longer than it takes, for a container that hangs. */
+const SET_UP_TIMEOUT_MS = 60_000;
+
+/** Makes VS Code's terminals in the target's container show `title`. Failures only warn. */
+function setUpTerminals(
+  target: Target,
+  title: string,
+  colour: Colour,
+  warn: (text: string) => void,
+): void {
+  const what = "couldn't add the worktree's name to VS Code's terminals";
+  try {
+    const container = ownContainer(target);
+    if (container === undefined) throw new Error("the container is gone");
+    const stdout = runAsRoot(
+      container.id,
+      setUpTerminalsCommand(title, colour),
+      target.entry.path,
+      SET_UP_TIMEOUT_MS,
+    );
+    for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
+      warn(`in the dev container: ${line}`);
+    }
+  } catch (error) {
+    warn(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 export async function up(
   parsed: Parsed,
   context: Context,
   warn: (text: string) => void,
 ): Promise<string> {
   const rebuild = parsed.flags.includes("--rebuild");
-  const { entry, key } = findTarget(context, parsed.positionals[0]);
+  const target = findTarget(context, parsed.positionals[0]);
+  const { entry, key } = target;
   const worktree = entry.path;
   const { config, root } = loadTarget(entry, context);
   const devcontainer = config.devcontainer;
@@ -654,6 +694,8 @@ export async function up(
   refuseTrackedFiles(worktree);
   // Before anything gets the name, so that weka rm always finds it.
   addClaim(gitDir, worktree, key.worktree);
+  const title = recordedName(entry);
+  const colour = worktreeColour(title);
   const project = composeProjectName(key.repo, key.worktree);
   const env = projectEnv(project);
   const variables = { localWorkspaceFolder: worktree, env };
@@ -704,6 +746,8 @@ export async function up(
     harnessVolume: harnessVolume(key.repo),
     podman,
   };
+  // Without the colour, here and so in the label and the images, because a
+  // colour is no reason to recreate a container.
   const generated = generateDevcontainer(input);
   writeGenerated(worktree, generated);
 
@@ -743,7 +787,7 @@ export async function up(
   const decision = decideUp(current, label, rebuild);
   writeGenerated(
     worktree,
-    generateDevcontainer({ ...input, configHash: label }),
+    generateDevcontainer({ ...input, configHash: label, colour }),
   );
 
   if (decision.action === "recreate" && all.some((c) => c.running)) {
@@ -806,6 +850,7 @@ export async function up(
     throw error;
   }
   if (makes) rmSync(setupMarker, { force: true });
+  setUpTerminals(target, title, colour, warn);
   prepareHarnesses(result.stdout, {
     harnesses,
     signedIn: claudeIsSignedIn(harnesses, devcontainer, env),

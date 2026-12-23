@@ -1,6 +1,9 @@
 {
   "$schema": "./.weka/schema.json",
   "minimumVersion": "0.3.0",
+  "cli": {
+    "wk": "scripts/wk.mts"
+  },
   // npm and Docker download from hosts that differ by version and region. The
   // container is privileged, so code in it could turn the allowlist off anyway.
   "network": false,

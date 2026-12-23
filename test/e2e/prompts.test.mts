@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, realpathSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { makeFakeDocker } from "../support/fake-docker.mts";
@@ -12,6 +12,7 @@ import {
 } from "../support/repo-template.mts";
 import { KEYS, openTerminal, type Terminal } from "../support/terminal.mts";
 import {
+  DIST_CLI,
   FIXTURE_REPO,
   ensureBuilt,
   makeTempDir,
@@ -275,6 +276,11 @@ describe("a missing <branch or name> in a terminal", () => {
     assert.match(named.output, /feat\/one has no dev container/);
     const completed = await open(fx.primary, "__complete", "rm", "").exit();
     assert.equal(completed.output.trim(), "feat/one");
+    // These go to the primary clone.
+    const path = await open(fx.path("feat/one"), "path").exit();
+    assert.equal(path.status, 0, path.output);
+    const cd = await open(fx.primary, "cd").exit();
+    assert.match(cd.output, /needs weka's shell function/);
   });
 });
 
@@ -366,7 +372,7 @@ describe("questions in a terminal", () => {
 });
 
 describe("weka setup in a terminal", () => {
-  /** Each shell, with a startup file that it already has and a command that says whether it completes weka. */
+  /** Each shell, with a startup file that it already has and a command that says whether it completes weka, then runs `weka cd`. */
   const SHELLS = [
     {
       shell: "bash",
@@ -376,7 +382,7 @@ describe("weka setup in a terminal", () => {
         "--noprofile",
         "--norc",
         "-c",
-        `. ~/${process.platform === "darwin" ? ".bash_profile" : ".bashrc"}; complete -p weka`,
+        `. ~/${process.platform === "darwin" ? ".bash_profile" : ".bashrc"}; complete -p weka; weka cd; pwd -P`,
       ],
       expected: /-F _weka weka/,
     },
@@ -385,15 +391,14 @@ describe("weka setup in a terminal", () => {
       file: ".zshrc",
       // -u, because the folders of a CI machine can have permissions that compinit asks about.
       before: "autoload -Uz compinit && compinit -D -u\n",
-      check: ["-i", "-c", "print -r -- $_comps[weka]"],
+      check: ["-i", "-c", "print -r -- $_comps[weka]; weka cd; pwd -P"],
       expected: /^_weka$/m,
     },
     {
       shell: "fish",
       file: ".config/fish/config.fish",
       before: "# mine\n",
-      // fish loads completion only for a command that exists.
-      check: ["-c", "function weka; echo prune; end; complete -C 'weka prun'"],
+      check: ["-c", "complete -C 'weka prun'; weka cd; pwd -P"],
       expected: /^prune$/m,
     },
   ];
@@ -409,8 +414,16 @@ describe("weka setup in a terminal", () => {
       const home = makeTempDir();
       created.push(home);
       writeText(join(home, file), text);
+      const weka = join(home, "bin", "weka");
+      writeText(
+        weka,
+        `#!/bin/sh\nexec "${process.execPath}" "${DIST_CLI}" "$@"\n`,
+      );
+      chmodSync(weka, 0o755);
+      const base = env();
       const shellEnv: NodeJS.ProcessEnv = {
-        ...env(),
+        ...base,
+        PATH: `${join(home, "bin")}${delimiter}${base["PATH"]}`,
         HOME: home,
         SHELL: shell,
         WEKA_STATE_DIR: join(home, "state"),
@@ -436,11 +449,16 @@ describe("weka setup in a terminal", () => {
       assert.ok(readText(join(home, file)).startsWith(text));
 
       const started = spawnSync(shell, check, {
-        cwd: fx.primary,
+        cwd: join(fx.primary, "src"),
         env: shellEnv,
         encoding: "utf8",
       });
       assert.match(started.stdout, expected, started.stderr);
+      assert.equal(
+        started.stdout.trim().split("\n").at(-1),
+        realpathSync.native(fx.primary),
+        started.stderr,
+      );
 
       const again = await setup().exit();
       assert.equal(again.status, 0);

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
-import { connect, createServer } from "node:net";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -48,6 +48,30 @@ const LABEL_TEST = "weka.test";
 /** A registry of the test's own, so that it can move a tag. Podman needs the full name. */
 const REGISTRY_IMAGE = "docker.io/library/registry:2";
 
+/**
+ * Prints what a server on the port in its argument sends, trying for 15 seconds.
+ * It runs in a process of its own: the tests run at the same time and call
+ * `exec`, which blocks this process. That can be for longer than the timeouts
+ * here, which would then end a connection before its answer is read.
+ */
+const READ_PORT = `
+  const deadline = Date.now() + 15_000;
+  const read = () => {
+    let text = "";
+    let problem = "the connection closed without an answer";
+    const socket = require("node:net").connect({ host: "127.0.0.1", port: Number(process.argv[1]) });
+    socket.setTimeout(2000, () => socket.destroy(new Error("no answer in 2 seconds")));
+    socket.setEncoding("utf8").on("data", (chunk) => (text += chunk));
+    socket.on("error", (error) => (problem = error.message));
+    socket.on("close", () => {
+      if (text !== "") process.stdout.write(text);
+      else if (Date.now() < deadline) setTimeout(read, 200);
+      else process.stderr.write(problem);
+    });
+  };
+  read();
+`;
+
 /** Runs docker, fails when it does, and returns its output. */
 function docker(...args: string[]): string {
   const result = exec("docker", args, { timeoutMs: 300_000 });
@@ -58,6 +82,12 @@ function docker(...args: string[]): string {
 /** Whether `docker` runs Podman, or only the given major version of it. */
 const isPodman = (major = ""): boolean =>
   docker("--version").includes(`podman version ${major}`);
+
+/** What docker prints, whether or not it succeeds, to explain a failure. */
+function dockerOutput(...args: string[]): string {
+  const { stdout, stderr } = exec("docker", args, { timeoutMs: 30_000 });
+  return `${stdout}${stderr}` || "nothing";
+}
 
 const lines = (text: string): string[] =>
   text.split(/\r?\n/).filter((line) => line !== "");
@@ -295,7 +325,7 @@ function fixture(t: TestContext, options: FixtureOptions) {
     docker("exec", "-u", "vscode", "-w", workspace, id, "sh", "-ec", command);
 
   /** Checks git, weka's variables and the published port in a running container. */
-  const checkContainer = async (id: string): Promise<void> => {
+  const checkContainer = (id: string): void => {
     const status = lines(inside(id, "git status --porcelain"));
     assert.deepEqual(
       status.filter((line) => !line.startsWith("?? ")),
@@ -322,7 +352,7 @@ function fixture(t: TestContext, options: FixtureOptions) {
       inside(id, "printenv WEKA_PORT_WEB WEKA_HOST_PORT_WEB"),
       `${PORT}\n${hostPort()}`,
     );
-    await checkPort(id);
+    checkPort(id);
   };
 
   /** The host's git still has the worktree, at its own path. */
@@ -336,58 +366,31 @@ function fixture(t: TestContext, options: FixtureOptions) {
   };
 
   /** Listens in the container and reads the answer from the host, on the reserved port. */
-  const checkPort = async (id: string): Promise<void> => {
+  const checkPort = (id: string): void => {
     const server =
       `use IO::Socket::INET; my $s = IO::Socket::INET->new(LocalPort => ${PORT}, Listen => 5, ReuseAddr => 1) or die $!; ` +
       `while (my $c = $s->accept) { print $c "${token}"; close $c }`;
-    docker("exec", "-d", "-u", "vscode", id, "perl", "-e", server);
+    const log = "/tmp/weka-check-port.log";
+    const start = `exec perl -e "$1" >>${log} 2>&1`;
+    docker("exec", "-d", "-u", "vscode", id, "sh", "-c", start, "sh", server);
     const port = hostPort();
-    let problem = "none";
-    const read = (): Promise<string> =>
-      new Promise((resolve) => {
-        let text = "";
-        problem = "none";
-        const socket = connect({ host: "127.0.0.1", port });
-        socket.setTimeout(2000, () => {
-          problem = "timed out";
-          socket.destroy();
-        });
-        socket.setEncoding("utf8").on("data", (chunk) => (text += chunk));
-        socket.on("error", (error) => (problem = error.message));
-        socket.on("close", () => resolve(text));
-      });
-    const deadline = Date.now() + 15_000;
-    let answer = await read();
-    while (answer !== token && Date.now() < deadline) {
-      // oxlint-disable-next-line no-await-in-loop
-      await sleep(200);
-      // oxlint-disable-next-line no-await-in-loop
-      answer = await read();
-    }
-    if (answer === token) return;
+    const client = exec(process.execPath, ["-e", READ_PORT, String(port)], {
+      timeoutMs: 30_000,
+    });
+    if (client.stdout === token) return;
+
     // Tells a server that didn't start from a port that isn't forwarded.
-    const client = `use IO::Socket::INET; my $s = IO::Socket::INET->new(PeerAddr => "127.0.0.1:${PORT}", Timeout => 5) or die $@; print <$s>`;
-    const own = exec("docker", ["exec", id, "perl", "-e", client]);
-    const published = exec("docker", ["port", id]);
-    // Tells a forwarder that died from one that sends to the wrong address.
-    const networks = exec("docker", [
-      "inspect",
-      "--format",
-      "{{json .NetworkSettings.Networks}}",
-      id,
-    ]);
-    const addresses = exec("docker", ["exec", id, "hostname", "-I"]);
-    const forwarders = exec("ps", ["-eo", "pid,ppid,etimes,args"])
-      .stdout.split("\n")
-      .filter((line) =>
-        /^[ \d]+\S*(?:rootlessport|slirp4netns|pasta|aardvark-dns)/.test(line),
-      );
-    assert.fail(
-      `localhost:${port} answered '${answer}', not '${token}' (error: ${problem}). ` +
-        `Inside the container: '${own.stdout}${own.stderr}'. ` +
-        `docker port: '${published.stdout}${published.stderr}'. ` +
-        `Addresses: '${addresses.stdout}${addresses.stderr}'. Networks: ${networks.stdout}\n` +
-        `Forwarders:\n${forwarders.join("\n")}`,
+    const direct = `use IO::Socket::INET; my $s = IO::Socket::INET->new(PeerAddr => "127.0.0.1:${PORT}", Timeout => 2) or die $!; print <$s>`;
+    assert.equal(
+      client.stdout,
+      token,
+      [
+        `localhost:${port} reaches the container`,
+        `the client's last error: ${client.stderr || "none"}`,
+        `published ports: ${dockerOutput("port", id)}`,
+        `the server's output: ${dockerOutput("exec", id, "cat", log)}`,
+        `the answer inside the container: ${dockerOutput("exec", id, "perl", "-e", direct)}`,
+      ].join("\n"),
     );
   };
 
@@ -459,7 +462,7 @@ describe(
       assert.match((await fx.ok("up")).stdout, /^Created/);
       const id = fx.container();
       fx.inside(id, "test -f /tmp/weka-post-create");
-      await fx.checkContainer(id);
+      fx.checkContainer(id);
 
       // The base image has bash and zsh, but no fish.
       const startupFiles = (): string =>
@@ -916,7 +919,7 @@ describe(
       assert.equal(all.length, 2);
       assert.deepEqual(all.map(project), [fx.project, fx.project]);
       assert.equal(fx.inside(app, "printenv WEKA_IT_INIT"), "yes");
-      await fx.checkContainer(app);
+      fx.checkContainer(app);
 
       await fx.ok("down");
       assert.deepEqual(all.map(isRunning), [false, false]);
@@ -924,7 +927,7 @@ describe(
       assert.match((await fx.ok("up")).stdout, /^Started/);
       assert.equal(fx.container("app"), app);
       assert.deepEqual(all.map(isRunning), [true, true]);
-      await fx.checkContainer(app);
+      fx.checkContainer(app);
 
       // Runs the build's steps again, as after losing the build cache. weka
       // can't see past that with Podman (see docs/commands.md).

@@ -175,11 +175,14 @@ describe("minimum version", () => {
   });
 
   it("refuses every command except init exactly when the running version is older", async () => {
-    // setup also checks prerequisites, and has end-to-end tests of its own. about and completion read no weka.json.
+    // setup also checks prerequisites, and has end-to-end tests of its own. about, completion, cd and path read no weka.json.
     // The others then fail, because the folder isn't in a git repository.
     const names = namesOf(
       COMMANDS.filter(
-        (c) => !["init", "setup", "about", "completion"].includes(c.name),
+        (c) =>
+          !["init", "setup", "about", "completion", "cd", "path"].includes(
+            c.name,
+          ),
       ),
     );
     await hegel.testAsync(

@@ -228,6 +228,9 @@ describe("weka new with a dev container", () => {
       git(fx.path("short"), ["branch", "--show-current"]),
       "feat/one",
     );
+    assert.match(made.stdout, /Created the dev container for short\./);
+    assert.match(made.stdout, /\n {2}weka shell short +Open/);
+    assert.match(fx.row("short"), /^ +short +feat\/one .* running/);
     // An existing branch, and the other form of the option.
     git(fx.primary, ["branch", "existing"]);
     fx.ok("new", "existing", "--name=other");

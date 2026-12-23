@@ -64,7 +64,7 @@ weka new feature/long-branch-name --name short
 ```
 
 The dev container is named after the folder, and the branch keeps its own name.
-Other commands accept either name.
+Other commands accept either name, and `weka ls` lists the worktree under its folder name.
 `weka new` refuses a `--name` that is taken, or that can't be used as a folder and container name, such as one with a `/`.
 
 If the dev container can't start, the worktree is kept.

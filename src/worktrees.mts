@@ -28,6 +28,8 @@ export interface Entry {
   name: string;
   /** The folder's basename. */
   slug: string;
+  /** What weka calls the worktree in its output. See labelOf. */
+  label: string;
   path: string;
   branch: string | undefined;
   head: string;
@@ -63,20 +65,40 @@ function trimTail(text: string): string {
   return text.replace(/[-.]+$/, "");
 }
 
+/**
+ * What to call `entry`, one of `entries`: its folder name when that was chosen,
+ * as with `weka new --name`, and its branch when weka made the folder name from
+ * it. It always resolves to `entry`, so a folder name that would mean another
+ * worktree isn't used.
+ */
+export function labelOf<T extends Pick<Entry, "name" | "slug">>(
+  entry: T,
+  entries: readonly T[],
+): string {
+  const { name, slug } = entry;
+  const plain = slugify(name);
+  const chosen = slug !== plain && slug !== pickSlug(name, [plain]);
+  return chosen && resolveName(slug, entries) === entry ? slug : name;
+}
+
 /** Lists the managed worktrees of `repo`, without the primary clone. */
 export function listEntries(repo: string): Entry[] {
-  return listWorktrees(repo)
+  const entries = listWorktrees(repo)
     .slice(1)
     .map((worktree) => {
       const slug = basename(worktree.path);
       return {
         name: worktree.branch ?? slug,
         slug,
+        label: slug,
         path: worktree.path,
         branch: worktree.branch,
         head: worktree.head,
       };
     });
+  // A label depends on the other worktrees, so it needs the whole list.
+  for (const entry of entries) entry.label = labelOf(entry, entries);
+  return entries;
 }
 
 /**
@@ -243,6 +265,7 @@ export function createWorktree(
   const entry = listEntries(repo).find((e) => e.path === target) ?? {
     name: branch,
     slug: basename(target),
+    label: name ?? branch,
     path: target,
     branch,
     head: git(target, ["rev-parse", "HEAD"]).stdout,

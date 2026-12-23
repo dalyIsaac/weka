@@ -1,5 +1,5 @@
 // Weka's own CLI, for the tasks of its repository. The dev container has it as
-// `wk` (see .devcontainer/wk.sh). It is built on what custom CLIs get, from this
+// `wk` (see "cli" in weka.json). It is built on what custom CLIs get, from this
 // checkout's source. CI runs the npm scripts themselves.
 import { ExecError, WekaError, exec, runCli } from "../src/common.mts";
 

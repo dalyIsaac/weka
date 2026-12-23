@@ -14,6 +14,8 @@ import * as gs from "@hegeldev/hegel/generators";
 
 import { COMMANDS } from "../src/commands.mts";
 import { configSchema, parseConfigValue } from "../src/config.mts";
+import { declaredVariables } from "../src/env.mts";
+import type { Config } from "../src/config.mts";
 import {
   mergeJson,
   stageCopies,
@@ -75,6 +77,11 @@ describe("harness names", () => {
   });
 });
 
+/** An `env` section that gives Claude Code its token from another host variable. */
+function ownToken(lifetime: "session" | "setup"): Config["env"] {
+  return { CLAUDE_CODE_OAUTH_TOKEN: { fromHost: "MY_TOKEN", lifetime } };
+}
+
 describe("forwarded variables", () => {
   it("are every harness's, except the config's own, and never hold a value", () => {
     hegel.test(
@@ -89,11 +96,24 @@ describe("forwarded variables", () => {
             },
           ),
         );
-        const key = tc.draw(gs.sampledFrom(["containerEnv", "remoteEnv"]));
+        const key = tc.draw(
+          gs.sampledFrom(["containerEnv", "remoteEnv", "env"]),
+        );
         const section = {
           [key]: Object.fromEntries(own.map((name) => [name, "own"])),
         };
-        const { CLAUDE_CONFIG_DIR: _, ...env } = harnessEnv(harnesses, section);
+        // Also when nothing sets it, so that weka doesn't forward another value.
+        const declared = declaredVariables(
+          key === "env"
+            ? Object.fromEntries(own.map((n) => [n, { fromHost: "UNSET" }]))
+            : {},
+          {},
+        );
+        const { CLAUDE_CONFIG_DIR: _, ...env } = harnessEnv(
+          harnesses,
+          section,
+          declared,
+        );
         assert.deepEqual(
           env,
           Object.fromEntries(
@@ -109,8 +129,17 @@ describe("forwarded variables", () => {
 
   it("sign Claude Code in when one of its variables isn't empty", () => {
     const harnesses = resolved({});
-    const signedIn = (section: object, env: NodeJS.ProcessEnv): boolean =>
-      claudeIsSignedIn(harnesses, { ...section }, env);
+    const signedIn = (
+      section: object,
+      env: NodeJS.ProcessEnv,
+      own: Config["env"] = {},
+    ): boolean =>
+      claudeIsSignedIn(
+        harnesses,
+        { ...section },
+        declaredVariables(own, env),
+        env,
+      );
     assert.equal(signedIn({}, {}), false);
     assert.equal(signedIn({}, { CLAUDE_CODE_OAUTH_TOKEN: "" }), false);
     assert.equal(signedIn({}, { CLAUDE_CODE_OAUTH_TOKEN: "x" }), true);
@@ -121,6 +150,13 @@ describe("forwarded variables", () => {
     };
     assert.equal(signedIn(bedrock, {}), false);
     assert.equal(signedIn(bedrock, { MY_BEDROCK: "1" }), true);
+
+    // The `env` section's own token, from another variable.
+    const host = { MY_TOKEN: "x" };
+    assert.equal(signedIn({}, host, ownToken("session")), true);
+    assert.equal(signedIn({}, host, ownToken("setup")), false);
+    const other = { CLAUDE_CODE_OAUTH_TOKEN: "x" };
+    assert.equal(signedIn({}, other, ownToken("session")), false);
   });
 });
 

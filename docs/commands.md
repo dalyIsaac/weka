@@ -3,7 +3,7 @@
 Run `weka --help` to list the commands, or `weka <command> --help` for one command's arguments and options.
 
 `<branch or name>` is a worktree's branch or folder name.
-`up`, `down`, `shell`, `exec`, `code` and the harnesses default to the current worktree.
+`up`, `down`, `shell`, `exec`, `code`, `env` and the harnesses default to the current worktree.
 `cd` and `path` default to the primary clone.
 Otherwise, Weka [asks for it](#prompts) when you leave it out.
 
@@ -48,6 +48,8 @@ weka
 │   ├── shell [<branch or name>]            Open a shell in the dev container
 │   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
 │   ├── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
+│   ├── env [<branch or name>]              List the environment variables that the dev container gets
+│   │   └── --reveal                        Show the values that come from the host, instead of ********
 │   └── claude [<branch or name>] [-- <args>]  Run Claude Code, or another harness by its name, starting the container if needed
 │
 │
@@ -60,7 +62,7 @@ weka
 In a terminal, Weka asks for a `<branch or name>` that you leave out and that has no default:
 
 - `weka new` asks you to type a name.
-- `weka up`, `weka down`, `weka shell`, `weka exec`, `weka code` and the harnesses list the worktrees with the status of their dev containers, when you aren't in a worktree. Type to filter the list by branch or folder name.
+- `weka up`, `weka down`, `weka shell`, `weka exec`, `weka code`, `weka env` and the harnesses list the worktrees with the status of their dev containers, when you aren't in a worktree. Type to filter the list by branch or folder name.
 - `weka rm` always shows that list, without the worktree you are in. With `--yes` it asks nothing, so it needs the name.
 
 Press Ctrl+C to cancel.
@@ -331,6 +333,25 @@ weka claude my-branch -- --resume
 
 It exits with the harness's exit code, or with 127 when the program isn't in the container.
 See [Harnesses](harnesses.md) for how to install one and sign in.
+
+## `weka env [<branch or name>]`
+
+`weka env` lists the variables from the [`env` section](weka-json.md#env) of the worktree's `weka.json`, and those that Weka sets itself:
+
+```text
+GITHUB_TOKEN=******** (host WEKA_GITHUB_TOKEN, session)
+LOG_LEVEL=debug (weka.json, container)
+NPM_TOKEN isn't set (host WEKA_NPM_TOKEN, setup)
+WEKA_DEVCONTAINER=1 (weka, container)
+```
+
+After each value is where it comes from, and its [lifetime](weka-json.md#lifetime).
+Values from the host are masked, because they can be secrets.
+`--reveal` shows them.
+
+It reads `weka.json` and the environment that you run it in, not the container.
+So it shows what the container would get from `weka up` now, which can differ from what a running container has.
+It doesn't list variables from `containerEnv` or `remoteEnv` in the `devcontainer` section, or those that [harnesses](harnesses.md#variables) forward.
 
 ## `weka setup [<url> [<dir>]]`
 

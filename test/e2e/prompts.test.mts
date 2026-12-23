@@ -119,6 +119,7 @@ describe("a missing <branch or name> without a terminal", () => {
       ["shell"],
       ["exec", "--", "true"],
       ["code"],
+      ["env"],
     ]) {
       const result = runCli(fx.primary, args, env());
       assert.equal(result.status, 1, args[0]);

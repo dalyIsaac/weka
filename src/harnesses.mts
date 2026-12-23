@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { substituteVariables } from "./variables.mts";
 
+import type { DeclaredVariable } from "./env.mts";
+
 /**
  * Weka's own command names and aliases, which a harness can't have. A list of
  * its own, because src/commands.mts depends on the config. A test keeps it equal
@@ -15,6 +17,7 @@ export const RESERVED_NAMES: readonly string[] = [
   "shell",
   "exec",
   "code",
+  "env",
   "rm",
   "remove",
   "prune",
@@ -198,12 +201,13 @@ function entriesOf(section: Section, key: string): Record<string, unknown> {
 
 /**
  * The remoteEnv entries that the harnesses need, without those that the
- * devcontainer section sets itself. They only name the variables, so no value
- * is written to a file.
+ * devcontainer section or the `env` section (`declared`) sets itself. They only
+ * name the variables, so no value is written to a file.
  */
 export function harnessEnv(
   harnesses: ReadonlyMap<string, Harness>,
   devcontainer: Section,
+  declared: readonly DeclaredVariable[],
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const { env: names } of harnesses.values()) {
@@ -216,6 +220,7 @@ export function harnessEnv(
   const own = {
     ...entriesOf(devcontainer, "containerEnv"),
     ...entriesOf(devcontainer, "remoteEnv"),
+    ...Object.fromEntries(declared.map(({ name }) => [name, true])),
   };
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => !Object.hasOwn(own, name)),
@@ -236,14 +241,18 @@ const CLAUDE_AUTH = [
 export function claudeIsSignedIn(
   harnesses: ReadonlyMap<string, Harness>,
   devcontainer: Section,
+  declared: readonly DeclaredVariable[],
   hostEnv: NodeJS.ProcessEnv,
 ): boolean {
   const env: Record<string, unknown> = {
     ...entriesOf(devcontainer, "containerEnv"),
-    ...harnessEnv(harnesses, devcontainer),
+    ...harnessEnv(harnesses, devcontainer, declared),
     ...entriesOf(devcontainer, "remoteEnv"),
   };
   return CLAUDE_AUTH.some((name) => {
+    const own = declared.find((v) => v.name === name && v.value !== undefined);
+    // Only the lifecycle commands get a setup variable.
+    if (own !== undefined) return own.lifetime !== "setup" && own.value !== "";
     const value = env[name];
     if (typeof value !== "string") return false;
     const variables = { localWorkspaceFolder: "", env: hostEnv };

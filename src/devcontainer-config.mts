@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { VSCODE_AREAS, type Colour } from "./colour.mts";
 import { ownedFieldProblems } from "./config.mts";
+import { wekaVariables, type EnvEntries } from "./env.mts";
 import { PERSIST_DIR } from "./harnesses.mts";
 import { HISTORY_DIR } from "./history.mts";
 import { shortHash, slugify } from "./names.mts";
@@ -52,6 +53,8 @@ export interface GenerateInput {
   harnessVolume?: string;
   /** The folder on the host to mount for shell history. It must exist already. */
   historyFolder?: string;
+  /** The `env` section's variables. They replace those of the section with the same names. */
+  env?: EnvEntries;
   /** Set when the engine is Podman on Linux. Only for Compose: the dev container CLI handles the rest itself. */
   podman?: PodmanOptions | undefined;
 }
@@ -96,11 +99,6 @@ export function containerName(repo: string, worktree: string): string {
 export function composeProjectName(repo: string, worktree: string): string {
   const name = containerName(repo, worktree);
   return `${name.toLowerCase().replace(/[^a-z0-9]/g, "-")}-${shortHash(name)}`;
-}
-
-/** `WEB_APP` for `web-app`. */
-export function envSuffix(portName: string): string {
-  return portName.toUpperCase().replaceAll("-", "_");
 }
 
 /** Where a host path is mounted inside the container. On Windows `C:\a\b` becomes `/c/a/b`. */
@@ -258,12 +256,16 @@ function volumeLines(volume: string | undefined): {
   };
 }
 
-/** The remoteEnv field, if it has any entries. */
+/** The remoteEnv field, if it has any entries: the harnesses', then the section's own, then the `env` section's. */
 function remoteEnvField(
-  added: Readonly<Record<string, string>> | undefined,
-  own: unknown,
+  input: GenerateInput,
+  user: Record<string, unknown>,
 ): Record<string, unknown> {
-  const remoteEnv = { ...added, ...asRecord(own) };
+  const remoteEnv = {
+    ...input.remoteEnv,
+    ...asRecord(user["remoteEnv"]),
+    ...input.env?.remoteEnv,
+  };
   return Object.keys(remoteEnv).length > 0 ? { remoteEnv } : {};
 }
 
@@ -361,13 +363,6 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     ...historyMounts(input.historyFolder),
   ];
 
-  const containerEnv: Record<string, string> = {};
-  for (const [portName, mapping] of Object.entries(input.ports)) {
-    const suffix = envSuffix(portName);
-    containerEnv[`WEKA_PORT_${suffix}`] = String(mapping.container);
-    containerEnv[`WEKA_HOST_PORT_${suffix}`] = String(mapping.host);
-  }
-
   const portSpecs = Object.values(input.ports).map(
     (mapping) => `${mapping.host}:${mapping.container}`,
   );
@@ -375,7 +370,8 @@ export function generateDevcontainer(input: GenerateInput): Generated {
   const userEnv = asRecord(user["containerEnv"]);
   const containerEnvOut: Record<string, unknown> = {
     ...userEnv,
-    ...containerEnv,
+    ...input.env?.containerEnv,
+    ...wekaVariables(input.ports),
     ...gitConfigEnv(userEnv, [
       ["safe.directory", folder || "/"],
       ["gc.worktreePruneExpire", "never"],
@@ -386,8 +382,8 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     name,
     containerEnv: containerEnvOut,
     mounts: mergeArrays(asArray(user["mounts"]), mounts),
-    ...remoteEnvField(input.remoteEnv, user["remoteEnv"]),
   };
+  Object.assign(result, remoteEnvField(input, user));
   // weka owns the published ports; the non-Compose branch sets them again below.
   delete result["appPort"];
   // weka owns the workspace mount too: the Compose service mounts it instead.

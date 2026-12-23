@@ -19,6 +19,9 @@ Weka looks for it in the current folder, then in each parent folder up to the re
     "web": 3000,
     "api-server": 8080,
   },
+  "env": {
+    "NPM_TOKEN": { "fromHost": "WEKA_NPM_TOKEN", "lifetime": "setup" },
+  },
   "devcontainer": {
     "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
     "remoteUser": "node",
@@ -41,6 +44,7 @@ Weka looks for it in the current folder, then in each parent folder up to the re
 | `worktreesFolder` | No       | string           | The folder for worktrees, relative to the repository root. Defaults to `<repo-name>.worktrees/` beside the clone |
 | `defaultBranch`   | No       | string           | The [branch](#default-branch) that new worktrees start from                                                      |
 | `ports`           | No       | object           | The [ports](#ports) that the dev container listens on                                                            |
+| `env`             | No       | object           | The [environment variables](#env) of the dev container                                                           |
 | `updateCheck`     | No       | object           | How often Weka [checks the primary clone](#update-check) for updates                                             |
 | `harnesses`       | No       | object           | The [coding agents](#harnesses) that `weka <name>` runs                                                          |
 | `devcontainer`    | No       | object           | The [dev container](#devcontainer) of each worktree                                                              |
@@ -73,6 +77,66 @@ Each port number can have only one name.
 | --------------------------- | ---------------------------------- |
 | `WEKA_PORT_API_SERVER`      | The container port of `api-server` |
 | `WEKA_HOST_PORT_API_SERVER` | The host port reserved for it      |
+
+### env
+
+`env` sets environment variables in the dev container.
+Each key is a name inside the container:
+
+```jsonc
+"env": {
+  // Only for setup, for example to install private packages.
+  "NPM_TOKEN": { "fromHost": "WEKA_NPM_TOKEN", "lifetime": "setup" },
+  // Read again for each shell.
+  "GITHUB_TOKEN": { "fromHost": "WEKA_GITHUB_TOKEN", "lifetime": "session" },
+  // The host's value if it is set, or else "debug".
+  "LOG_LEVEL": { "fromHost": "WEKA_LOG_LEVEL", "value": "debug" },
+},
+```
+
+| Property   | Meaning                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------- |
+| `fromHost` | The variable to read from the environment that you run Weka in                                    |
+| `value`    | The value, or the default when the `fromHost` variable isn't set. Don't put a secret here         |
+| `lifetime` | Who can see the variable: `container` (the default), `session` or `setup`. See [below](#lifetime) |
+
+Each variable needs `fromHost`, `value` or both.
+Only the variables listed here are forwarded from the host.
+A host variable that is set but empty counts as set.
+If nothing sets a variable, `weka up` warns and leaves it out.
+A variable here replaces one with the same name in `containerEnv`, or in `remoteEnv` for a `session` variable.
+[`weka env`](commands.md#weka-env-branch-or-name) lists the result.
+
+#### Lifetime
+
+| `lifetime`  | Who can see it                                                                  | When a change on the host applies                  |
+| ----------- | ------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `container` | Everything in the container                                                     | The next `weka up`, which recreates the container  |
+| `session`   | `weka shell`, `weka exec`, VS Code's terminals and the lifecycle commands       | The next `weka shell` or `weka exec`               |
+| `setup`     | Only the lifecycle commands, such as `postCreateCommand` and `postStartCommand` | The next time `weka up` runs one of those commands |
+
+- `weka up` compares `container` variables with the environment that you run it in. From a terminal without the variable, it recreates the container without it. It asks first if the container is running.
+- A `session` variable that was set at the last `weka up`, and isn't any more, is empty in a new shell.
+- VS Code reads `session` variables from its own environment. A VS Code that was already open can have old values or none.
+- VS Code's own "Rebuild Container" doesn't pass `setup` variables, and reads the others from VS Code's environment. Use `weka up --rebuild` instead.
+- A Dockerfile's build steps don't get any of these variables.
+
+#### Secrets
+
+Weka never writes a value from the host to a file.
+The generated `devcontainer.json` only refers to it, as `${localEnv:WEKA_NPM_TOKEN}`, and a hash shows Weka when one changes.
+Values can still be seen in other places:
+
+- `docker inspect` shows `container` variables, because Docker keeps them with the container.
+- The dev container CLI passes values to `docker` as command arguments. While a command runs, other users of your machine may be able to see them.
+- A lifecycle command can save or print a `setup` variable. Its output isn't masked.
+- With `dockerComposeFile`, the dev container CLI writes `container` variables to a Compose file in your temporary folder, and breaks values with several lines.
+
+#### Variables that Weka sets
+
+Weka sets `WEKA_DEVCONTAINER` to `1` in every dev container, so a script can tell that it runs in one.
+It also sets the [port variables](#ports).
+`env` and `containerEnv` can't set these.
 
 ### Default branch
 
@@ -145,6 +209,7 @@ Set `claude` to change it: a key that you leave out keeps its default.
 | `-p`, `-P`, `--publish`, `--publish-all` in `runArgs`                                     | Use [`ports`](#ports)                                     |
 | `-l` or `--label` in `runArgs` with `weka.repo`, `weka.worktree` or `weka.config`         | Weka sets these labels to find containers and see changes |
 | `WEKA_PORT_*` and `WEKA_HOST_PORT_*` in `containerEnv`, or with `-e`/`--env` in `runArgs` | Weka sets them from [`ports`](#ports)                     |
+| `WEKA_DEVCONTAINER` in the same places                                                    | Weka [sets it](#variables-that-weka-sets) itself          |
 
 `weka up` also rejects a Compose service that declares `ports`.
 

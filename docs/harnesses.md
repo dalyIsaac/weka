@@ -53,7 +53,7 @@ Weka adds them to `remoteEnv` in the generated `devcontainer.json`, by name only
 They reach every process that `weka shell`, `weka exec`, `weka code` and any harness starts, not only the harness that lists them.
 VS Code gets them from its own environment, so start it from a shell that has them.
 A variable that isn't set on your machine is empty in the container.
-`containerEnv` and `remoteEnv` in the `devcontainer` section win over `env`.
+The [`env` section](weka-json.md#env) of `weka.json`, and `containerEnv` and `remoteEnv` in its `devcontainer` section, win over a harness's `env`.
 
 ## Settings
 

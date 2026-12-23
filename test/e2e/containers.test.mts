@@ -416,14 +416,14 @@ describe("weka up and down", { concurrency: 4 }, () => {
         settings: { "workbench.colorCustomizations": coloursOf("feat/one") },
       },
     });
-    // What the previous release hashed: no colours, and no label yet.
+    // What weka hashes: no colours, no label yet, and no host values here.
     delete file.customizations;
     assert.deepEqual(file.runArgs.splice(-2), [
       "--label",
       `weka.config=${label}`,
     ]);
     const text = `${JSON.stringify(file, null, 2)}\n`;
-    assert.equal(label.split(".")[0], configHash([text, "", ""]));
+    assert.equal(label.split(".")[0], configHash([text, "", "", "[]"]));
   });
 
   it("only warns when it can't set up shell history", async () => {

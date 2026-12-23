@@ -374,6 +374,19 @@ describe("devcontainer runArgs and containerEnv that weka owns", () => {
     ]);
   });
 
+  it("rejects WEKA_DEVCONTAINER in containerEnv and runArgs", () => {
+    for (const section of [
+      { containerEnv: { WEKA_DEVCONTAINER: "0" } },
+      { runArgs: ["-e", "WEKA_DEVCONTAINER=0"] },
+    ]) {
+      const result = parseSection(section);
+      assert.match(
+        result.ok ? "" : result.errors.join("\n"),
+        /weka sets WEKA_DEVCONTAINER itself/,
+      );
+    }
+  });
+
   it("rejects a containerEnv key in weka's port namespace", () => {
     for (const key of ["WEKA_PORT_WEB", "WEKA_HOST_PORT_WEB"]) {
       const result = parseSection({ containerEnv: { [key]: "1" } });

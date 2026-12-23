@@ -10,12 +10,19 @@ import {
   loadTarget,
   ownContainer,
   requireTools,
+  targetVariables,
   up,
   type Target,
 } from "./container-commands.mts";
 import { projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
+import {
+  declaredVariables,
+  remoteEnvOptions,
+  sessionHostEnv,
+  type DeclaredVariable,
+} from "./env.mts";
 import { exec } from "./exec.mts";
 import { TOKEN_HINT, hasSavedLogin } from "./harness-files.mts";
 import { claudeIsSignedIn, resolveHarnesses } from "./harnesses.mts";
@@ -52,6 +59,7 @@ function openTarget(context: Context, parsed: Parsed): Target {
 function runIn(
   { entry, key }: Target,
   container: Container,
+  declared: readonly DeclaredVariable[],
   args: readonly string[],
 ): RunResult {
   const result = runDevcontainer(
@@ -61,13 +69,18 @@ function runIn(
       container.id,
       "--workspace-folder",
       ".",
+      // Also in devcontainer.json, except for one that wasn't set when weka up wrote it.
+      ...remoteEnvOptions(declared, "session"),
       // Without it, the CLI reads a command that starts with a dash as an option.
       "--",
       ...args,
     ],
     {
       cwd: entry.path,
-      env: projectEnv(composeProjectName(key.repo, key.worktree)),
+      env: {
+        ...projectEnv(composeProjectName(key.repo, key.worktree)),
+        ...sessionHostEnv(declared),
+      },
       output: "inherit",
     },
   );
@@ -97,7 +110,12 @@ function runInside(
           : `the dev container for ${entry.label} isn't running. Start it with 'weka up ${entry.label}'.`,
       );
     }
-    return runIn(target, container, args(target));
+    return runIn(
+      target,
+      container,
+      targetVariables(entry, context),
+      args(target),
+    );
   } catch (error) {
     return failure(command, error);
   }
@@ -197,6 +215,7 @@ export async function runHarness(
     const target = openTarget(context, parsed);
     const { file, config } = loadTarget(target.entry, context);
     const harnesses = resolveHarnesses(config.harnesses);
+    const declared = declaredVariables(config.env, process.env);
     const harness = harnesses.get(name);
     if (harness === undefined) {
       throw new Error(`${file} has no harness called '${name}'`);
@@ -212,14 +231,19 @@ export async function runHarness(
       process.stderr.write(started);
     } else if (
       name === "claude" &&
-      !claudeIsSignedIn(harnesses, config.devcontainer ?? {}, process.env) &&
+      !claudeIsSignedIn(
+        harnesses,
+        config.devcontainer ?? {},
+        declared,
+        process.env,
+      ) &&
       !hasSavedLogin(container.id, target.entry.path)
     ) {
       warnNow(TOKEN_HINT);
     }
     const program = harness.command[0] ?? name;
     const missing = `weka ${name}: '${program}' isn't in the dev container. Install it in the image that ${file} uses, then run 'weka up'.`;
-    return runIn(target, container, [
+    return runIn(target, container, declared, [
       "sh",
       "-c",
       RUN_OR_EXPLAIN,
@@ -258,7 +282,10 @@ export async function codeWorktree(
       cwd: entry.path,
       // The Dev Containers extension finds a Compose project as the CLI does,
       // and VS Code gives a new window this environment.
-      env: projectEnv(composeProjectName(key.repo, key.worktree)),
+      env: {
+        ...projectEnv(composeProjectName(key.repo, key.worktree)),
+        ...sessionHostEnv(targetVariables(entry, context)),
+      },
       output: "stream",
     });
     if (!result.ok) {

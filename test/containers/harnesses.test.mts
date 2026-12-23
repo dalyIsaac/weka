@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { LABEL_REPO } from "../../src/devcontainer-config.mts";
@@ -186,6 +186,9 @@ describe(
       assert.equal(line, "token=token-1");
       assert.deepEqual(JSON.parse(state.join("\n")), {
         mcpServers: { docs: { type: "http", url: "https://example.com" } },
+        projects: {
+          [`/workspaces/${basename(one)}`]: { hasTrustDialogAccepted: true },
+        },
         hasCompletedOnboarding: true,
       });
 

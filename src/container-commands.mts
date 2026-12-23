@@ -968,6 +968,7 @@ export async function up(
     installClis: installClisScript(clis, folder),
     harnesses,
     signedIn: isSignedIn(harnesses, devcontainer, declared, env),
+    folder,
     warn,
   });
 

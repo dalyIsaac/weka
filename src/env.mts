@@ -144,6 +144,26 @@ export function containerHostValues(
   );
 }
 
+/**
+ * The variables that tell programs in the container how many colours this
+ * terminal has. Docker only sets TERM=xterm, which means 16. A host's own TERM
+ * isn't passed on, because the container may not know it.
+ */
+export function terminalEnv(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+): Record<string, string> {
+  // Windows' terminals have all colours, and set neither variable.
+  const all =
+    platform === "win32" || /^(truecolor|24bit)$/.test(env["COLORTERM"] ?? "");
+  if (env["TERM"] === "dumb") return {};
+  if (!all && !/256color/.test(env["TERM"] ?? "")) return {};
+  return {
+    TERM: "xterm-256color",
+    ...(all ? { COLORTERM: "truecolor" } : {}),
+  };
+}
+
 const MASK = "********";
 
 /** A value on one line, without control characters that could reach the terminal. */

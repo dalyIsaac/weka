@@ -80,7 +80,7 @@ For Claude Code, Weka copies:
 
 - `settings.json`, without `apiKeyHelper` and most of `env`, because they can hold secrets.
   The [Bedrock settings](#amazon-bedrock-and-api-keys) in `env` are copied.
-- `CLAUDE.md`, `agents`, `commands` and `skills`
+- `CLAUDE.md`, `agents`, `commands`, `skills` and `themes`
 - your own MCP servers from `~/.claude.json`
 
 Weka skips an MCP server when a value in its `env` or `headers` has no `${VARIABLE}` in it, because the value may be a secret.
@@ -88,6 +88,9 @@ It doesn't look for secrets in a server's URL or arguments.
 
 A hook, status line or MCP server that runs a program from your machine only works if the container has it too.
 Claude Code installs the plugins that `settings.json` enables when it starts.
+
+Weka also marks the worktree's folder in the container as trusted, so Claude Code doesn't ask.
+The repository's own Claude Code settings and MCP servers then apply straight away.
 
 ## Kept folders
 

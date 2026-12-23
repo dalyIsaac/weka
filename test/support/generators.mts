@@ -5,6 +5,8 @@ import { findCommand } from "../../src/commands.mts";
 import { RESERVED_NAMES } from "../../src/harnesses.mts";
 import { objectOrEmpty } from "./json.mts";
 
+import type { Config } from "../../src/config.mts";
+
 /** Port names as weka.json accepts them: lowercase kebab-case. */
 const PORT_NAME_REGEX = "[a-z][a-z0-9]{0,5}(-[a-z0-9]{1,5}){0,2}";
 
@@ -122,6 +124,7 @@ const CONFLICTING_RUN_ARGS: string[][] = [
   ["--env=WEKA_PORT_WEB=1"],
   ["-eWEKA_HOST_PORT_X=1"],
   ["--env", "WEKA_HOST_PORT_X=1"],
+  ["-e", "WEKA_DEVCONTAINER=0"],
 ];
 
 /** A user's runArgs with no conflicts, as a flat list in its original order. */
@@ -218,6 +221,87 @@ const EDGE_HARNESSES: unknown[] = [
   { tool: { command: ["x"], copy: [{ from: "~/a", only: "b" }] } },
 ];
 
+/** Few names, so that variables often share a host variable. */
+const ENV_NAMES = ["A", "b_1", "_X", "TOKEN", "WEKA_TOKEN", "WEKA_PORT"];
+
+/** Values that are easy to get wrong in JSON, in a variable reference or on a terminal. */
+function envText(): gs.PrintableGenerator<string> {
+  return gs.composite((tc) =>
+    tc.draw(gs.booleans())
+      ? tc.draw(
+          gs.sampledFrom([
+            "",
+            "a:b",
+            "a}b",
+            "$x",
+            "one\ntwo\n",
+            "'\"\\",
+            "a=b",
+          ]),
+        )
+      : tc.draw(gs.text({ maxSize: 12 })).replaceAll("\0", ""),
+  );
+}
+
+export type EnvSection = NonNullable<Config["env"]>;
+
+/** A valid `env` section of weka.json. */
+export function drawEnvSection(tc: TestCase): EnvSection {
+  const names = tc.draw(
+    gs.arrays(gs.sampledFrom(ENV_NAMES), { maxSize: 5, unique: true }),
+  );
+  const section: EnvSection = {};
+  for (const name of names) {
+    const lifetime = tc.draw(
+      gs.sampledFrom([undefined, "container", "session", "setup"] as const),
+    );
+    const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
+    const value = tc.draw(envText()).replaceAll("${", "");
+    const fromHost = tc.draw(gs.sampledFrom(ENV_NAMES));
+    const rest = lifetime === undefined ? {} : { lifetime };
+    section[name] =
+      kind === 0
+        ? { value, ...rest }
+        : kind === 1
+          ? { fromHost, ...rest }
+          : { fromHost, value, ...rest };
+  }
+  return section;
+}
+
+/** An environment that sets some of the variables a drawn section reads. */
+export function drawHostEnv(tc: TestCase): Record<string, string> {
+  const names = tc.draw(
+    gs.arrays(gs.sampledFrom(ENV_NAMES), { maxSize: 6, unique: true }),
+  );
+  return Object.fromEntries(names.map((name) => [name, tc.draw(envText())]));
+}
+
+/** `env` sections that are valid, or just barely not. */
+const EDITED_ENVS: unknown[] = [
+  { "A-B": { value: "x" } },
+  { "1A": { value: "x" } },
+  { "": { value: "x" } },
+  { WEKA_DEVCONTAINER: { value: "0" } },
+  { WEKA_DEVCONTAINERS: { value: "0" } },
+  { WEKA_PORT_WEB: { value: "1" } },
+  { WEKA_HOST_PORT_WEB: { fromHost: "A" } },
+  { GIT_CONFIG_COUNT: { value: "1" } },
+  { GIT_CONFIG_KEY_0: { value: "1" } },
+  { GIT_CONFIG_GLOBAL: { value: "/x" } },
+  { A: {} },
+  { A: "x" },
+  { A: { lifetime: "setup" } },
+  { A: { value: 1 } },
+  { A: { value: "${localEnv:B}" } },
+  { A: { value: "one\n${B}" } },
+  { A: { value: "$B {" } },
+  { A: { fromHost: "" } },
+  { A: { fromHost: "B:C" } },
+  { A: { fromHost: "B", lifetime: "always" } },
+  { A: { fromHost: "B", other: 1 } },
+];
+
 /** A valid weka.json value (never with duplicate port numbers). */
 export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
   const config: Record<string, unknown> = {
@@ -246,6 +330,7 @@ export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
     );
   }
   if (tc.draw(gs.booleans())) config["harnesses"] = drawHarnesses(tc);
+  if (tc.draw(gs.booleans())) config["env"] = drawEnvSection(tc);
   if (tc.draw(gs.booleans())) config["devcontainer"] = drawDevcontainer(tc);
   return config;
 }
@@ -442,6 +527,7 @@ const TOP_LEVEL_KEYS = [
   "worktreesFolder",
   "defaultBranch",
   "ports",
+  "env",
 ] as const;
 
 /** Default branch values weka.json rejects: empty, spaces, git-forbidden characters and shapes. */
@@ -481,7 +567,7 @@ function drawConfigEdit(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...config };
-  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 9 }));
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 10 }));
   switch (kind) {
     case 0: {
       const key = tc.draw(gs.sampledFrom([...TOP_LEVEL_KEYS]));
@@ -534,6 +620,10 @@ function drawConfigEdit(
     }
     case 8: {
       copy["harnesses"] = tc.draw(gs.sampledFrom(EDGE_HARNESSES));
+      return copy;
+    }
+    case 9: {
+      copy["env"] = tc.draw(gs.sampledFrom(EDITED_ENVS));
       return copy;
     }
     default: {

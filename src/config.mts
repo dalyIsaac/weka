@@ -27,6 +27,8 @@ const LABEL_MESSAGE =
 const PORT_ENV_MESSAGE =
   "weka sets WEKA_PORT_<NAME> and WEKA_HOST_PORT_<NAME> from the top-level 'ports' section";
 
+const MARKER_ENV_MESSAGE = "weka sets WEKA_DEVCONTAINER itself";
+
 /** devcontainer.json properties weka owns or doesn't support. Also removed from the schema. */
 export const UNSUPPORTED_DEVCONTAINER_PROPERTIES: Readonly<
   Record<string, string>
@@ -67,10 +69,14 @@ export const OWNED_RUN_ARGS: ReadonlyArray<{
     patterns: [/^((-e|--env)=?)?WEKA_(HOST_)?PORT_/],
     message: PORT_ENV_MESSAGE,
   },
+  {
+    patterns: [/^((-e|--env)=?)?WEKA_DEVCONTAINER(=|$)/],
+    message: MARKER_ENV_MESSAGE,
+  },
 ];
 
-/** containerEnv keys in weka's port namespace. The JSON Schema rejects the same keys. */
-export const WEKA_PORT_ENV_PATTERN = /^WEKA_(HOST_)?PORT_/;
+/** containerEnv keys that weka sets. The JSON Schema rejects the same keys. */
+export const OWNED_ENV_PATTERN = /^WEKA_((HOST_)?PORT_|DEVCONTAINER$)/;
 
 /** A problem with one field of a devcontainer section, located at `path` within it. */
 export interface OwnedFieldProblem {
@@ -103,10 +109,11 @@ export function ownedFieldProblems(
   const env: unknown = devcontainer["containerEnv"];
   if (typeof env === "object" && env !== null && !Array.isArray(env)) {
     for (const key of Object.keys(env)) {
-      if (WEKA_PORT_ENV_PATTERN.test(key)) {
+      if (OWNED_ENV_PATTERN.test(key)) {
         problems.push({
           path: ["containerEnv", key],
-          message: PORT_ENV_MESSAGE,
+          message:
+            key === "WEKA_DEVCONTAINER" ? MARKER_ENV_MESSAGE : PORT_ENV_MESSAGE,
         });
       }
     }
@@ -188,6 +195,45 @@ function hasControlCharacter(name: string): boolean {
   return false;
 }
 
+/** Names that every shell accepts, without those that weka sets (see OWNED_ENV_PATTERN and gitConfigEnv). */
+const ENV_NAME_PATTERN =
+  /^(?!WEKA_((HOST_)?PORT_|DEVCONTAINER$)|GIT_CONFIG_(COUNT$|KEY_|VALUE_))[A-Za-z_][A-Za-z0-9_]*$/;
+
+const envLifetime = z
+  .enum(["container", "session", "setup"])
+  .optional()
+  .describe(
+    "Who can see the variable. container (the default): everything in the container, which weka up recreates when the variable changes. session: weka shell, weka exec, VS Code's terminals and the lifecycle commands, read again each time. setup: only the lifecycle commands, such as postCreateCommand.",
+  );
+
+/** weka passes values on as they are, but the dev container CLI would replace `${...}`. */
+const envValue = z
+  .string()
+  .regex(/^(?![\s\S]*\$\{)/, "can't contain '${'")
+  .describe(
+    "The value, or the default when the host variable isn't set. It is committed with weka.json, so don't put a secret here.",
+  );
+
+const envVariable = z.union(
+  [
+    z.strictObject({
+      fromHost: z
+        .string()
+        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+        .describe(
+          "The environment variable on the host to read the value from.",
+        ),
+      value: envValue.optional(),
+      lifetime: envLifetime,
+    }),
+    z.strictObject({ value: envValue, lifetime: envLifetime }),
+  ],
+  {
+    error:
+      "needs 'fromHost' (a variable name), 'value' (a string without '${') or both, and can have 'lifetime' (container, session or setup)",
+  },
+);
+
 /**
  * The shape of weka.json, and the single source of truth for both the
  * validator and the published JSON Schema (see src/schema.mts).
@@ -248,6 +294,20 @@ export const configSchema = z.strictObject({
       "Named ports the dev container listens on, as name: container port. weka reserves a different host port for each one per worktree, and sets WEKA_PORT_<NAME> and WEKA_HOST_PORT_<NAME> inside the container.",
     ),
   harnesses: harnessesSchema,
+  env: z
+    .record(
+      z
+        .string()
+        .regex(
+          ENV_NAME_PATTERN,
+          "use letters, digits and underscores, and none of the names that weka sets: WEKA_DEVCONTAINER, WEKA_PORT_*, WEKA_HOST_PORT_*, GIT_CONFIG_COUNT, GIT_CONFIG_KEY_* and GIT_CONFIG_VALUE_*",
+        ),
+      envVariable,
+    )
+    .optional()
+    .describe(
+      "Environment variables for the dev container, by their name in it. Only these are forwarded from the host.",
+    ),
   // Validated only for unsupported keys (see checkDevcontainer); the dev
   // container CLI validates the rest. The JSON Schema embeds the full
   // devcontainer schema, so it is intentionally stricter than this validator.
@@ -292,7 +352,12 @@ export function parseConfigValue(value: unknown): ParseResult {
     ok: false,
     errors: result.error.issues.flatMap(explain).map((issue) => {
       const path = issue.path.join(".");
-      return path === "" ? issue.message : `${path}: ${issue.message}`;
+      // The reason a key is wrong is one level down.
+      const message =
+        issue.code === "invalid_key"
+          ? (issue.issues[0]?.message ?? issue.message)
+          : issue.message;
+      return path === "" ? message : `${path}: ${message}`;
     }),
   };
 }

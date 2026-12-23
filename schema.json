@@ -241,7 +241,70 @@
         ]
       },
       "propertyNames": {
-        "pattern": "^(?!(init|new|up|down|shell|exec|code|rm|remove|prune|cd|path|ls|list|about|setup|completion)$)[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+        "pattern": "^(?!(init|new|up|down|shell|exec|code|env|rm|remove|prune|cd|path|ls|list|about|setup|completion)$)[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+      }
+    },
+    "env": {
+      "description": "Environment variables for the dev container, by their name in it. Only these are forwarded from the host.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!WEKA_((HOST_)?PORT_|DEVCONTAINER$)|GIT_CONFIG_(COUNT$|KEY_|VALUE_))[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "fromHost": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "description": "The environment variable on the host to read the value from."
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(?![\\s\\S]*\\$\\{)",
+                "description": "The value, or the default when the host variable isn't set. It is committed with weka.json, so don't put a secret here."
+              },
+              "lifetime": {
+                "description": "Who can see the variable. container (the default): everything in the container, which weka up recreates when the variable changes. session: weka shell, weka exec, VS Code's terminals and the lifecycle commands, read again each time. setup: only the lifecycle commands, such as postCreateCommand.",
+                "type": "string",
+                "enum": [
+                  "container",
+                  "session",
+                  "setup"
+                ]
+              }
+            },
+            "required": [
+              "fromHost"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "^(?![\\s\\S]*\\$\\{)",
+                "description": "The value, or the default when the host variable isn't set. It is committed with weka.json, so don't put a secret here."
+              },
+              "lifetime": {
+                "description": "Who can see the variable. container (the default): everything in the container, which weka up recreates when the variable changes. session: weka shell, weka exec, VS Code's terminals and the lifecycle commands, read again each time. setup: only the lifecycle commands, such as postCreateCommand.",
+                "type": "string",
+                "enum": [
+                  "container",
+                  "session",
+                  "setup"
+                ]
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        ]
       }
     },
     "devcontainer": {
@@ -340,7 +403,7 @@
               "description": "Container environment variables.",
               "propertyNames": {
                 "not": {
-                  "pattern": "^WEKA_(HOST_)?PORT_"
+                  "pattern": "^WEKA_((HOST_)?PORT_|DEVCONTAINER$)"
                 }
               }
             },
@@ -637,6 +700,9 @@
                     },
                     {
                       "pattern": "^((-e|--env)=?)?WEKA_(HOST_)?PORT_"
+                    },
+                    {
+                      "pattern": "^((-e|--env)=?)?WEKA_DEVCONTAINER(=|$)"
                     }
                   ]
                 }

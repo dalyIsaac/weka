@@ -53,6 +53,16 @@ import {
   type PodmanOptions,
   type PortMapping,
 } from "./devcontainer-config.mts";
+import {
+  containerHostValues,
+  declaredVariables,
+  envEntries,
+  remoteEnvOptions,
+  renderVariables,
+  sessionHostEnv,
+  wekaVariables,
+  type DeclaredVariable,
+} from "./env.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { baseImages } from "./dockerfile.mts";
 import { exec, execShell, type ExecResult } from "./exec.mts";
@@ -615,6 +625,29 @@ function prepareHarnesses(
   }
 }
 
+/** Says which variables of the `env` section are left out, because nothing sets them. */
+function warnUnset(
+  declared: readonly DeclaredVariable[],
+  warn: (text: string) => void,
+): void {
+  for (const { name, fromHost, value } of declared) {
+    if (value !== undefined) continue;
+    warn(
+      name === fromHost
+        ? `${name} isn't set on the host, so it isn't set in the dev container`
+        : `${fromHost} isn't set on the host, so ${name} isn't set in the dev container`,
+    );
+  }
+}
+
+/** The `env` section of the target's weka.json, with the values from this process. */
+export function targetVariables(
+  entry: Entry,
+  context: Context,
+): DeclaredVariable[] {
+  return declaredVariables(loadTarget(entry, context).config.env, process.env);
+}
+
 /** Far longer than it takes, for a container that hangs. */
 const SET_UP_TIMEOUT_MS = 60_000;
 
@@ -690,7 +723,9 @@ export async function up(
   const title = recordedName(entry);
   const colour = worktreeColour(title);
   const project = composeProjectName(key.repo, key.worktree);
-  const env = projectEnv(project);
+  const declared = declaredVariables(config.env, process.env);
+  warnUnset(declared, warn);
+  const env = { ...projectEnv(project), ...sessionHostEnv(declared) };
   const variables = { localWorkspaceFolder: worktree, env };
   initialize(devcontainer["initializeCommand"], variables, env);
   try {
@@ -735,13 +770,17 @@ export async function up(
     gitCommonDir,
     gitDir,
     ports,
-    remoteEnv: harnessEnv(harnesses, devcontainer),
+    remoteEnv: harnessEnv(harnesses, devcontainer, declared),
     harnessVolume: harnessVolume(key.repo),
     podman,
   };
-  // Without the colour, here and so in the label and the images, because a
-  // colour is no reason to recreate a container.
-  const generated = generateDevcontainer(input);
+  const entries = envEntries(declared);
+  // Without the session variables and the colour, here and so in the label and
+  // the images, because neither is a reason to recreate a container.
+  const generated = generateDevcontainer({
+    ...input,
+    env: { ...entries, remoteEnv: {} },
+  });
   writeGenerated(worktree, generated);
 
   const composeFiles =
@@ -766,6 +805,7 @@ export async function up(
     renderDevcontainer(generated),
     generated.composeOverride ?? "",
     resolved,
+    containerHostValues(declared),
   ])}.${configHash(images)}`;
 
   const setupMarker = join(gitDir, SETUP_MARKER);
@@ -780,7 +820,7 @@ export async function up(
   const decision = decideUp(current, label, rebuild);
   writeGenerated(
     worktree,
-    generateDevcontainer({ ...input, configHash: label, colour }),
+    generateDevcontainer({ ...input, env: entries, configHash: label, colour }),
   );
 
   if (decision.action === "recreate" && all.some((c) => c.running)) {
@@ -831,11 +871,10 @@ export async function up(
   const makes = decision.action === "create" || decision.action === "recreate";
   if (makes) writeFileSync(setupMarker, "");
   // Also for a running container: it is quick, and makes sure it is ready.
-  const result = runDevcontainer(["up", "--workspace-folder", "."], {
-    cwd: worktree,
-    env,
-    output: "progress",
-  });
+  const result = runDevcontainer(
+    ["up", "--workspace-folder", ".", ...remoteEnvOptions(declared, "setup")],
+    { cwd: worktree, env, output: "progress" },
+  );
   if (!result.ok) {
     const error = cliError("up", result);
     if (makes) {
@@ -848,7 +887,7 @@ export async function up(
   setUpTerminals(target, title, colour, warn);
   prepareHarnesses(result.stdout, {
     harnesses,
-    signedIn: claudeIsSignedIn(harnesses, devcontainer, env),
+    signedIn: claudeIsSignedIn(harnesses, devcontainer, declared, env),
     cwd: worktree,
     warn,
   });
@@ -881,6 +920,39 @@ export async function upWorktree(
     return { exitCode: 0, stdout, stderr: warnings };
   } catch (error) {
     return failure("up", error, warnings);
+  }
+}
+
+/** Prints what the next container would get. It needs no container engine. */
+export function envWorktree(parsed: Parsed, context: Context): RunResult {
+  try {
+    const { entry, key } = findTarget(context, parsed);
+    const { config } = loadTarget(entry, context);
+    if (config.devcontainer === undefined) {
+      return {
+        exitCode: 0,
+        stdout: `${entry.label} has no "devcontainer" section in its ${CONFIG_FILE}, so no variables are set.\n`,
+        stderr: "",
+      };
+    }
+    const held = heldPorts(key);
+    const ports = Object.fromEntries(
+      Object.entries(config.ports ?? {}).map(([name, container]) => {
+        const host = held[name];
+        return [name, host === undefined ? { container } : { container, host }];
+      }),
+    );
+    return {
+      exitCode: 0,
+      stdout: renderVariables(
+        declaredVariables(config.env, process.env),
+        wekaVariables(ports),
+        parsed.flags.includes("--reveal"),
+      ),
+      stderr: "",
+    };
+  } catch (error) {
+    return failure("env", error);
   }
 }
 

@@ -26,6 +26,8 @@ const StateSchema: z.ZodType<FakeState> = z.object({
       ports: z.array(z.number()),
       config: z.record(z.string(), z.unknown()),
       mounts: z.array(z.string()).optional(),
+      env: z.record(z.string(), z.string()).optional(),
+      lifecycleEnv: z.record(z.string(), z.string()).optional(),
     }),
   ),
   volumes: z.record(z.string(), ResourceSchema).default({}),
@@ -66,6 +68,10 @@ export interface FakeContainer {
   config: Record<string, unknown>;
   /** The names of the volumes it mounts. Only for a Compose service. */
   mounts?: string[] | undefined;
+  /** What containerEnv gave when it was created. */
+  env?: Record<string, string> | undefined;
+  /** What the last `devcontainer up` gave the lifecycle commands. */
+  lifecycleEnv?: Record<string, string> | undefined;
 }
 
 export interface FakeResource {

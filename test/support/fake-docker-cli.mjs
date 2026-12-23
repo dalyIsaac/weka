@@ -31,7 +31,9 @@
 //   WEKA_FAKE_EXEC         What the command given to `docker exec` or `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
-//                          first, and "env" names a variable to print the value of.
+//                          first, "env" names a variable of this process to
+//                          print the value of, and "inside" names one that the
+//                          command would see in the container.
 //   WEKA_FAKE_NO_LOGIN     "1" when nobody has logged in to Claude Code in a container.
 //   WEKA_FAKE_HARNESS_FILE  What a harness's JSON file has in the container.
 //
@@ -75,7 +77,8 @@
 // A container is {"id","name","labels","running","image","ports","config",
 // "mounts"}: `mounts` are the names of its volumes,
 // `ports` are host ports, and `config` is devcontainer.json as it was when the
-// container was created. `up` only starts a container that already exists.
+// container was created. `env` is what its containerEnv gave then, and
+// `lifecycleEnv` what the last `up` gave the lifecycle commands. `up` only starts a container that already exists.
 // A postCreateCommand of "exit 1" fails `up` when it creates the container, and
 // isn't run again. Others are ignored.
 //
@@ -810,7 +813,8 @@ function info(format) {
 function dockerExec(rest) {
   // A script on stdin, after `-i -u <user>`.
   const script = rest[0] === "-i" ? readFileSync(0, "utf8") : "";
-  if (script.includes("weka_title")) return execInside(rest[3], script);
+  if (script.includes("weka_title"))
+    return execInside(rest[3], { input: script });
   const runs = (text) => [script, ...rest].some((arg) => arg.includes(text));
   if (runs("id -u")) console.log("1000:1000");
   if (runs("cat ")) {
@@ -917,7 +921,9 @@ function devcontainer(sub, rest) {
     case "build":
       return build(rest);
     case "exec":
-      return execInside(flagValue(rest, "--container-id"));
+      return execInside(flagValue(rest, "--container-id"), {
+        added: () => remoteEnv(rest, readWorkspace(rest).config),
+      });
     default:
       return 0;
   }
@@ -1047,6 +1053,28 @@ function serviceVolumes(state, model, service) {
   });
 }
 
+/** Replaces `${localEnv:NAME}` and `${localEnv:NAME:default}`, as the real CLI does. */
+function resolveEnv(entries) {
+  return Object.fromEntries(
+    Object.entries(entries ?? {}).map(([name, value]) => [
+      name,
+      String(value).replace(/\$\{localEnv:([^}]*)\}/g, (_match, reference) => {
+        const [host, fallback = ""] = reference.split(":");
+        return process.env[host] ?? fallback;
+      }),
+    ]),
+  );
+}
+
+/** What `--remote-env` and then the config's remoteEnv set, which wins. */
+function remoteEnv(rest, config) {
+  const given = rest
+    .slice(0, rest.includes("--") ? rest.indexOf("--") : rest.length)
+    .filter((arg) => arg.startsWith("--remote-env="))
+    .map((arg) => arg.slice("--remote-env=".length));
+  return { ...keyValues(given), ...resolveEnv(config.remoteEnv) };
+}
+
 /** Adds a new running container to the state. */
 function createContainer(state, fields) {
   const container = {
@@ -1161,7 +1189,12 @@ function up(rest) {
   // As the real CLI labels a container it creates, and never one it only starts.
   if (!before.has(container.id)) {
     container.labels["devcontainer.local_folder"] = workspace.folder;
+    container.env = resolveEnv(workspace.config.containerEnv);
   }
+  container.lifecycleEnv = {
+    ...container.env,
+    ...remoteEnv(rest, workspace.config),
+  };
   saveState(state);
   // The real CLI runs it once per container, even when it fails.
   if (
@@ -1183,8 +1216,12 @@ function up(rest) {
   return 0;
 }
 
-/** Stands in for running a command in a container (see WEKA_FAKE_EXEC). */
-function execInside(id, input) {
+/**
+ * Stands in for running a command in a container (see WEKA_FAKE_EXEC).
+ * `added` returns the variables it gets besides the container's own, and
+ * `input` is its stdin when that was read already.
+ */
+function execInside(id, { added = () => ({}), input } = {}) {
   const container = findContainer(loadState(), id);
   if (!container) return noSuchContainer(id);
   if (!container.running) {
@@ -1195,6 +1232,10 @@ function execInside(id, input) {
   if (fake.stdin) process.stdout.write(input ?? readFileSync(0));
   process.stdout.write(fake.stdout ?? "");
   if (fake.env) process.stdout.write(process.env[fake.env] ?? "unset");
+  if (fake.inside) {
+    const env = { ...container.env, ...added() };
+    process.stdout.write(env[fake.inside] ?? "unset");
+  }
   process.stderr.write(fake.stderr ?? "");
   return fake.status ?? 0;
 }

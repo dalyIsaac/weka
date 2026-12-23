@@ -11,6 +11,7 @@ import {
   remoteEnvOptions,
   renderVariables,
   sessionHostEnv,
+  terminalEnv,
   wekaVariables,
 } from "../src/env.mts";
 import {
@@ -209,5 +210,23 @@ describe("the output of weka env", () => {
       },
       { testCases: 300 },
     );
+  });
+});
+
+describe("the terminal's colours", () => {
+  it("are passed on, without the host's own TERM", () => {
+    const all = { TERM: "xterm-256color", COLORTERM: "truecolor" };
+    assert.deepEqual(terminalEnv("win32", {}), all);
+    assert.deepEqual(
+      terminalEnv("linux", { TERM: "xterm-kitty", COLORTERM: "truecolor" }),
+      all,
+    );
+    assert.deepEqual(terminalEnv("darwin", { TERM: "screen-256color" }), {
+      TERM: "xterm-256color",
+    });
+    // Docker's own TERM, for the 16 colours that every terminal has.
+    assert.deepEqual(terminalEnv("linux", { TERM: "xterm" }), {});
+    assert.deepEqual(terminalEnv("linux", {}), {});
+    assert.deepEqual(terminalEnv("win32", { TERM: "dumb" }), {});
   });
 });

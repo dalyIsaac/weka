@@ -13,11 +13,8 @@ import { describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import {
-  powerShellScript,
-  profileBlock,
-  setUpPowerShell,
-} from "../src/powershell.mts";
+import { completionScript } from "../src/completion-scripts.mts";
+import { profileBlock, setUpPowerShell } from "../src/powershell.mts";
 import { withState } from "./support/state-dir.mts";
 import { withTempDir, withTempDirAsync } from "./support/temp.mts";
 
@@ -75,7 +72,7 @@ describe("setting up a PowerShell profile", () => {
           assert.equal(rest.trimStart(), `${block}\r\n`);
           assert.deepEqual(
             readFileSync(join(state, "weka.ps1")),
-            powerShellScript(),
+            completionScript("powershell"),
           );
 
           // Again: no question and no second block, but a fresh script.
@@ -132,7 +129,7 @@ describe("setting up a PowerShell profile", () => {
           assert.deepEqual(readFileSync(profile), damaged);
           assert.deepEqual(
             readFileSync(join(state, "weka.ps1")),
-            powerShellScript(),
+            completionScript("powershell"),
           );
         },
         { testCases: 60 },
@@ -164,7 +161,7 @@ describe("weka in PowerShell", () => {
         // A quote in the path, to check the profile line too.
         const state = join(dir, "it's");
         mkdirSync(state);
-        writeFileSync(join(state, "weka.ps1"), powerShellScript());
+        writeFileSync(join(state, "weka.ps1"), completionScript("powershell"));
 
         const word = gs.oneOf(
           gs.just("--"),

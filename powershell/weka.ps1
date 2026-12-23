@@ -1,4 +1,7 @@
-# Loaded by your PowerShell profile. 'weka setup' writes this file.
+# The weka function for PowerShell. 'weka setup' and 'weka completion powershell'
+# both install it.
+#
+# It changes to the folder for 'weka cd', which a program can't do.
 #
 # PowerShell removes the first unquoted -- from what it passes to a function or
 # a script, and npm's launcher for weka is a script. This function puts it back,
@@ -8,6 +11,18 @@ function weka {
     $weka = Get-Command -Name weka -CommandType ExternalScript, Application -ErrorAction Ignore | Select-Object -First 1
     if ($null -eq $weka) {
         Write-Error "weka isn't installed, or isn't on your PATH."
+        return
+    }
+
+    if ($args.Count -gt 0 -and $args[0] -ceq 'cd' -and $args -cnotcontains '-h' -and $args -cnotcontains '--help') {
+        # In base64, because weka.cmd would run what follows a "&", and Windows
+        # PowerShell decodes output with a legacy code page.
+        $words = [string[]]@($args | Select-Object -Skip 1)
+        $json = ConvertTo-Json -Compress -InputObject $words
+        $output = & $weka __cd --base64 ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
+        if ($LASTEXITCODE -ne 0) { return }
+        $folder = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("$output"))
+        Set-Location -LiteralPath $folder.TrimEnd([char]10)
         return
     }
 

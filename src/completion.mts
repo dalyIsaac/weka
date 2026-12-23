@@ -239,36 +239,46 @@ function decodeWords(argument: string): string[] | undefined {
 }
 
 /**
- * What `weka __complete <args>` prints: one candidate per line. Never throws:
- * an error in the middle of the user's typing would only get in the way.
+ * The words that a shell script passes to a hidden command, and how to encode
+ * what the command prints.
  *
  * `--base64 <text>` passes the words as a base64 JSON list instead, and gets the
  * output in base64 too. PowerShell needs it: Windows PowerShell drops empty
  * arguments and decodes output with a legacy code page, and weka.cmd would run
  * what follows a `&` in a word.
  */
+export function wordsFromShell(args: readonly string[]): {
+  words: readonly string[];
+  encode: (text: string) => string;
+} {
+  const decoded =
+    args[0] === "--base64" && args.length === 2
+      ? decodeWords(args[1] ?? "")
+      : undefined;
+  if (decoded === undefined) return { words: args, encode: (text) => text };
+  return {
+    words: decoded,
+    encode: (text) => `${Buffer.from(text, "utf8").toString("base64")}\n`,
+  };
+}
+
+/**
+ * What `weka __complete <args>` prints: one candidate per line. Never throws:
+ * an error in the middle of the user's typing would only get in the way.
+ */
 export function completeOutput(
   args: readonly string[],
   commands: readonly Completable[],
   cwd?: string,
 ): string {
-  const encoded =
-    args[0] === "--base64" && args.length === 2
-      ? decodeWords(args[1] ?? "")
-      : undefined;
+  const { words, encode } = wordsFromShell(args);
   let text = "";
   try {
-    text = complete(
-      encoded ?? args,
-      commands,
-      repositoryNames(cwd ?? process.cwd()),
-    )
+    text = complete(words, commands, repositoryNames(cwd ?? process.cwd()))
       .map((candidate) => `${candidate}\n`)
       .join("");
   } catch {
     // No candidates.
   }
-  return encoded === undefined
-    ? text
-    : `${Buffer.from(text, "utf8").toString("base64")}\n`;
+  return encode(text);
 }

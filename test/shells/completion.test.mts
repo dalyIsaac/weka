@@ -2,7 +2,7 @@
  * Tab completion as a user gets it: each shell runs in a terminal (tmux) in a
  * container, with weka installed from its package and the completion installed
  * as its script says. The tests type a line, press Tab, then Enter, and check
- * the arguments that weka is then given.
+ * the arguments that weka is then given, or the folder that `weka cd` leads to.
  *
  * They run only with WEKA_SHELL_TESTS=1 (see CONTRIBUTING.md). They remove the
  * containers and images that they make.
@@ -47,8 +47,8 @@ interface Shell {
   command: string[];
   /** What `--version` prints. */
   version: RegExp;
-  /** The startup file that the install lines go in, or undefined when they are run once. */
-  profile: string | undefined;
+  /** The startup file that the install lines go in. */
+  profile: string;
   /** Startup lines that only set the prompt. */
   prompt: string;
 }
@@ -87,7 +87,7 @@ const SHELLS: readonly Shell[] = [
     completion: "fish",
     command: ["fish"],
     version: /version 4\./,
-    profile: undefined,
+    profile: ".config/fish/config.fish",
     prompt: "function fish_prompt; echo 'READY> '; end",
   },
   {
@@ -96,7 +96,7 @@ const SHELLS: readonly Shell[] = [
     completion: "fish",
     command: ["fish"],
     version: /version 3\./,
-    profile: undefined,
+    profile: ".config/fish/config.fish",
     prompt: "function fish_prompt; echo 'READY> '; end",
   },
   {
@@ -199,17 +199,11 @@ function installLines(completion: string): string[] {
 function install(sh: Shell): Promise<string> {
   const lines = installLines(sh.completion).join("\n");
   const program = sh.command[0] ?? "";
-  return sh.profile === undefined
-    ? inside(
-        sh.stage,
-        'mkdir -p .config/fish/conf.d .config/fish/completions; printf "%s\\n" "$1" >.config/fish/conf.d/prompt.fish; "$3" -c "$2"; "$3" --version',
-        [sh.prompt, lines, program],
-      )
-    : inside(
-        sh.stage,
-        'mkdir -p "$(dirname "$1")"; printf "%s\\n" "$2" "$3" >"$1"; "$4" --version',
-        [sh.profile, sh.prompt, lines, program],
-      );
+  return inside(
+    sh.stage,
+    'mkdir -p "$(dirname "$1")"; printf "%s\\n" "$2" "$3" >"$1"; "$4" --version',
+    [sh.profile, sh.prompt, lines, program],
+  );
 }
 
 interface Step {
@@ -236,6 +230,39 @@ function completes(line: string, ...expected: string[]): Step {
     keys: [`text:${line}`, "Tab", "Enter"],
     expected,
   };
+}
+
+/** Types `line`, Tab and Enter, then passes the folder that the shell is in to weka. */
+function changesTo(line: string, folder: string): Step {
+  return {
+    name: `'${line}' leads to ${folder}`,
+    keys: [`text:${line}`, "Tab", "Enter", 'text:weka "$PWD"', "Enter"],
+    expected: [`/home/node/${folder}`],
+  };
+}
+
+/** The folder that repo.sh gives a branch, under the home folder. */
+const folderOf = (branch: string): string =>
+  `repo.worktrees/${BRANCHES.indexOf(branch) + 1}`;
+
+/** Each starts where the last one ended. */
+function folderSteps(): Step[] {
+  const substitution = HOSTILE["a command substitution"] ?? "";
+  return [
+    // README.md is in every folder, but it isn't a worktree.
+    completes("weka path READ", "path", "READ"),
+    completes("weka path to", "path", "topic/only"),
+    changesTo("weka cd READ", "repo"),
+    changesTo("weka cd fold", `repo.worktrees/${DETACHED[0]}`),
+    changesTo("weka cd cmd", folderOf(substitution)),
+    changesTo("weka cd double", folderOf(HOSTILE["a double quote"] ?? "")),
+    changesTo("weka cd 'cmd", folderOf(substitution)),
+    changesTo("weka cd nope", folderOf(substitution)),
+    {
+      ...changesTo("weka cd", "repo"),
+      keys: ["text:weka cd", "Enter", 'text:weka "$PWD"', "Enter"],
+    },
+  ];
 }
 
 /** `weka new --from <branch>`, for the commands that have such an option. */
@@ -321,6 +348,7 @@ function stepsFor(sh: Shell): Step[] {
     completes('weka rm "cmd', "rm", substitution),
     completes("weka rm 'cmd$(", "rm", substitution),
     ...valueSteps(),
+    ...folderSteps(),
   ];
 }
 

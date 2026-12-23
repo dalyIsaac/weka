@@ -22,6 +22,9 @@ Weka looks for it in the current folder, then in each parent folder up to the re
   "env": {
     "NPM_TOKEN": { "fromHost": "WEKA_NPM_TOKEN", "lifetime": "setup" },
   },
+  "cli": {
+    "kaka": "tools/kaka.mts",
+  },
   "devcontainer": {
     "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
     "remoteUser": "node",
@@ -45,6 +48,7 @@ Weka looks for it in the current folder, then in each parent folder up to the re
 | `defaultBranch`   | No       | string            | The [branch](#default-branch) that new worktrees start from                                                      |
 | `ports`           | No       | object            | The [ports](#ports) that the dev container listens on                                                            |
 | `env`             | No       | object            | The [environment variables](#env) of the dev container                                                           |
+| `cli`             | No       | object            | Your own [commands](#cli) for the dev container                                                                  |
 | `network`         | No       | object or `false` | The hosts that the dev container can [connect to](#network)                                                      |
 | `updateCheck`     | No       | object            | How often Weka [checks the primary clone](#update-check) for updates                                             |
 | `harnesses`       | No       | object            | The [coding agents](#harnesses) that `weka <name>` runs                                                          |
@@ -138,6 +142,29 @@ Values can still be seen in other places:
 Weka sets `WEKA_DEVCONTAINER` to `1` in every dev container, so a script can tell that it runs in one.
 It also sets the [port variables](#ports).
 `env` and `containerEnv` can't set these.
+
+### cli
+
+`cli` adds commands of your own to the dev container, such as a [custom CLI](custom-clis.md).
+Each key is what people type, and each value is the Node.js file that it runs, relative to the repository root:
+
+```jsonc
+"cli": {
+  "kaka": "tools/kaka.mts",
+},
+```
+
+The file doesn't need to be executable.
+The container needs `node`, and Node.js 22.18.0 or later for a TypeScript file.
+A name has letters, digits, dots, hyphens and underscores, and can't be `weka` or `node`.
+
+`weka up` puts the commands in `/usr/local/bin` in the container, as root:
+
+- Changes to the file apply right away. Changes to `cli` apply at the next `weka up`, which doesn't recreate the container for them.
+- It removes a command that is no longer in `cli`.
+- If the image already has a file with that name in `/usr/local/bin`, `weka up` leaves it alone and warns you.
+- It adds the commands after the lifecycle commands have run, so `postCreateCommand` can't use them.
+- A container that you rebuild from VS Code doesn't have them until the next `weka up`.
 
 ### Default branch
 

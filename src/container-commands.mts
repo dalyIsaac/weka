@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
+import { installClisScript } from "./cli-commands.mts";
 import { worktreeColour } from "./colour.mts";
 import {
   FIXED_TIMES_OUTPUT,
@@ -712,13 +713,34 @@ export function sessionFor(config: Config, worktree: string): Session {
 /** Far longer than it takes, for a container that hangs. */
 const SET_UP_TIMEOUT_MS = 60_000;
 
-/** Runs setUpTerminalsCommand in the target's container. Failures only warn. */
+/**
+ * The script that installs the `cli` section's commands, after saying which
+ * files are missing. `root` is the worktree's root on the host.
+ */
+function clisScript(
+  { cli: clis = {} }: Config,
+  root: string,
+  workspaceFolder: string,
+  warn: (text: string) => void,
+): string {
+  for (const [name, path] of Object.entries(clis)) {
+    if (existsSync(join(root, path))) continue;
+    warn(`${path} doesn't exist, so ${name} won't work in the dev container`);
+  }
+  return installClisScript(clis, workspaceFolder);
+}
+
+/**
+ * Runs setUpTerminalsCommand in the target's container, after the script that
+ * installs the custom CLIs. Failures only warn.
+ */
 function setUpTerminals(
   target: Target,
   command: ReturnType<typeof setUpTerminalsCommand>,
   warn: (text: string) => void,
 ): void {
-  const what = "couldn't add the worktree's name to VS Code's terminals";
+  const what =
+    "couldn't add the worktree's name to VS Code's terminals, or update the commands of the \"cli\" section";
   try {
     const container = ownContainer(target);
     if (container === undefined) throw new Error("the container is gone");
@@ -737,7 +759,7 @@ function setUpTerminals(
 }
 
 /**
- * Sets up terminals, shell history, git and harnesses in the container that
+ * Sets up terminals, custom CLIs, shell history, git and harnesses in the container that
  * `devcontainer up` started. `output` is what it printed. Failures only warn.
  */
 function setUpContainer(
@@ -746,9 +768,11 @@ function setUpContainer(
   options: Omit<SetUp, keyof InContainer> & {
     title: string;
     githubToken: boolean;
+    /** The script that installs the custom CLIs. */
+    installClis: string;
   },
 ): void {
-  const { title, warn } = options;
+  const { title, installClis, warn } = options;
   const started = startedContainer(output, target.entry.path);
   if (started === undefined) {
     warn(
@@ -756,10 +780,13 @@ function setUpContainer(
     );
   }
   const history = started && prepareHistory(started, warn);
-  const command = setUpTerminalsCommand(title, worktreeColour(title), {
-    history,
-  });
-  setUpTerminals(target, command, warn);
+  const { command, input } = setUpTerminalsCommand(
+    title,
+    worktreeColour(title),
+    { history },
+  );
+  // In one go, because each `docker exec` takes a while.
+  setUpTerminals(target, { command, input: `${installClis}${input}` }, warn);
   if (started) {
     prepareGit(started, options.githubToken, warn);
     prepareHarnesses({ ...started, ...options });
@@ -1036,8 +1063,10 @@ export async function up(
     throw error;
   }
   if (makes) rmSync(setupMarker, { force: true });
+  const folder = String(generated.devcontainer["workspaceFolder"]);
   setUpContainer(target, output, {
     title,
+    installClis: clisScript(config, root, folder, warn),
     harnesses,
     signedIn: claudeIsSignedIn(harnesses, devcontainer, declared, env),
     githubToken: hasGithubToken(devcontainer, declared, github),

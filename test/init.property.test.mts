@@ -248,7 +248,7 @@ describe("weka init properties", () => {
           expected.toSorted(),
         );
         const sections = lines.filter((line) => /^ {2}\/\/ "\w+":/.test(line));
-        assert.equal(sections.length, 5);
+        assert.equal(sections.length, 6);
       });
     }));
 });

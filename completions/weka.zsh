@@ -1,4 +1,5 @@
 #compdef weka
+# <weka-only>
 # zsh completion for weka, and the function that "weka cd" needs.
 #
 # To install it, add these lines to ~/.zshrc. Leave out the first one if your
@@ -25,6 +26,7 @@ function weka {
   folder=$(command weka __cd "$@") || return
   builtin cd -- "$folder"
 }
+# </weka-only>
 
 _weka() {
   local output
@@ -32,8 +34,10 @@ _weka() {
   # (Q) removes quotes, and doesn't expand anything.
   output=$(command weka __complete "${(@Q)words[2,CURRENT-1]}" "${(Q)PREFIX}" 2>/dev/null)
   if [[ -z $output ]]; then
+    # <weka-only>
     # A file name wouldn't be a worktree.
     if [[ ${words[2]} == (cd|path) ]]; then return 1; fi
+    # </weka-only>
     _files
     return
   fi

@@ -89,6 +89,24 @@ CI runs the type check, the linter, the schema check, the pin check, fallow and 
 A separate job runs the tests with coverage, shows the table in the job summary and uploads `coverage/lcov.info` as an artifact.
 The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current LTS.
 
+### `wk`
+
+In the [dev container](#in-a-dev-container), `wk` runs the usual tasks, from any folder of the worktree:
+
+| Command                      | What it does                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `wk check`                   | Run the type check, linter, schema check, pin check and fallow, and list what failed |
+| `wk check --fix`             | First update `schema.json`, and fix lint and format problems                         |
+| `wk test`                    | The same as `npm test`                                                               |
+| `wk test <suite>`            | Build, then run `unit`, `e2e`, `containers` or `shells`                              |
+| `wk test e2e -- --test-only` | Pass options on to `node --test`                                                     |
+
+`wk test containers` and `wk test shells` set the variable that those tests need.
+On your machine, use `node scripts/wk.mts` instead.
+
+`wk` is a [custom CLI](docs/custom-clis.md), in `scripts/wk.mts`.
+CI runs the npm scripts themselves.
+
 ## Dependencies
 
 Every dependency in `package.json` is pinned to an exact version, and `package-lock.json` is committed.
@@ -231,6 +249,7 @@ Every end-to-end test gets a temporary `WEKA_STATE_DIR`, so your own port regist
 
 Real-container tests are in `test/containers/`.
 They run `weka up`, `down`, `rm`, `exec`, `shell`, harnesses, commit signing and the network allowlist against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
+One also runs a [custom CLI](docs/custom-clis.md) in its container, and needs the npm registry to install weka there.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing engine fails them.
 `npm run test:containers` runs one file at a time, because Podman can lose a port or an image layer when many tests create and remove things at once.
@@ -251,9 +270,9 @@ WEKA_REAL_CONTAINERS=1 npm run test:containers
 ```
 
 In PowerShell, set `$env:WEKA_REAL_CONTAINERS = "1"` first.
-The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu` and `registry:2` when they are missing.
+The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu`, `node:22-bookworm` and `registry:2` when they are missing.
 The `--rebuild` test runs a registry on a loopback address, so that it can publish a newer base image.
-They remove the containers, networks, volumes and images that they create, but keep those two images and the build cache.
+They remove the containers, networks, volumes and images that they create, but keep those three images and the build cache.
 
 ### Shell completion tests
 
@@ -261,6 +280,8 @@ They remove the containers, networks, volumes and images that they create, but k
 The scripts call the hidden `weka __complete <words...>`, which prints one candidate per line.
 They also define the `weka` function for `weka cd`, which gets the folder from the hidden `weka __cd [<name>]`.
 PowerShell's function is in `powershell/weka.ps1`, because `weka setup` installs it too.
+The scripts are also the templates for [custom CLIs](docs/custom-clis.md#tab-completion).
+For those, Weka leaves out what is between `# <weka-only>` and `# </weka-only>`, and replaces the name `weka`.
 A branch name can hold shell syntax such as `$(command)`, so a script must never evaluate a candidate or a typed word.
 
 Tests in `test/shells/` run each shell in a terminal, in a Docker container, with weka installed from its package.

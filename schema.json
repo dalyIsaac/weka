@@ -334,6 +334,18 @@
         ]
       }
     },
+    "cli": {
+      "description": "Commands of your own for the dev container, as name: the Node.js file that it runs, relative to the repository root. weka up puts them on the container's PATH.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!(weka|node)$)[A-Za-z0-9][A-Za-z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(?!\\/)(?!(.*\\/)?\\.\\.(\\/|$))(?!.*\\\\).+$"
+      }
+    },
     "devcontainer": {
       "description": "A devcontainer.json object. weka generates each worktree's .devcontainer/devcontainer.json from it.",
       "$ref": "#/$defs/devcontainer"

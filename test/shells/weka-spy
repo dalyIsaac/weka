@@ -1,12 +1,14 @@
 #!/bin/sh
-# Stands in front of the installed weka. Completion and "weka cd" go to the real one. Any
+# Stands in front of the installed weka, or of kaka, the custom CLI: it runs the
+# one that has its own name. Completion and "weka cd" go to the real one. Any
 # other command isn't run: its arguments are saved in $WEKA_SPY_FILE, each
 # followed by a NUL, so a test can see what the shell made of the line. After a
 # completion or a "weka cd", $WEKA_SPY_FILE.completed says that it is done.
+real=/usr/local/bin/${0##*/}
 case $1 in
-  completion) exec /usr/local/bin/weka "$@" ;;
+  completion) exec "$real" "$@" ;;
   __complete | __cd)
-    /usr/local/bin/weka "$@"
+    "$real" "$@"
     status=$?
     : >"$WEKA_SPY_FILE.completed"
     exit "$status"

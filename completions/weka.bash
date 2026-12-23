@@ -1,3 +1,4 @@
+# <weka-only>
 # bash completion for weka, and the function that "weka cd" needs.
 #
 # To install it, add this line to ~/.bashrc (on macOS, ~/.bash_profile):
@@ -18,6 +19,7 @@ function weka {
   folder=$(command weka __cd "$@") || return
   builtin cd -- "$folder"
 }
+# </weka-only>
 
 # Sets $reply to "$1" with a backslash before each character that is special in
 # bash. Not with printf %q: it writes $'...' for other letters, which breaks when
@@ -113,6 +115,7 @@ _weka() {
     fi
     COMPREPLY+=("$candidate")
   done <<<"$output"
+  # <weka-only>
   case ${words[1]-} in
     cd | path)
       # No file names, which wouldn't be worktrees. compopt needs bash 4. Before
@@ -122,6 +125,7 @@ _weka() {
       fi
       ;;
   esac
+  # </weka-only>
 }
 
 # "default" completes file names when weka has nothing to offer.

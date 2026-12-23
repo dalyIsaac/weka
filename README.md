@@ -60,6 +60,7 @@ The same script makes [`weka cd`](docs/commands.md#weka-cd-branch-or-name) work.
 - [GitHub and commit signing](docs/github.md): your GitHub login and your signing key in a dev container.
 - [Network](docs/network.md): the hosts that a dev container can connect to.
 - [weka.json](docs/weka-json.md): the configuration file, its keys, the JSON Schema, and what to commit and what to gitignore.
+- [Custom CLIs](docs/custom-clis.md): write your own commands to run in the dev container, with `@dalyisaac/weka/common`.
 
 ## Contributing
 

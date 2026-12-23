@@ -10,6 +10,15 @@ import {
   loadConfig,
   configProblem,
 } from "./config.mts";
+import {
+  asksForHelp,
+  commandList,
+  optionsHelp,
+  parseArguments,
+  usageOf,
+  type ParsedArguments,
+  type Syntax,
+} from "./command-line.mts";
 import { SHELLS, completionCommand } from "./completion-scripts.mts";
 import { downWorktree, upWorktree } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
@@ -61,32 +70,12 @@ export interface Context {
   powerShellProfiles?: () => string[];
 }
 
-export interface Parsed {
-  positionals: string[];
+export interface Parsed extends ParsedArguments {
   /** The worktree chosen in a prompt. Its name is in `positionals` too, but another worktree's folder can have that name. */
   worktree?: Entry;
-  /** The command's own options that were given, such as `--laser`. */
-  flags: string[];
-  /** The values of the command's options that take one, by option, such as `--from`. */
-  values?: Record<string, string>;
-  /** Everything after `--`, for commands that pass it on. */
-  rest: string[];
 }
 
-export interface Command {
-  name: string;
-  aliases: string[];
-  /** Arguments as shown in usage, for example `[<branch or name>]`. */
-  args: string;
-  summary: string;
-  /** Maximum positional arguments before `--`. */
-  maxPositionals: number;
-  /** Options the command accepts besides `-h` and `--help`, with what each does. */
-  flags: Record<string, string>;
-  /** Options that take a value, given as `--from x` or `--from=x`. */
-  valueFlags?: Record<string, { value: string; summary: string }>;
-  /** Whether `-- <command>` is required. */
-  passthrough: boolean;
+export interface Command extends Syntax {
   /** Whether the command refreshes the schema copy before doing anything. */
   refreshesSchema: boolean;
   /**
@@ -348,25 +337,14 @@ export function findCommand(name: string): Command | undefined {
 }
 
 export function usageLine(command: Command): string {
-  return `weka ${command.name}${command.args === "" ? "" : ` ${command.args}`}`;
+  return `weka ${usageOf(command)}`;
 }
 
 export function rootHelp(): string {
-  const rows = COMMANDS.map((command) => {
-    const alias =
-      command.aliases.length > 0
-        ? ` (alias ${command.aliases.join(", ")})`
-        : "";
-    return [usageLine(command).slice("weka ".length), command.summary + alias];
-  });
-  const width = Math.max(...rows.map(([usage]) => usage?.length ?? 0));
-  const lines = rows.map(
-    ([usage, summary]) => `  ${(usage ?? "").padEnd(width)}  ${summary}`,
-  );
   return `Usage: weka <command> [options]
 
 Commands:
-${lines.join("\n")}
+${commandList(COMMANDS)}
 
 Options:
   -h, --help     Show this help, or help for a command
@@ -400,86 +378,12 @@ function commandHelp(command: Command): string {
   if (command.passthrough) {
     sections.push("<command>         The command to run, after `--`.");
   }
-  const options: Record<string, string> = {
-    ...command.flags,
-    ...Object.fromEntries(
-      Object.entries(command.valueFlags ?? {}).map(
-        ([flag, { value, summary }]) => [`${flag} ${value}`, summary],
-      ),
-    ),
-    "-h, --help": "Show this help",
-  };
-  const width = Math.max(...Object.keys(options).map((o) => o.length));
-  sections.push(
-    `Options:\n${Object.entries(options)
-      .map(([flag, text]) => `  ${flag.padEnd(width)}  ${text}`)
-      .join("\n")}`,
-  );
+  sections.push(optionsHelp(command));
   return `${sections.join("\n\n")}\n`;
 }
 
 function failure(stderr: string): RunResult {
   return { exitCode: 1, stdout: "", stderr };
-}
-
-function parseArguments(
-  command: Command,
-  args: readonly string[],
-): Parsed | string {
-  if (command.passthrough && !args.includes("--")) {
-    // npm's PowerShell launcher for weka loses the dashes unless they are quoted.
-    const hint =
-      process.platform === "win32"
-        ? `. In PowerShell, quote the dashes: weka ${command.name} '--' <command>. Or run 'weka setup', which offers to fix that.`
-        : "";
-    return `missing command; pass it after \`--\`${hint}`;
-  }
-  const positionals: string[] = [];
-  const flags: string[] = [];
-  const values: Record<string, string> = {};
-  let rest: string[] = [];
-  /** The option whose value comes next. */
-  let pending: string | undefined;
-  const missing = (flag: string): string =>
-    `${flag} needs a value: ${flag} ${command.valueFlags?.[flag]?.value}`;
-  for (const [i, arg] of args.entries()) {
-    if (pending !== undefined) {
-      if (arg === "" || arg.startsWith("-")) return missing(pending);
-      values[pending] = arg;
-      pending = undefined;
-      continue;
-    }
-    if (arg === "--") {
-      if (!command.passthrough) return `unexpected argument '--'`;
-      rest = args.slice(i + 1);
-      break;
-    }
-    if (Object.hasOwn(command.flags, arg)) {
-      flags.push(arg);
-      continue;
-    }
-    const [name = "", ...parts] = arg.split("=");
-    if (Object.hasOwn(command.valueFlags ?? {}, name)) {
-      if (parts.length === 0) {
-        pending = name;
-        continue;
-      }
-      const value = parts.join("=");
-      if (value === "") return missing(name);
-      values[name] = value;
-      continue;
-    }
-    if (arg.startsWith("-") && arg !== "-") return `unknown option '${arg}'`;
-    positionals.push(arg);
-  }
-  if (pending !== undefined) return missing(pending);
-  if (positionals.length > command.maxPositionals) {
-    return `unexpected argument '${positionals[command.maxPositionals]}'`;
-  }
-  if (command.passthrough && rest.length === 0) {
-    return "missing command; pass it after `--`";
-  }
-  return { positionals, flags, values, rest };
 }
 
 /** Runs the command, once it has the `<branch or name>` it needs. */
@@ -497,16 +401,15 @@ export async function runCommand(
   args: readonly string[],
   context: Context,
 ): Promise<RunResult> {
-  const wantsHelp = (() => {
-    const end = args.indexOf("--");
-    return (end === -1 ? args : args.slice(0, end)).some(
-      (arg) => arg === "-h" || arg === "--help",
-    );
-  })();
-  if (wantsHelp)
+  if (asksForHelp(args))
     return { exitCode: 0, stdout: commandHelp(command), stderr: "" };
 
-  const parsed = parseArguments(command, args);
+  // npm's PowerShell launcher for weka loses the dashes unless they are quoted.
+  const hint =
+    process.platform === "win32"
+      ? `. In PowerShell, quote the dashes: weka ${command.name} '--' <command>. Or run 'weka setup', which offers to fix that.`
+      : "";
+  const parsed = parseArguments(command, args, hint);
   if (typeof parsed === "string") {
     return failure(
       `weka ${command.name}: ${parsed}\n\nUsage: ${usageLine(command)}\n`,

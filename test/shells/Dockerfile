@@ -26,8 +26,13 @@ RUN case "$TARGETARCH" in \
 COPY weka.tgz /tmp/
 RUN npm install --global /tmp/weka.tgz
 COPY driver.mjs repo.sh /opt/test/
+COPY kaka.mjs /opt/kaka/
+RUN chmod 755 /opt/kaka/kaka.mjs \
+  && ln -s /usr/local/lib/node_modules /opt/kaka/node_modules \
+  && ln -s /opt/kaka/kaka.mjs /usr/local/bin/kaka
 COPY weka-spy /opt/spy/weka
-RUN chmod 755 /opt/spy/weka
+COPY weka-spy /opt/spy/kaka
+RUN chmod 755 /opt/spy/weka /opt/spy/kaka
 ENV PATH=/opt/spy:$PATH LANG=C.UTF-8 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off
 USER node
 
@@ -44,7 +49,12 @@ RUN mv /opt/bash32/ld-musl-*.so.1 /lib/ && ln -s /opt/bash32/libncursesw.so.6 /u
 COPY weka.tgz /tmp/
 RUN npm install --global /tmp/weka.tgz
 COPY driver.mjs repo.sh /opt/test/
+COPY kaka.mjs /opt/kaka/
+RUN chmod 755 /opt/kaka/kaka.mjs \
+  && ln -s /usr/local/lib/node_modules /opt/kaka/node_modules \
+  && ln -s /opt/kaka/kaka.mjs /usr/local/bin/kaka
 COPY weka-spy /opt/spy/weka
-RUN chmod 755 /opt/spy/weka
+COPY weka-spy /opt/spy/kaka
+RUN chmod 755 /opt/spy/weka /opt/spy/kaka
 ENV PATH=/opt/spy:$PATH LANG=C.UTF-8
 USER node

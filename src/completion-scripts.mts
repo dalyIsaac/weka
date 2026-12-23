@@ -14,16 +14,63 @@ type Shell = keyof typeof SCRIPTS;
 
 export const SHELLS: readonly string[] = Object.keys(SCRIPTS);
 
-function isShell(name: string): name is Shell {
+export function isShell(name: string): name is Shell {
   return Object.hasOwn(SCRIPTS, name);
 }
 
+function readScript(file: string): string {
+  return readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+}
+
+/** The lines around the parts of a script that only weka needs, for `weka cd` and for how to install it. */
+const MARKER_LINE = /^ *# <\/?weka-only>\n/gm;
+const WEKA_ONLY = /^ *# <weka-only>\n[^]*?^ *# <\/weka-only>\n/gm;
+
 /** The script that adds tab completion and `weka cd` to a shell. */
 export function completionScript(shell: Shell): Buffer {
-  const parts = SCRIPTS[shell].map((file) =>
-    readFileSync(new URL(`../${file}`, import.meta.url), "utf8"),
-  );
-  return Buffer.from(parts.join("\n"));
+  const parts = SCRIPTS[shell].map(readScript);
+  return Buffer.from(parts.join("\n").replace(MARKER_LINE, ""));
+}
+
+/** How to install the script of a CLI made with weka/common: the file and the line to add to it. */
+const INSTALL: Readonly<
+  Record<Shell, { file: string; line: (program: string) => string }>
+> = {
+  bash: {
+    file: "~/.bashrc",
+    line: (program) => `eval "$(${program} completion bash)"`,
+  },
+  zsh: {
+    file: "~/.zshrc, after compinit runs",
+    line: (program) => `eval "$(${program} completion zsh)"`,
+  },
+  fish: {
+    file: "~/.config/fish/config.fish",
+    line: (program) => `${program} completion fish | source`,
+  },
+  powershell: {
+    file: "your profile (the path in $PROFILE)",
+    line: (program) =>
+      `${program} completion powershell | Out-String | Invoke-Expression`,
+  },
+};
+
+/**
+ * The script that adds tab completion to a shell for `program`, a CLI made with
+ * weka/common. `program` goes into the script as it is, so the caller checks it.
+ */
+export function customCompletionScript(shell: Shell, program: string): string {
+  // Apart from the shells' own functions, such as _files in zsh.
+  const prefix = `_weka_custom_${program.replace(/[^A-Za-z0-9]/g, "_")}`;
+  const { file, line } = INSTALL[shell];
+  const script = readScript(SCRIPTS[shell][0])
+    .replace(WEKA_ONLY, "")
+    .replace(/_weka|\bweka\b/g, (name) => (name === "weka" ? program : prefix));
+  return `# Tab completion for ${program}. To install it, add this line to ${file}:
+#
+#   ${line(program)}
+
+${script.replace(/^#compdef .*\n/, "").trimStart()}`;
 }
 
 /** `weka completion <shell>`: prints the script that adds tab completion and `weka cd` to a shell. */

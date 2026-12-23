@@ -256,6 +256,8 @@ They remove the containers, networks, volumes and images that they create, but k
 The scripts call the hidden `weka __complete <words...>`, which prints one candidate per line.
 They also define the `weka` function for `weka cd`, which gets the folder from the hidden `weka __cd [<name>]`.
 PowerShell's function is in `powershell/weka.ps1`, because `weka setup` installs it too.
+The scripts are also the templates for [custom CLIs](docs/custom-clis.md#tab-completion).
+For those, Weka leaves out what is between `# <weka-only>` and `# </weka-only>`, and replaces the name `weka`.
 A branch name can hold shell syntax such as `$(command)`, so a script must never evaluate a candidate or a typed word.
 
 Tests in `test/shells/` run each shell in a terminal, in a Docker container, with weka installed from its package.

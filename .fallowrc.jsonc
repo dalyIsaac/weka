@@ -8,6 +8,8 @@
     "test/support/fake-docker-cli.mjs",
     // test/shells/completion.test.mts runs it in a container, which has tmux.
     "test/shells/driver.mjs",
+    // The same test installs it in the container.
+    "test/shells/kaka.mjs",
     // test/support/terminal.mts starts it as a separate process.
     "test/support/terminal-host.mts",
   ],
@@ -128,7 +130,7 @@
         "reason": "Over the limit when fallow was added",
       },
       {
-        "files": ["src/commands.mts"],
+        "files": ["src/command-line.mts"],
         "functions": ["parseArguments"],
         "maxCyclomatic": 21,
         "maxCognitive": 34,

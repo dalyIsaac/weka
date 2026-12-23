@@ -241,7 +241,7 @@
         ]
       },
       "propertyNames": {
-        "pattern": "^(?!(init|new|up|down|shell|exec|code|rm|remove|prune|ls|list|about|setup|completion)$)[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+        "pattern": "^(?!(init|new|up|down|shell|exec|code|rm|remove|prune|cd|path|ls|list|about|setup|completion)$)[a-z][a-z0-9]*(-[a-z0-9]+)*$"
       }
     },
     "devcontainer": {

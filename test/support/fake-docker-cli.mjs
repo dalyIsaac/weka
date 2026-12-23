@@ -863,6 +863,7 @@ function dockerExec(rest) {
   const runs = (text) => [script, ...rest].some((arg) => arg.includes(text));
   if (runs("$(id -u):")) console.log("1000:1000");
   else if (runs("id -u")) console.log("1000");
+  if (runs("stat -c %u:%g")) console.log("1000:1000");
   if (runs("cat ")) {
     process.stdout.write(process.env.WEKA_FAKE_HARNESS_FILE ?? "");
   }

@@ -24,6 +24,8 @@ Don't install them in `postCreateCommand` if they write to a [kept folder](#kept
 
 Weka forwards the token to every repository's dev containers.
 A new token works the next time you run a Weka command, without recreating the container.
+If you set your first token while the container was running, `weka claude` also turns off Claude Code's login screen.
+To run `claude` yourself instead, for example in `weka shell` or VS Code, run `weka up` first.
 The token doesn't support Remote Control or claude.ai connectors.
 
 You can also log in inside a container instead.

@@ -89,6 +89,7 @@ describe("the worktree list", () => {
           entry: {
             name,
             slug: name,
+            label: name,
             path: `/w/${name}`,
             branch: tc.draw(gs.booleans()) ? name : undefined,
             head: "",

@@ -13,6 +13,7 @@ import { shortHash } from "../src/names.mts";
 import {
   createWorktree,
   isInside,
+  labelOf,
   listEntries,
   pickSlug,
   pruneCandidates,
@@ -65,6 +66,25 @@ function created(result: CreateResult): Extract<CreateResult, { ok: true }> {
   if (!result.ok) throw new Error(result.error);
   return result;
 }
+
+describe("labelOf", () => {
+  it("is the folder name only when that was chosen", () => {
+    for (const [name, slug, label] of [
+      ["topic", "topic", "topic"],
+      ["feature/x", "feature-x", "feature/x"],
+      ["feature/x", `feature-x-${shortHash("feature/x")}`, "feature/x"],
+      ["feature/x", "short", "short"],
+    ] as const) {
+      const one = { name, slug };
+      assert.equal(labelOf(one, [one]), label);
+    }
+    // `short` means the worktree with that branch.
+    const named = { name: "feature/x", slug: "short" };
+    const other = { name: "short", slug: `short-${shortHash("short")}` };
+    assert.equal(labelOf(named, [named, other]), "feature/x");
+    assert.equal(labelOf(other, [named, other]), "short");
+  });
+});
 
 describe("createWorktree", () => {
   it("creates a new branch from the default branch", () =>

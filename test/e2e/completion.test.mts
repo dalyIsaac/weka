@@ -164,8 +164,8 @@ describe("weka __complete", () => {
         }
       }
     }
-    // weka can't know a URL. The shell completes the folder.
-    assert.deepEqual(nothing, ["setup [<url> [<dir>]]"]);
+    // weka can't know a new name or a URL. The shell completes the folder.
+    assert.deepEqual(nothing, ["new --name", "setup [<url> [<dir>]]"]);
   });
 
   it("offers cd the other worktrees only, and path all of them", () => {

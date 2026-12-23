@@ -732,7 +732,7 @@ export async function up(
       userComposeFiles === undefined
         ? "Everything running in it will stop."
         : "Everything running in it will stop, and Compose recreates the other services whose configuration or image changed.";
-    const question = `Recreate the dev container for ${entry.name} because ${decision.reason}? ${effect}`;
+    const question = `Recreate the dev container for ${entry.label} because ${decision.reason}? ${effect}`;
     if (
       !parsed.flags.includes("--yes") &&
       !(await askYesNo(context, "", question))
@@ -742,10 +742,10 @@ export async function up(
         "recreate";
       warn(
         !outOfDate && current?.unfinished
-          ? `the dev container for ${entry.name} may be only partly set up, and was left running`
+          ? `the dev container for ${entry.label} may be only partly set up, and was left running`
           : outOfDate
-            ? `the dev container for ${entry.name} is out of date, and was left running`
-            : `the dev container for ${entry.name} wasn't rebuilt, and was left running`,
+            ? `the dev container for ${entry.label} is out of date, and was left running`
+            : `the dev container for ${entry.label} wasn't rebuilt, and was left running`,
       );
       return "";
     }
@@ -791,12 +791,12 @@ export async function up(
   setUpTerminals(target, title, colour, warn);
 
   const summary = {
-    create: `Created the dev container for ${entry.name}.`,
-    start: `Started the dev container for ${entry.name}.`,
-    none: `The dev container for ${entry.name} is already running.`,
+    create: `Created the dev container for ${entry.label}.`,
+    start: `Started the dev container for ${entry.label}.`,
+    none: `The dev container for ${entry.label} is already running.`,
     recreate:
       decision.action === "recreate"
-        ? `Recreated the dev container for ${entry.name} because ${decision.reason}.`
+        ? `Recreated the dev container for ${entry.label} because ${decision.reason}.`
         : "",
   }[decision.action];
   const lines = [summary];
@@ -831,10 +831,10 @@ export function downWorktree(parsed: Parsed, context: Context): RunResult {
     const stopped = stopRunning(containers, cwd);
     const stdout =
       containers.length === 0
-        ? `${entry.name} has no dev container.\n`
+        ? `${entry.label} has no dev container.\n`
         : !stopped
-          ? `The dev container for ${entry.name} is already stopped.\n`
-          : `Stopped the dev container for ${entry.name}.\n`;
+          ? `The dev container for ${entry.label} is already stopped.\n`
+          : `Stopped the dev container for ${entry.label}.\n`;
     return { exitCode: 0, stdout, stderr: "" };
   } catch (error) {
     return failure("down", error);

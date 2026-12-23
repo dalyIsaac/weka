@@ -57,18 +57,14 @@ function openTarget(context: Context, parsed: Parsed): Target {
 }
 
 /** Options that pass on the terminal's colours, unless the config sets those variables itself. */
-function terminalOptions(
-  worktree: string,
-  declared: readonly DeclaredVariable[],
-): string[] {
+function terminalOptions(worktree: string): string[] {
   if (!process.stdout.isTTY) return [];
   const config = generatedConfig(worktree);
-  const own = new Set([
-    ...declared.map(({ name }) => name),
-    ...["containerEnv", "remoteEnv"].flatMap((key) =>
+  const own = new Set(
+    ["containerEnv", "remoteEnv"].flatMap((key) =>
       Object.keys(Object(Reflect.get(config, key))),
     ),
-  ]);
+  );
   return Object.entries(terminalEnv(process.platform, process.env))
     .filter(([name]) => !own.has(name))
     .map(([name, value]) => `--remote-env=${name}=${value}`);
@@ -88,9 +84,10 @@ function runIn(
       container.id,
       "--workspace-folder",
       ".",
+      // Before the session's own variables, which win.
+      ...terminalOptions(entry.path),
       // Also in devcontainer.json, except for one that wasn't set when weka up wrote it.
       ...remoteEnvOptions(declared, "session"),
-      ...terminalOptions(entry.path, declared),
       // Without it, the CLI reads a command that starts with a dash as an option.
       "--",
       ...args,

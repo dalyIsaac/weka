@@ -8,6 +8,7 @@ import {
 import { join, resolve } from "node:path";
 
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
+import { installClisScript } from "./cli-commands.mts";
 import { worktreeColour, type Colour } from "./colour.mts";
 import {
   FIXED_TIMES_OUTPUT,
@@ -598,20 +599,39 @@ export function targetVariables(
 /** Far longer than it takes, for a container that hangs. */
 const SET_UP_TIMEOUT_MS = 60_000;
 
-/** Makes VS Code's terminals in the target's container show `title`. Failures only warn. */
-function setUpTerminals(
+/** Says which files of the `cli` section are missing. `root` is the worktree's root on the host. */
+function warnMissingClis(
+  clis: Readonly<Record<string, string>>,
+  root: string,
+  warn: (text: string) => void,
+): void {
+  for (const [name, path] of Object.entries(clis)) {
+    if (existsSync(join(root, path))) continue;
+    warn(`${path} doesn't exist, so ${name} won't work in the dev container`);
+  }
+}
+
+/**
+ * Makes VS Code's terminals in the target's container show `title`, and runs
+ * the script `installClis` there. Failures only warn.
+ */
+function setUpContainer(
   target: Target,
   title: string,
   colour: Colour,
+  installClis: string,
   warn: (text: string) => void,
 ): void {
-  const what = "couldn't add the worktree's name to VS Code's terminals";
+  const what =
+    "couldn't add the worktree's name to VS Code's terminals, or update the commands of the \"cli\" section";
   try {
     const container = ownContainer(target);
     if (container === undefined) throw new Error("the container is gone");
+    // In one go, because each `docker exec` takes a while.
+    const { command, input } = setUpTerminalsCommand(title, colour);
     const stdout = runAsRoot(
       container.id,
-      setUpTerminalsCommand(title, colour),
+      { command, input: `${installClis}${input}` },
       target.entry.path,
       SET_UP_TIMEOUT_MS,
     );
@@ -827,7 +847,10 @@ export async function up(
     throw error;
   }
   if (makes) rmSync(setupMarker, { force: true });
-  setUpTerminals(target, title, colour, warn);
+  const clis = config.cli ?? {};
+  warnMissingClis(clis, root, warn);
+  const folder = String(generated.devcontainer["workspaceFolder"]);
+  setUpContainer(target, title, colour, installClisScript(clis, folder), warn);
 
   const summary = {
     create: `Created the dev container for ${entry.label}.`,

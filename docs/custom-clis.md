@@ -5,8 +5,9 @@ Use it for the tasks that you would otherwise put in npm scripts, such as starti
 The CLI can have any name except `weka`.
 These examples call it `kaka`.
 
-It runs in the container only.
-It can't start or stop containers, because Weka gives the container no server or socket to do that with.
+It is made for the container, where everyone has the same tools.
+Nothing stops you from running it on your machine with `node tools/kaka.mts`, but [`port`](#portname) fails there.
+In the container, it can't start or stop containers, because Weka gives the container no server or socket to do that with.
 
 ## Set it up
 
@@ -20,7 +21,6 @@ It can't start or stop containers, because Weka gives the container no server or
    Node.js runs TypeScript files directly.
 
    ```ts
-   #!/usr/bin/env node
    import { exec, port, runCli, worktree } from "@dalyisaac/weka/common";
 
    await runCli({
@@ -51,21 +51,17 @@ It can't start or stop containers, because Weka gives the container no server or
    });
    ```
 
-3. Make it executable, also for people on Windows:
-
-   ```sh
-   git add tools/kaka.mts
-   git update-index --chmod=+x tools/kaka.mts
-   chmod +x tools/kaka.mts
-   ```
-
-4. Put it on the container's `PATH`, in the `devcontainer` section of `weka.json`:
+3. Name it in the [`cli` section](weka-json.md#cli) of `weka.json`, and install the packages in the `devcontainer` section:
 
    ```jsonc
-   "postCreateCommand": "npm ci && sudo ln -sf \"$PWD/tools/kaka.mts\" /usr/local/bin/kaka",
+   "cli": {
+     "kaka": "tools/kaka.mts",
+   },
+   "devcontainer": {
+     // ...
+     "postCreateCommand": "npm ci",
+   },
    ```
-
-   Leave out `sudo` if the image doesn't have it and the container's user is root.
 
 Run `weka up`, then `weka shell`, and `kaka lint` works in any folder of the worktree.
 From your machine, use `weka exec -- kaka lint`.
@@ -211,7 +207,7 @@ Two names can give the same slug, such as `a/b` and `a-b`.
 It completes the commands, their options and the `choices`, and file names everywhere else.
 The script starts with how to install it.
 
-To install it for everyone in a container with bash, add this to `postCreateCommand`, after the CLI is on the `PATH`:
+To install it for everyone in a container with bash, add this to `postCreateCommand`:
 
 ```sh
 echo 'eval "$(kaka completion bash)"' >> ~/.bashrc

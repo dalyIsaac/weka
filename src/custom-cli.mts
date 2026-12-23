@@ -19,6 +19,7 @@ import {
   customCompletionScript,
   isShell,
 } from "./completion-scripts.mts";
+import { CLI_NAME_PATTERN } from "./config.mts";
 import { ExecError, WekaError } from "./weka-error.mts";
 
 /** An argument of a command. */
@@ -82,9 +83,7 @@ export interface Cli {
 /** The command that every CLI gets. */
 const COMPLETION = "completion";
 
-/** Names go into the completion scripts, so they can't have characters that a shell acts on. */
-const CLI_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-/** As CLI_NAME, and with colons, as in npm's `test:e2e`. */
+/** As for a CLI, and with colons, as in npm's `test:e2e`. */
 const COMMAND_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 const OPTION_NAME = /^--?[A-Za-z0-9][A-Za-z0-9-]*$/;
 
@@ -116,7 +115,7 @@ function commandProblem(command: CliCommand): string | undefined {
 
 /** Throws when `cli` can't work. That is a bug in the CLI, so it isn't a WekaError. */
 function check(cli: Cli): void {
-  if (!CLI_NAME.test(cli.name) || cli.name === "weka") {
+  if (!CLI_NAME_PATTERN.test(cli.name)) {
     throw new Error(`'${cli.name}' can't be the name of a CLI`);
   }
   const seen = new Set([COMPLETION]);

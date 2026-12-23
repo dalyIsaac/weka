@@ -502,6 +502,11 @@ function configTemplate(version: string): string {
   //   "NPM_TOKEN": { "fromHost": "WEKA_NPM_TOKEN", "lifetime": "setup" },
   // },
 
+  // Your own commands for the dev container, as Node.js files.
+  // "cli": {
+  //   "my-cli": "tools/my-cli.mts",
+  // },
+
   // Where worktrees go. Defaults to <repo-name>.worktrees/ beside the clone.
   // "worktreesFolder": "worktrees",
 

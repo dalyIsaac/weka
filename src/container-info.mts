@@ -88,7 +88,7 @@ function portFrom(variable: string, name: string): number {
   const value = process.env[variable];
   if (value === undefined) {
     throw new WekaError(
-      `${variable} isn't set, so port '${name}' isn't known. Declare it in "ports" in ${CONFIG_FILE}, then run 'weka up' outside the dev container.`,
+      `${variable} isn't set, so port '${name}' isn't known. It is only set in the dev container. If you are in it, declare the port in "ports" in ${CONFIG_FILE} and run 'weka up' on your machine.`,
     );
   }
   const number = /^\d{1,5}$/.test(value) ? Number(value) : 0;

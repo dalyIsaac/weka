@@ -441,6 +441,29 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.equal(started.stderr, "");
   });
 
+  it("adds the commands of the cli section, without recreating the container", async () => {
+    const fx = fixture();
+    fx.config(CONFIG);
+    await fx.ok(["up"]);
+    const { id } = fx.container();
+    fx.config({ ...CONFIG, cli: { kaka: "tools/kaka.mts" } });
+    // The container shows the script that it gets, which weka passes on.
+    const fake = { WEKA_FAKE_EXEC: JSON.stringify({ stdin: true }) };
+    const missing = await fx.ok(["up"], { fake });
+    assert.match(missing.stdout, /already running/);
+    assert.equal(fx.container().id, id);
+    assert.match(
+      missing.stderr,
+      /^warning: tools\/kaka\.mts doesn't exist, so kaka won't work/m,
+    );
+    assert.match(
+      missing.stderr,
+      /exec node .*\/workspaces\/.*\/tools\/kaka\.mts/,
+    );
+    writeText(join(fx.worktree, "tools", "kaka.mts"), "");
+    assert.equal((await fx.ok(["up"])).stderr, "");
+  });
+
   it("recreates for a changed config, asking first when running", async () => {
     const fx = fixture();
     fx.config(CONFIG);

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -24,6 +24,7 @@ import {
   ensureBuilt,
   git,
   makeTempDir,
+  readText,
   removeDir,
   shell,
   writeText,
@@ -112,16 +113,12 @@ describe(
       const config = {
         minimumVersion: "0.1.0",
         ports: { web: PORT },
-        devcontainer: {
-          image: IMAGE,
-          // The user is root, so this needs no sudo.
-          postCreateCommand: 'ln -sf "$PWD/tools/kaka.mts" /usr/local/bin/kaka',
-        },
+        cli: { kaka: "tools/kaka.mts" },
+        devcontainer: { image: IMAGE },
       };
       writeText(join(worktree, "weka.json"), JSON.stringify(config));
-      const script = join(worktree, "tools", "kaka.mts");
-      writeText(script, KAKA);
-      chmodSync(script, 0o755);
+      // Not executable, as when it comes from Windows.
+      writeText(join(worktree, "tools", "kaka.mts"), KAKA);
 
       const packed = join(dir, "packed");
       writeText(
@@ -171,6 +168,18 @@ describe(
         stdout: `/workspaces/${slug}\na b\n$HOME\n--help\n`,
         stderr: "kaka fail: sh failed with exit code 42\n",
       });
+    });
+
+    it("is renamed by weka up in the same container", () => {
+      const file = join(worktree, "weka.json");
+      const text = readText(file).replace('"kaka":', '"kuku":');
+      writeText(file, text);
+      const up = weka("up");
+      assert.match(up.stdout, /already running/, up.stderr);
+      assert.doesNotMatch(up.stderr, /warning:/);
+      assert.equal(weka("exec", "--", "kuku", "info").status, 0);
+      const old = weka("exec", "--", "sh", "-c", "command -v kaka");
+      assert.deepEqual([old.status === 0, old.stdout], [false, ""]);
     });
   },
 );

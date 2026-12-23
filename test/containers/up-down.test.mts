@@ -760,7 +760,7 @@ describe(
       // On Windows, the dev container CLI inspects every dev container on the
       // machine, and fails if one is removed meanwhile. These two would remove
       // theirs at about the same time, so there they take turns. With Podman they
-      // do too, because weka removes the images that it replaces.
+      // do too, because weka up removes images too.
       if (process.platform === "win32" || isPodman()) {
         await check(single);
         await check(compose);

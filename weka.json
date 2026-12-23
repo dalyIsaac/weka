@@ -1,6 +1,6 @@
 {
   "$schema": "./.weka/schema.json",
-  "minimumVersion": "0.1.2",
+  "minimumVersion": "0.3.0",
   "devcontainer": {
     // Compose, so that `weka rm` deletes the volumes too.
     "dockerComposeFile": "compose.yml",

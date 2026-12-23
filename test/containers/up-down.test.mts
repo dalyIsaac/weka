@@ -359,7 +359,16 @@ function fixture(t: TestContext, options: FixtureOptions) {
       // oxlint-disable-next-line no-await-in-loop
       answer = await read();
     }
-    assert.equal(answer, token, `localhost:${port} reaches the container`);
+    if (answer === token) return;
+    // Tells a server that didn't start from a port that isn't forwarded.
+    const client = `use IO::Socket::INET; my $s = IO::Socket::INET->new(PeerAddr => "127.0.0.1:${PORT}", Timeout => 5) or die $@; print <$s>`;
+    const own = exec("docker", ["exec", id, "perl", "-e", client]);
+    const published = exec("docker", ["port", id]);
+    assert.fail(
+      `localhost:${port} answered '${answer}', not '${token}'. ` +
+        `Inside the container: '${own.stdout}${own.stderr}'. ` +
+        `docker port: '${published.stdout}${published.stderr}'`,
+    );
   };
 
   return {

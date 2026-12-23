@@ -127,6 +127,22 @@ describe("harnesses", () => {
     assert.equal(fx.weka(["__complete", "claude", ""]).stdout, "feat/one\n");
   });
 
+  it("are in what weka new says to run next, by the new worktree's weka.json", () => {
+    const fx = fixture({ opencode: ["opencode"], aider: ["aider"] });
+    execFileSync("git", ["commit", "-qam", "Add harnesses"], {
+      cwd: fx.worktree,
+      env: isolatedGitEnv(),
+    });
+    writeText(join(fx.primary, "weka.json"), config({ other: ["other"] }));
+    const made = fx.weka(["new", "two", "--from", "feat/one"], {}, fx.primary);
+    assert.equal(made.status, 0, made.stderr);
+    assert.match(
+      made.stdout,
+      /weka code two .*\n {2}weka aider two +Run aider in it\n {2}weka claude two +Run claude in it\n {2}weka opencode two +Run opencode in it\n {2}weka down two /,
+    );
+    assert.doesNotMatch(made.stdout, /other/);
+  });
+
   it("with a command's name make every command that reads weka.json fail", () => {
     const fx = fixture({ rm: ["tool"] });
     for (const args of [["ls"], ["up"], ["claude"], ["rm", "x"], ["other"]]) {

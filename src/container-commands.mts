@@ -74,14 +74,11 @@ import {
   harnessVolume,
   hasProgram,
   hasSavedLogin,
+  isSignedIn,
   setUpHarnesses,
   type SetUp,
 } from "./harness-files.mts";
-import {
-  claudeIsSignedIn,
-  harnessEnv,
-  resolveHarnesses,
-} from "./harnesses.mts";
+import { harnessEnv, resolveHarnesses } from "./harnesses.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, reservePorts, type WorktreeKey } from "./ports.mts";
 import {
@@ -910,7 +907,7 @@ export async function up(
   setUpContainer(target, title, colour, installClisScript(clis, folder), warn);
   prepareHarnesses(result.stdout, {
     harnesses,
-    signedIn: claudeIsSignedIn(harnesses, devcontainer, declared, env),
+    signedIn: isSignedIn(harnesses, devcontainer, declared, env),
     cwd: worktree,
     warn,
   });

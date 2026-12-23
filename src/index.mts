@@ -18,9 +18,12 @@ import { CD_COMMAND } from "./folder-commands.mts";
 import { SIGNER_COMMAND, runSigner } from "./signer.mts";
 import { getVersion } from "./version.mts";
 
+/** @public */
 export type { RunResult } from "./commands.mts";
+/** @public */
 export { getVersion } from "./version.mts";
 
+/** @public */
 export interface RunOptions {
   /** The directory commands run in. Defaults to the current directory. */
   cwd?: string;
@@ -76,6 +79,7 @@ function contextFor(options: RunOptions, shellFunction: boolean): Context {
   };
 }
 
+/** @public */
 export async function run(
   args: readonly string[],
   options: RunOptions = {},

@@ -4,8 +4,9 @@ import { describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { assignSlugs, resolveName, slugify } from "../src/names.mts";
+import { resolveName, slugify } from "../src/names.mts";
 import { unsafeName } from "./support/generators.mts";
+import { pickSlugs } from "./support/slugs.mts";
 
 const MAX_LENGTH = 60;
 const SLUG_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -50,19 +51,12 @@ describe("slugify over unsafe names", () => {
   });
 });
 
-/** The entries of a mapping, sorted by name, so two mappings can be compared. */
-function sorted(mapping: Map<string, string>): [string, string][] {
-  return [...mapping.entries()].toSorted(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-}
-
-describe("assignSlugs over unsafe names", () => {
-  it("gives one distinct slug per distinct name, distinct ignoring case", () => {
+describe("pickSlug over unsafe names", () => {
+  it("gives each name a safe slug of its own, ignoring case", () => {
     hegel.test(
       (tc) => {
         const names = tc.draw(gs.arrays(unsafeName(), { maxSize: 8 }));
-        const mapping = assignSlugs(names);
+        const mapping = pickSlugs(names);
         const distinct = new Set(names);
         const label = JSON.stringify(names);
         assert.equal(mapping.size, distinct.size, label);
@@ -72,38 +66,23 @@ describe("assignSlugs over unsafe names", () => {
             `${label} missing ${JSON.stringify(name)}`,
           );
         }
+        for (const slug of mapping.values()) {
+          assert.equal(slugify(slug), slug, `${label} -> ${slug}`);
+        }
         const lowered = [...mapping.values()].map((slug) => slug.toLowerCase());
         assert.equal(new Set(lowered).size, lowered.length, label);
       },
       { testCases: 200 },
     );
   });
-
-  it("gives the same mapping for reversed and shuffled input", () => {
-    hegel.test(
-      (tc) => {
-        const names = tc.draw(gs.arrays(unsafeName(), { maxSize: 8 }));
-        const shuffled = tc.draw(gs.permutations(names));
-        const expected = sorted(assignSlugs(names));
-        const label = JSON.stringify(names);
-        assert.deepEqual(
-          sorted(assignSlugs(names.toReversed())),
-          expected,
-          label,
-        );
-        assert.deepEqual(sorted(assignSlugs(shuffled)), expected, label);
-      },
-      { testCases: 200 },
-    );
-  });
 });
 
-describe("resolveName over assigned slugs", () => {
+describe("resolveName over picked slugs", () => {
   it("resolves every entry by its name, and by its slug unless another entry's name is that slug", () => {
     hegel.test(
       (tc) => {
         const names = tc.draw(gs.arrays(unsafeName(), { maxSize: 8 }));
-        const entries = [...assignSlugs(names)].map(([name, slug]) => ({
+        const entries = [...pickSlugs(names)].map(([name, slug]) => ({
           name,
           slug,
         }));

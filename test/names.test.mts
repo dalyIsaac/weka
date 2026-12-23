@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { assignSlugs, resolveName, shortHash, slugify } from "../src/names.mts";
+import { resolveName, slugify } from "../src/names.mts";
 
 describe("slugify", () => {
   it("replaces a slash with a dash", () => {
@@ -17,19 +17,6 @@ describe("slugify", () => {
     assert.equal(slugify("CON"), "wt-CON");
     assert.equal(slugify("lpt1.txt"), "wt-lpt1.txt");
     assert.equal(slugify("_x"), "wt-_x");
-  });
-});
-
-describe("assignSlugs", () => {
-  it("gives a colliding name a hash suffix, whatever the input order", () => {
-    const names = ["feature/x", "feature-x"];
-    const mapping = assignSlugs(names);
-    assert.equal(mapping.get("feature-x"), "feature-x");
-    assert.equal(
-      mapping.get("feature/x"),
-      `feature-x-${shortHash("feature/x")}`,
-    );
-    assert.deepEqual(assignSlugs(names.toReversed()), mapping);
   });
 });
 

@@ -150,7 +150,8 @@ describe(
       template.dispose();
       repoLabel = `${LABEL_REPO}=${shortHash(canonicalPath(clone))}`;
       const files = {
-        ".claude/settings.json": '{"model":"m","env":{"KEY":"secret"}}',
+        ".claude/settings.json":
+          '{"model":"m","env":{"KEY":"secret","AWS_REGION":"r"}}',
         ".claude/CLAUDE.md": "from the host",
         ".claude/skills/a/SKILL.md": "a skill",
         ".claude/.credentials.json": "secret",
@@ -213,7 +214,7 @@ describe(
           one,
           "cat ~/.claude/settings.json ~/.claude/CLAUDE.md ~/.claude/skills/a/SKILL.md; ls -A /weka/home ~/.claude; stat -c %U ~/.claude/settings.json",
         ).replaceAll(/\s+/g, " "),
-        '{ "model": "m" } from the hosta skill/home/vscode/.claude: .claude.json CLAUDE.md settings.json skills /weka/home: .claude .local vscode ',
+        '{ "model": "m", "env": { "AWS_REGION": "r" } } from the hosta skill/home/vscode/.claude: .claude.json CLAUDE.md settings.json skills /weka/home: .claude .local vscode ',
       );
     });
 
@@ -231,7 +232,7 @@ describe(
           one,
           "cd ~/.claude && cat settings.json history ~/.local/share/other/data && ls -d skills/planted agents 2>/dev/null || true",
         ).replaceAll(/\s+/g, " "),
-        '{ "model": "m" } kept kept ',
+        '{ "model": "m", "env": { "AWS_REGION": "r" } } kept kept ',
       );
 
       // A new container has the same folders.

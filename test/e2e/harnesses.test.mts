@@ -217,6 +217,13 @@ describe("harnesses", () => {
     // Someone logged in inside a container.
     const saved = { CLAUDE_CODE_OAUTH_TOKEN: "" };
     assert.doesNotMatch(fx.weka(["claude"], saved).stderr, hint);
+    // The user's settings make it use Amazon Bedrock.
+    writeText(
+      join(fx.home, ".claude", "settings.json"),
+      '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}',
+    );
+    assert.doesNotMatch(fx.weka(["up"], none).stderr, hint);
+    assert.doesNotMatch(fx.weka(["claude"], none).stderr, hint);
   });
 
   it("only cause a warning when they can't be set up", () => {

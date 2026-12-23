@@ -24,8 +24,10 @@ import {
 import { LABEL_REPO } from "./devcontainer-config.mts";
 import { exec } from "./exec.mts";
 import {
+  CLAUDE_SETTINGS,
   CLAUDE_STATE,
   PERSIST_DIR,
+  claudeIsSignedIn,
   type CopyEntry,
   type Harness,
 } from "./harnesses.mts";
@@ -99,6 +101,14 @@ function parseObject(text: string): Json | undefined {
     : undefined;
 }
 
+/** The variables of a settings file's `env` whose names match `keep`. */
+function keptEnv(host: Json, keep: RegExp): Json {
+  const env = Object.fromEntries(
+    Object.entries(Object(host["env"])).filter(([name]) => keep.test(name)),
+  );
+  return Object.keys(env).length > 0 ? { env } : {};
+}
+
 /**
  * The container's new JSON file: the keys that `entry` picks from the host's
  * file, with `only` on top of what else the container's file has.
@@ -112,7 +122,39 @@ export function mergeJson(entry: CopyEntry, host: Json, container: Json): Json {
     only === undefined
       ? []
       : Object.entries(container).filter(([key]) => !only.includes(key));
-  return Object.fromEntries([...kept, ...picked]);
+  return {
+    ...Object.fromEntries([...kept, ...picked]),
+    ...(entry.keepEnv === undefined ? {} : keptEnv(host, entry.keepEnv)),
+  };
+}
+
+/** Whether the Claude Code settings that weka copies turn Amazon Bedrock on. */
+function settingsUseBedrock(
+  harnesses: ReadonlyMap<string, Harness>,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const entry = harnesses
+    .get("claude")
+    ?.copy.find(({ to }) => to === CLAUDE_SETTINGS);
+  if (entry === undefined) return false;
+  try {
+    const host = parseObject(readFileSync(hostPath(entry.from, env), "utf8"));
+    const copied = Object(mergeJson(entry, host ?? {}, {})["env"]);
+    return ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE"].some((name) =>
+      /^(1|true|yes|on)$/i.test(String(copied[name])),
+    );
+  } catch {
+    // Missing or unreadable. Copying it warns if there is a problem.
+    return false;
+  }
+}
+
+/** Whether the container's environment or the copied settings sign Claude Code in. */
+export function isSignedIn(
+  ...args: Parameters<typeof claudeIsSignedIn>
+): boolean {
+  const [harnesses, , , env] = args;
+  return claudeIsSignedIn(...args) || settingsUseBedrock(harnesses, env);
 }
 
 const REFERENCE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/;

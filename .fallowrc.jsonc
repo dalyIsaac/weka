@@ -9,7 +9,8 @@
     // test/shells/completion.test.mts runs it in a container, which has tmux.
     "test/shells/driver.mjs",
   ],
-  "ignoreBinaries": ["tmux"],
+  // script comes with Linux. test/support/terminal.mts runs it.
+  "ignoreBinaries": ["tmux", "script"],
   "ignoreExports": [
     // Used by weka shell, exec and code (#29). Remove these when they land.
     { "file": "src/container.mts", "exports": ["findContainers"] },

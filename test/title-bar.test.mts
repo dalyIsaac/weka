@@ -37,10 +37,18 @@ const has = (command: string): boolean =>
 /** Would leave a file behind if a shell ran any of it. */
 const ODD = "$(touch pwned)`touch pwned`'\"; touch pwned; \\ %s é";
 
+/**
+ * In weka's own dev container, /etc has the title of the worktree. The shells
+ * read that first, so this says that it was shown. The startup files from
+ * makeRoot then clear it.
+ */
+const OWN_TITLE = "own";
+
 const env = (home: string, more: Record<string, string> = {}) => ({
   PATH: process.env["PATH"],
   HOME: home,
   TERM: "xterm",
+  WEKA_TITLE_SHOWN: OWN_TITLE,
   ...more,
 });
 
@@ -61,7 +69,11 @@ function makeRoot(root: string): string {
     [".zshrc", "etc/zsh/zshrc"],
     [".config/fish/conf.d/a.fish", "etc/fish/conf.d/weka.fish"],
   ] as const) {
-    writeFileSync(join(root, "home", file), `. ${join(root, source)}\n`);
+    const clear = file.endsWith(".fish")
+      ? `if test "$WEKA_TITLE_SHOWN" = ${OWN_TITLE}; set -e WEKA_TITLE_SHOWN; end`
+      : `if [ "\${WEKA_TITLE_SHOWN:-}" = ${OWN_TITLE} ]; then unset WEKA_TITLE_SHOWN; fi`;
+    const read = `. ${join(root, source)}`;
+    writeFileSync(join(root, "home", file), `${clear}\n${read}\n`);
   }
   return root;
 }

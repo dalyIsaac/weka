@@ -77,6 +77,11 @@ export function checkPrerequisites(
   return problems;
 }
 
+/** Runs `docker info`. Podman makes it wait while it builds an image or creates a container. */
+const engineRunner: Runner = (command, args) => ({
+  ok: exec(command, args, { timeoutMs: 60_000 }).ok,
+});
+
 /**
  * Checks that the container engine answers, by running `docker info`.
  * Podman's docker-compatible command works here too. Returns a problem line, or undefined when it works.
@@ -84,7 +89,7 @@ export function checkPrerequisites(
 export function checkContainerEngine(
   options: { run?: Runner } = {},
 ): string | undefined {
-  const run = options.run ?? defaultRunner;
+  const run = options.run ?? engineRunner;
   if (run("docker", ["info"]).ok) {
     return undefined;
   }

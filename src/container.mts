@@ -32,8 +32,6 @@ export interface ComposeResource {
   name: string;
 }
 
-const psLineSchema = z.object({ ID: z.string() });
-
 const containersSchema = z.array(
   z.object({
     Id: z.string(),
@@ -49,13 +47,26 @@ const containersSchema = z.array(
 );
 
 /** `docker volume inspect` and `docker network inspect`. Volumes have no Id. */
-const resourcesSchema = z.array(
-  z.object({
-    Id: z.string().optional(),
-    Name: z.string(),
-    Labels: z.record(z.string(), z.string()).nullish(),
-  }),
-);
+const resourceSchema = z.object({
+  Id: z.string().optional(),
+  Name: z.string(),
+  Labels: z.record(z.string(), z.string()).nullish(),
+});
+
+/** Podman's networks have the same keys in lower case. */
+const podmanNetworkSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    labels: z.record(z.string(), z.string()).nullish(),
+  })
+  .transform(({ id, name, labels }) => ({
+    Id: id,
+    Name: name,
+    Labels: labels,
+  }));
+
+const resourcesSchema = z.array(z.union([resourceSchema, podmanNetworkSchema]));
 
 const imagesSchema = z.array(
   z.object({
@@ -82,6 +93,7 @@ const composeModelSchema = z.object({
         image: z.string().optional(),
         build: buildSchema.optional(),
         ports: z.array(z.unknown()).nullish(),
+        userns_mode: z.string().optional(),
       }),
     )
     .default({}),
@@ -108,6 +120,10 @@ function docker(
   return succeeded(exec("docker", args, { cwd, ...options }), what).stdout;
 }
 
+function outputLines(text: string): string[] {
+  return text.split(/\r?\n/).filter((line) => line.trim() !== "");
+}
+
 /**
  * The environment for `docker compose` and the dev container CLI. A
  * COMPOSE_PROJECT_NAME from the shell or a `.env` file beats the override's
@@ -130,15 +146,10 @@ function containersWithLabels(
   options: Pick<ExecOptions, "timeoutMs"> = {},
 ): Container[] {
   const filters = labels.flatMap((label) => ["--filter", `label=${label}`]);
-  const ids = docker(
-    cwd,
-    ["ps", "-a", ...filters, "--format", "{{json .}}"],
-    "docker ps",
-    options,
-  )
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== "")
-    .map((line) => psLineSchema.parse(JSON.parse(line)).ID);
+  // Not JSON, whose keys differ between Docker and Podman.
+  const ids = outputLines(
+    docker(cwd, ["ps", "-a", "-q", ...filters], "docker ps", options),
+  );
   if (ids.length === 0) return [];
   // ps joins labels with commas, so only inspect gives their exact values.
   const inspected = containersSchema.parse(
@@ -243,10 +254,6 @@ export function removeContainers(
   docker(cwd, ["rm", ...flags, ...ids], "docker rm");
 }
 
-function outputLines(text: string): string[] {
-  return text.split(/\r?\n/).filter((line) => line.trim() !== "");
-}
-
 /**
  * The volumes or networks that belong to the Compose project alone. One with a
  * `name` of its own in the Compose file can be shared with other projects, and
@@ -341,8 +348,9 @@ export function worktreeImages(
     .filter((ref) => ref.endsWith(":latest"))
     .map((ref) => ref.slice(0, -":latest".length))
     .filter((ref) => {
-      // Podman puts this before the name of an image that was built locally.
-      const name = ref.replace(/^localhost\//, "");
+      // Podman puts one of these before the name of an image that was built
+      // locally: the second when Compose built it, with Podman's defaults.
+      const name = ref.replace(/^(?:localhost|docker\.io\/library)\//, "");
       return (
         name === project ||
         name.startsWith(`${project}-`) ||
@@ -370,6 +378,92 @@ export function imageContents(refs: readonly string[], cwd: string): string[] {
   return images.map((image) =>
     JSON.stringify([image.RootFS.Layers ?? [], image.Config]),
   );
+}
+
+/**
+ * Makes BuildKit set every time in a new layer to 1970. A layer holds the
+ * modified times of the folders that its step wrote to, so without this, a step
+ * that runs again with the same input makes a layer with another digest. That
+ * happens whenever the build cache is lost.
+ *
+ * Docker unpacks an image unless told not to, and older versions of BuildKit
+ * refuse to do both. The image is only inspected, so it needn't be unpacked.
+ */
+export const FIXED_TIMES_OUTPUT =
+  "type=docker,unpack=false,rewrite-timestamp=true";
+
+/** `env` with the time that FIXED_TIMES_OUTPUT sets. Buildx passes it on to the build. */
+export function fixedTimesEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...env, SOURCE_DATE_EPOCH: "0" };
+}
+
+/** Whether the engine can build with FIXED_TIMES_OUTPUT: Docker with Buildx and the containerd image store. */
+export function supportsFixedTimes(cwd: string): boolean {
+  const info = exec("docker", ["info", "--format", "{{json .DriverStatus}}"], {
+    cwd,
+  });
+  if (!info.ok || !info.stdout.includes("io.containerd.snapshotter")) {
+    return false;
+  }
+  // Podman answers this too, with a version of its own.
+  const buildx = exec("docker", ["buildx", "version"], { cwd });
+  return buildx.ok && buildx.stdout.startsWith("github.com/docker/buildx");
+}
+
+/** What `docker compose build --print` prints: a Buildx bake file. */
+const bakeSchema = z.looseObject({
+  target: z.record(z.string(), z.looseObject({})),
+});
+
+/**
+ * What identifies the content of the images that a Compose project builds.
+ * Compose has no option for fixed times, and its own images must stay as they
+ * are, or it would recreate the services that use them. So this builds copies
+ * from the cache, and removes them again. Returns undefined when it can't, such
+ * as with a Compose that has no `--print`.
+ */
+export function composeBuildContents(
+  files: readonly string[],
+  project: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): string[] | undefined {
+  const options = { cwd, env: fixedTimesEnv(env) };
+  const printed = exec(
+    "docker",
+    [...composeArgs(files), "build", "--print"],
+    options,
+  );
+  if (!printed.ok) return undefined;
+  const bake = bakeSchema.parse(JSON.parse(printed.stdout));
+  const refs: string[] = [];
+  // Numbered, since a service's name may not be valid in an image's.
+  for (const [i, name] of Object.keys(bake.target).toSorted().entries()) {
+    // worktreeImages finds these by the project's name.
+    const ref = `${project}-weka-${i}`;
+    refs.push(ref);
+    Object.assign(bake.target[name]!, {
+      tags: [ref],
+      output: [FIXED_TIMES_OUTPUT],
+    });
+  }
+  // Bake asks before it uses folders outside the current one, or SSH keys.
+  // `docker compose build` has already used them.
+  const allow = ["--allow", "fs=*", "--allow", "ssh"];
+  const built = exec("docker", ["buildx", "bake", "-f", "-", ...allow], {
+    ...options,
+    input: JSON.stringify(bake),
+  });
+  if (!built.ok) return undefined;
+  const contents = imageContents(refs, cwd);
+  // If this fails, `weka rm` still removes them.
+  exec("docker", ["image", "rm", ...refs], { cwd });
+  return contents;
+}
+
+/** Whether `docker` runs Podman. */
+export function isPodman(cwd: string): boolean {
+  return /podman/i.test(exec("docker", ["--version"], { cwd }).stdout);
 }
 
 /** `compose` followed by a `-f` for each file. */

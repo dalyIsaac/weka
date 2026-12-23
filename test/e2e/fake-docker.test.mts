@@ -300,7 +300,7 @@ describe("fake docker and devcontainer", () => {
     }
   });
 
-  it("prints JSON for docker ps and inspect", () => {
+  it("prints ids for docker ps -q, and JSON for inspect", () => {
     const fake = makeFakeDocker();
     const ws = workspace(
       '{"image": "base", "runArgs": ["--name", "weka-test-json", "--label", "a=1", "--label", "b=2"]}',
@@ -316,20 +316,13 @@ describe("fake docker and devcontainer", () => {
       const ps = run(fake, "docker", [
         "ps",
         "-a",
+        "-q",
         "--filter",
         "label=a=1",
         "--filter",
         "label=b=2",
-        "--format",
-        "{{json .}}",
       ]);
-      assert.deepEqual(JSON.parse(ps.stdout), {
-        ID: id,
-        Image: "base",
-        Labels: `a=1,b=2,devcontainer.local_folder=${resolve(ws)}`,
-        Names: "weka-test-json",
-        State: "exited",
-      });
+      assert.equal(ps.stdout.trim(), id);
 
       const expected = [
         {

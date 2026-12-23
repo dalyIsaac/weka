@@ -17,11 +17,6 @@
   ],
   // script comes with Linux. test/support/terminal.mts runs it.
   "ignoreBinaries": ["tmux", "script"],
-  "ignoreExports": [
-    // Used by weka shell, exec and code (#29). Remove these when they land.
-    { "file": "src/container.mts", "exports": ["findContainers"] },
-    { "file": "src/prerequisites.mts", "exports": ["defaultRunner"] },
-  ],
   "rules": {
     // It needs measured coverage. Without it, fallow guesses from imports, and
     // most tests run the CLI as a separate process, so the guesses are wrong.
@@ -32,8 +27,7 @@
     "failOnStaleThresholdOverride": "stale",
     // Functions that were over the limits (20 cyclomatic, 15 cognitive) when
     // fallow was added. Each ceiling is the function's current value, so it
-    // can't get worse. The ones that name #42 came with the dev container
-    // commands. Lower or remove an entry when you simplify its function.
+    // can't get worse. Lower or remove an entry when you simplify its function.
     "thresholdOverrides": [
       {
         "files": ["src/container-commands.mts"],
@@ -57,27 +51,6 @@
         "reason": "Over the limit when fallow was added",
       },
       {
-        "files": ["src/worktree-commands.mts"],
-        "functions": ["pruneWorktrees"],
-        "maxCyclomatic": 26,
-        "maxCognitive": 45,
-        "reason": "To be simplified in #42",
-      },
-      {
-        "files": ["src/worktree-commands.mts"],
-        "functions": ["removeWorktreeCommand"],
-        "maxCyclomatic": 23,
-        "maxCognitive": 26,
-        "reason": "To be simplified in #42",
-      },
-      {
-        "files": ["test/support/fake-docker-cli.mjs"],
-        "functions": ["docker"],
-        "maxCyclomatic": 29,
-        "maxCognitive": 35,
-        "reason": "To be simplified in #42",
-      },
-      {
         "files": ["src/dockerfile.mts"],
         "functions": ["baseImages"],
         "maxCognitive": 40,
@@ -92,7 +65,7 @@
       {
         "files": ["src/devcontainer-config.mts"],
         "functions": ["generateDevcontainer"],
-        "maxCognitive": 22,
+        "maxCognitive": 21,
         "reason": "Over the limit when fallow was added",
       },
       {
@@ -120,41 +93,10 @@
         "reason": "Over the limit when fallow was added",
       },
       {
-        "files": ["test/support/fake-docker-cli.mjs"],
-        "functions": ["composeUp"],
-        "maxCognitive": 21,
-        "reason": "To be simplified in #42",
-      },
-      {
         "files": ["src/confirm.mts"],
         "functions": ["readLine"],
         "maxCognitive": 17,
         "reason": "Over the limit when fallow was added",
-      },
-      {
-        "files": ["src/command-line.mts"],
-        "functions": ["parseArguments"],
-        "maxCyclomatic": 21,
-        "maxCognitive": 34,
-        "reason": "To be simplified in #42",
-      },
-      {
-        "files": ["src/teardown.mts"],
-        "functions": ["lookUp"],
-        "maxCognitive": 18,
-        "reason": "To be simplified in #42",
-      },
-      {
-        "files": ["test/support/fake-docker-cli.mjs"],
-        "functions": ["resource"],
-        "maxCognitive": 18,
-        "reason": "To be simplified in #42",
-      },
-      {
-        "files": ["src/completion.mts"],
-        "functions": ["complete"],
-        "maxCognitive": 17,
-        "reason": "To be simplified in #42",
       },
     ],
   },

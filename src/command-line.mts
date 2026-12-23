@@ -75,6 +75,51 @@ export function optionsHelp(command: Syntax): string {
   ])}`;
 }
 
+/** The option that `arg` gives a value to, with the value when it has one, as in `--from=x`. */
+function valueOption(
+  command: Syntax,
+  arg: string,
+): { name: string; value: string | undefined } | undefined {
+  const [name = "", ...parts] = arg.split("=");
+  if (!Object.hasOwn(command.valueFlags ?? {}, name)) return undefined;
+  return { name, value: parts.length === 0 ? undefined : parts.join("=") };
+}
+
+/** Reads the arguments before `--`, or says what is wrong with them. */
+function readOwn(
+  command: Syntax,
+  args: readonly string[],
+): Required<Omit<ParsedArguments, "rest">> | string {
+  const positionals: string[] = [];
+  const flags: string[] = [];
+  const values: Record<string, string> = {};
+  const left = args.values();
+  for (const arg of left) {
+    const option = valueOption(command, arg);
+    if (Object.hasOwn(command.flags, arg)) {
+      flags.push(arg);
+    } else if (option !== undefined) {
+      const { name } = option;
+      const value = option.value ?? nextValue(left);
+      if (value === "") {
+        return `${name} needs a value: ${name} ${command.valueFlags?.[name]?.value}`;
+      }
+      values[name] = value;
+    } else if (arg.startsWith("-") && arg !== "-") {
+      return `unknown option '${arg}'`;
+    } else {
+      positionals.push(arg);
+    }
+  }
+  return { positionals, flags, values };
+}
+
+/** Takes the value of an option from `left`. Empty when another option, or nothing, comes next. */
+function nextValue(left: Iterator<string, undefined>): string {
+  const value = left.next().value ?? "";
+  return value.startsWith("-") ? "" : value;
+}
+
 /**
  * Reads a command's arguments, or says what is wrong with them. `hint` is added
  * to the message when the `--` is missing.
@@ -84,53 +129,21 @@ export function parseArguments(
   args: readonly string[],
   hint = "",
 ): ParsedArguments | string {
-  if (command.passthrough === true && !args.includes("--")) {
+  const end = args.indexOf("--");
+  if (command.passthrough === true && end === -1) {
     return `missing command; pass it after \`--\`${hint}`;
   }
-  const positionals: string[] = [];
-  const flags: string[] = [];
-  const values: Record<string, string> = {};
-  let rest: string[] = [];
-  /** The option whose value comes next. */
-  let pending: string | undefined;
-  const missing = (flag: string): string =>
-    `${flag} needs a value: ${flag} ${command.valueFlags?.[flag]?.value}`;
-  for (const [i, arg] of args.entries()) {
-    if (pending !== undefined) {
-      if (arg === "" || arg.startsWith("-")) return missing(pending);
-      values[pending] = arg;
-      pending = undefined;
-      continue;
-    }
-    if (arg === "--") {
-      if (command.passthrough === false) return `unexpected argument '--'`;
-      rest = args.slice(i + 1);
-      break;
-    }
-    if (Object.hasOwn(command.flags, arg)) {
-      flags.push(arg);
-      continue;
-    }
-    const [name = "", ...parts] = arg.split("=");
-    if (Object.hasOwn(command.valueFlags ?? {}, name)) {
-      if (parts.length === 0) {
-        pending = name;
-        continue;
-      }
-      const value = parts.join("=");
-      if (value === "") return missing(name);
-      values[name] = value;
-      continue;
-    }
-    if (arg.startsWith("-") && arg !== "-") return `unknown option '${arg}'`;
-    positionals.push(arg);
+  const own = readOwn(command, end === -1 ? args : args.slice(0, end));
+  if (typeof own === "string") return own;
+  if (command.passthrough === false && end !== -1) {
+    return `unexpected argument '--'`;
   }
-  if (pending !== undefined) return missing(pending);
-  if (positionals.length > command.maxPositionals) {
-    return `unexpected argument '${positionals[command.maxPositionals]}'`;
+  if (own.positionals.length > command.maxPositionals) {
+    return `unexpected argument '${own.positionals[command.maxPositionals]}'`;
   }
+  const rest = end === -1 ? [] : args.slice(end + 1);
   if (command.passthrough === true && rest.length === 0) {
     return "missing command; pass it after `--`";
   }
-  return { positionals, flags, values, rest };
+  return { ...own, rest };
 }

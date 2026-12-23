@@ -123,6 +123,19 @@ function valueCandidates(
   return value.includes("branch") ? names.startPoints().filter(isUsable) : [];
 }
 
+/** The command's options that aren't `given` yet. */
+function optionCandidates(
+  command: Completable,
+  given: readonly string[],
+): string[] {
+  const own = Object.keys({ ...command.flags, ...command.valueFlags });
+  const help = HELP_OPTIONS.some((o) => given.includes(o));
+  return [
+    ...own.filter((o) => !given.includes(o)),
+    ...(help ? [] : HELP_OPTIONS),
+  ];
+}
+
 /**
  * What can replace the last of `words`, the word being typed. `words` are those
  * after `weka`, up to the cursor.
@@ -164,12 +177,7 @@ export function complete(
     return matching(values.map((value) => `${option}=${value}`));
   }
   if (prefix.startsWith("-")) {
-    const own = Object.keys({ ...command.flags, ...command.valueFlags });
-    const help = HELP_OPTIONS.some((o) => given.options.includes(o));
-    return matching([
-      ...own.filter((o) => !given.options.includes(o)),
-      ...(help ? [] : HELP_OPTIONS),
-    ]);
+    return matching(optionCandidates(command, given.options));
   }
   if (given.positionals >= command.maxPositionals) return [];
   return matching(

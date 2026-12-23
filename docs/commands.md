@@ -4,6 +4,7 @@ Run `weka --help` to list the commands, or `weka <command> --help` for one comma
 
 `<branch or name>` is a worktree's branch or folder name.
 `up`, `down`, `shell`, `exec`, `code` and the harnesses default to the current worktree.
+`cd` and `path` default to the primary clone.
 Otherwise, Weka [asks for it](#prompts) when you leave it out.
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.
@@ -21,6 +22,8 @@ weka
 │   │   └── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
 │   │
 │   ├── ls                                  List worktrees, with their dev containers and ports (alias list)
+│   ├── cd [<branch or name>]               Change to a worktree's folder (needs a shell function)
+│   ├── path [<branch or name>]             Print a worktree's folder
 │   ├── rm <branch or name>                 Remove a worktree and its dev container (alias remove)
 │   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes, or when its container can't be removed
 │   │   ├── --yes                           Ask nothing: remove the worktree with its containers, volumes and images, and keep the branch
@@ -48,7 +51,7 @@ weka
 │   └── claude [<branch or name>] [-- <args>]  Run Claude Code, or another harness by its name, starting the container if needed
 │
 │
-├── completion <shell>                      Print a script that adds tab completion to bash, zsh, fish or PowerShell
+├── completion <shell>                      Print a script that adds tab completion and `weka cd` to bash, zsh, fish or PowerShell
 └── about [--laser]                         Print the weka logo, version and install location
 ```
 
@@ -95,6 +98,28 @@ Other commands accept either name, and `weka ls` lists the worktree under its fo
 
 If the dev container can't start, the worktree is kept.
 Fix the problem, then run [`weka up`](#weka-up-branch-or-name).
+
+## `weka cd [<branch or name>]`
+
+`weka cd` changes to the worktree's folder.
+Without a name, it goes to the primary clone.
+
+A program can't change the folder of the shell that started it, so `weka cd` needs a shell function.
+The script that [`weka completion`](#weka-completion-shell) prints has it, for bash, zsh, fish and PowerShell.
+[`weka setup`](#your-shell) can add it to your shell.
+Without the function, `weka cd` fails and says how to load it.
+
+`weka cd` and `weka path` also work when `weka.json` is missing or invalid.
+
+## `weka path [<branch or name>]`
+
+`weka path` prints the worktree's folder and nothing else.
+Without a name, it prints the primary clone's.
+It needs no shell function:
+
+```sh
+cd "$(weka path try-a)"
+```
 
 ## `weka rm <branch or name>`
 
@@ -317,17 +342,17 @@ It needs `git`, Node.js 22.18.0 or later, and Docker or [Podman](#podman).
 
 ### Your shell
 
-In a terminal, `weka setup` offers to add [tab completion](#weka-completion-shell) to your shell:
+In a terminal, `weka setup` offers to add [tab completion](#weka-completion-shell) and [`weka cd`](#weka-cd-branch-or-name) to your shell:
 
 | Shell                                         | What it changes                                                                                         |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | bash                                          | A block in `~/.bashrc`, or on macOS in the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` |
 | zsh                                           | A block in `.zshrc`, which also runs `compinit` when nothing before it has                              |
-| fish                                          | The file `completions/weka.fish` in fish's config folder                                                |
+| fish                                          | The file `conf.d/weka-completion.fish` in fish's config folder                                          |
 | PowerShell and Windows PowerShell, on Windows | A block in the profile of each                                                                          |
 
 On macOS and Linux, it sets up your login shell, which `$SHELL` names.
-It skips bash and zsh when your startup file already has the line from [below](#weka-completion-shell).
+It does nothing when your startup file already has the line from [below](#weka-completion-shell).
 
 In PowerShell, the block also makes `weka exec -- <command>` work without quotes.
 
@@ -367,11 +392,13 @@ Known limits:
 
 ## `weka completion <shell>`
 
-`weka completion <shell>` prints a script that adds tab completion to a shell.
+`weka completion <shell>` prints a script that adds tab completion and [`weka cd`](#weka-cd-branch-or-name) to a shell.
 `<shell>` is `bash`, `zsh`, `fish` or `powershell`.
 [`weka setup`](#your-shell) can install it for you.
 To do it yourself, follow the steps below, which are also at the start of the script.
 It asks weka for the candidates each time you press Tab, so new commands and options are completed without installing it again.
+
+To do both, the script defines a function named `weka`, which passes every other command on to the program.
 
 Tab completes:
 
@@ -379,7 +406,7 @@ Tab completes:
 - worktree names, for commands that take a `<branch or name>`;
 - branches that don't have a worktree yet, local or on `origin`, for `weka new`;
 - every branch, local or on `origin`, for `weka new --from`;
-- file names, where weka has nothing to offer, such as after `--` in `weka exec`.
+- file names, where weka has nothing to offer, such as after `--` in `weka exec`, but never for `weka cd` and `weka path`.
 
 A folder name is completed only when no branch matches what you typed.
 Completion only reads the repository.
@@ -407,11 +434,14 @@ eval "$(weka completion zsh)"
 
 ### fish
 
-Run this once:
+Add this line to `~/.config/fish/config.fish`:
 
 ```sh
-weka completion fish > ~/.config/fish/completions/weka.fish
+weka completion fish | source
 ```
+
+Don't save it in `~/.config/fish/completions` instead.
+fish only loads that folder at the first completion, so `weka cd` wouldn't work before that.
 
 ### PowerShell
 

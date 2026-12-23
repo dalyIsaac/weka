@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 
-import { COMPLETE_COMMAND, completeOutput } from "./completion.mts";
+import {
+  COMPLETE_COMMAND,
+  completeOutput,
+  wordsFromShell,
+} from "./completion.mts";
 import {
   COMMANDS,
   findCommand,
@@ -8,9 +12,11 @@ import {
   rootHelp,
   runCommand,
   type Command,
+  type Context,
   type RunResult,
 } from "./commands.mts";
 import { configProblem, loadConfig } from "./config.mts";
+import { CD_COMMAND } from "./folder-commands.mts";
 
 export type { RunResult } from "./commands.mts";
 
@@ -67,6 +73,22 @@ function unknownCommand(name: string, harnesses: Harnesses): RunResult {
   };
 }
 
+/** Where and how a command runs. */
+function contextFor(options: RunOptions, shellFunction: boolean): Context {
+  return {
+    cwd: options.cwd ?? process.cwd(),
+    version: options.version ?? getVersion(),
+    color:
+      options.color ??
+      (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
+    shellFunction,
+    // Prompts are written to stdout, and plain questions to stderr.
+    interactive:
+      process.stdin.isTTY && (process.stdout.isTTY || process.stderr.isTTY),
+    terminal: process.stdin.isTTY && process.stdout.isTTY,
+  };
+}
+
 export async function run(
   args: readonly string[],
   options: RunOptions = {},
@@ -103,22 +125,24 @@ export async function run(
     };
   }
 
-  let command = findCommand(first);
+  const shellFunction = first === CD_COMMAND;
+  const name = shellFunction ? "cd" : first;
+  let command = Object.hasOwn(Object.prototype, name)
+    ? undefined
+    : findCommand(name);
   if (command === undefined) {
     const harnesses = findHarnesses(cwd, version);
-    command = harnesses.commands.find(({ name }) => name === first);
+    command = harnesses.commands.find((harness) => harness.name === first);
     if (command === undefined) return unknownCommand(first, harnesses);
   }
 
-  return runCommand(command, rest, {
-    cwd,
-    version,
-    color:
-      options.color ??
-      (process.stdout.isTTY && process.env["NO_COLOR"] === undefined),
-    // Prompts are written to stdout, and plain questions to stderr.
-    interactive:
-      process.stdin.isTTY && (process.stdout.isTTY || process.stderr.isTTY),
-    terminal: process.stdin.isTTY && process.stdout.isTTY,
-  });
+  const { words, encode } = shellFunction
+    ? wordsFromShell(rest)
+    : { words: rest, encode: (text: string) => text };
+  const result = await runCommand(
+    command,
+    words,
+    contextFor(options, shellFunction),
+  );
+  return { ...result, stdout: encode(result.stdout) };
 }

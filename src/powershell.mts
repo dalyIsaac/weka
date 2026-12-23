@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Context } from "./commands.mts";
@@ -51,18 +50,9 @@ export function profileBlock(
   return managedBlock([loadLine(script, localAppData)], "\r\n");
 }
 
-/** The function that keeps an unquoted `--`, then tab completion. */
-export function powerShellScript(): Buffer {
-  return Buffer.concat([
-    readFileSync(new URL(`../powershell/${SCRIPT}`, import.meta.url)),
-    Buffer.from("\n"),
-    completionScript("powershell"),
-  ]);
-}
-
 /**
- * Offers to add tab completion to PowerShell, and to make an unquoted `--` work
- * in it. Does nothing when nobody can answer.
+ * Offers to add tab completion and `weka cd` to PowerShell, and to make an
+ * unquoted `--` work in it. Does nothing when nobody can answer.
  */
 export async function setUpPowerShell(context: Context): Promise<SetupOutput> {
   const canAsk = process.platform === "win32" && context.interactive === true;
@@ -73,11 +63,11 @@ export async function setUpPowerShell(context: Context): Promise<SetupOutput> {
     return await setUpProfiles(context, {
       profiles: (context.powerShellProfiles ?? findProfiles)(),
       script: SCRIPT,
-      content: powerShellScript(),
+      content: completionScript("powershell"),
       load: (path) => [loadLine(path, process.env["LOCALAPPDATA"])],
       newline: "\r\n",
       about:
-        "weka can add tab completion to PowerShell, and make 'weka exec -- <command>' work without quotes around the --. It adds a block to your profile:\n",
+        "weka can add tab completion and 'weka cd' to PowerShell, and make 'weka exec -- <command>' work without quotes around the --. It adds a block to your profile:\n",
       question: "Set up PowerShell?",
       next: "Open a new PowerShell window to use it.",
     });

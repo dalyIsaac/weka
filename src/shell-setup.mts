@@ -77,37 +77,54 @@ const POSIX_SHELLS = {
   },
 };
 
+/** Finds the line that a shell's script says to add to its startup file. */
+function byHand(shell: string): RegExp {
+  return new RegExp(`^[^#\\n]*weka completion ${shell}`, "m");
+}
+
 function setUpPosixShell(
   shell: keyof typeof POSIX_SHELLS,
   context: Context,
   machine: Machine,
 ): Promise<SetupOutput> {
   const { profile, load } = POSIX_SHELLS[shell];
-  // The line that the script itself says to add.
-  const byHand = new RegExp(`^[^#\\n]*weka completion ${shell}`, "m");
+  const added = byHand(shell);
   return setUpProfiles(context, {
     profiles: [profile(machine)],
     script: `weka.${shell}`,
     content: completionScript(shell),
     load: (path) => load(quotePath(path, machine.home)),
     newline: "\n",
-    isDone: (text) => byHand.test(text),
-    about: `weka can add tab completion to ${shell}, with a block in your startup file:\n`,
+    isDone: (text) => added.test(text),
+    about: `weka can add tab completion and 'weka cd' to ${shell}, with a block in your startup file:\n`,
     question: `Set up tab completion for ${shell}?`,
     next: NEXT,
   });
 }
 
-/** fish loads each command's completion from a file of its own, so its config stays as it is. */
+/**
+ * fish loads every file in conf.d when it starts, so its config stays as it is.
+ * It only loads the completions folder at the first completion, which is too
+ * late for the function that `weka cd` needs. The file can't be weka.fish: it
+ * would hide the one that `weka up` writes to a container's /etc/fish/conf.d.
+ */
 async function setUpFish(
   context: Context,
   { env, home }: Machine,
 ): Promise<SetupOutput> {
   const config = env["XDG_CONFIG_HOME"] || join(home, ".config");
-  const path = join(config, "fish", "completions", "weka.fish");
+  const path = join(config, "fish", "conf.d", "weka-completion.fish");
+  const main = join(config, "fish", "config.fish");
   const script = completionScript("fish");
   const old = existsSync(path) ? readFileSync(path) : undefined;
   if (old?.equals(script) === true) return NOTHING;
+  if (
+    old === undefined &&
+    existsSync(main) &&
+    byHand("fish").test(readFileSync(main, "utf8"))
+  ) {
+    return NOTHING;
+  }
   const [title = ""] = script.toString("utf8").split("\n");
   if (old !== undefined && !old.toString("utf8").startsWith(title)) {
     return {
@@ -115,7 +132,7 @@ async function setUpFish(
       stderr: `warning: left ${path} alone, because weka didn't write it. Remove it and run 'weka setup' again.\n`,
     };
   }
-  const about = `weka can add tab completion to fish, in this file:\n  ${path}\n`;
+  const about = `weka can add tab completion and 'weka cd' to fish, in this file:\n  ${path}\n`;
   if (
     old === undefined &&
     !(await askYesNo(context, about, "Set up tab completion for fish?"))

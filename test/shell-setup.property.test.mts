@@ -30,7 +30,7 @@ const CASES = [
   {
     shell: "fish",
     platform: "linux",
-    file: ".config/fish/completions/weka.fish",
+    file: ".config/fish/conf.d/weka-completion.fish",
   },
 ] as const;
 
@@ -121,7 +121,10 @@ describe("setting up tab completion", () => {
       const script = completionScript("fish");
       await setup.run(false);
       assert.equal(existsSync(setup.file), false);
-      assert.match((await setup.run(true)).stdout, /^Added .*weka\.fish/);
+      assert.match(
+        (await setup.run(true)).stdout,
+        /^Added .*weka-completion\.fish/,
+      );
       assert.deepEqual(readFileSync(setup.file), script);
       assert.equal(setup.asked.length, 2);
 
@@ -153,8 +156,17 @@ describe("setting up tab completion", () => {
         ];
         assert.deepEqual(outcomes, [nothing, nothing, nothing, nothing]);
         assert.deepEqual(readdirSync(join(root, String(index))), []);
-        if (which.shell === "fish") continue;
-        writeFileSync(setup.file, `eval "$(weka completion ${which.shell})"\n`);
+        const isFish = which.shell === "fish";
+        const startup = isFish
+          ? join(dirname(setup.file), "..", "config.fish")
+          : setup.file;
+        mkdirSync(dirname(startup), { recursive: true });
+        writeFileSync(
+          startup,
+          isFish
+            ? "weka completion fish | source\n"
+            : `eval "$(weka completion ${which.shell})"\n`,
+        );
         // oxlint-disable-next-line no-await-in-loop
         assert.deepEqual(await setup.run(true), nothing);
         assert.deepEqual(setup.asked, []);

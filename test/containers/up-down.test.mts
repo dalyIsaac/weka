@@ -342,13 +342,18 @@ function fixture(t: TestContext, options: FixtureOptions) {
       `while (my $c = $s->accept) { print $c "${token}"; close $c }`;
     docker("exec", "-d", "-u", "vscode", id, "perl", "-e", server);
     const port = hostPort();
+    let problem = "none";
     const read = (): Promise<string> =>
       new Promise((resolve) => {
         let text = "";
+        problem = "none";
         const socket = connect({ host: "127.0.0.1", port });
-        socket.setTimeout(2000, () => socket.destroy());
+        socket.setTimeout(2000, () => {
+          problem = "timed out";
+          socket.destroy();
+        });
         socket.setEncoding("utf8").on("data", (chunk) => (text += chunk));
-        socket.on("error", () => {});
+        socket.on("error", (error) => (problem = error.message));
         socket.on("close", () => resolve(text));
       });
     const deadline = Date.now() + 15_000;
@@ -364,10 +369,25 @@ function fixture(t: TestContext, options: FixtureOptions) {
     const client = `use IO::Socket::INET; my $s = IO::Socket::INET->new(PeerAddr => "127.0.0.1:${PORT}", Timeout => 5) or die $@; print <$s>`;
     const own = exec("docker", ["exec", id, "perl", "-e", client]);
     const published = exec("docker", ["port", id]);
+    // Tells a forwarder that died from one that sends to the wrong address.
+    const networks = exec("docker", [
+      "inspect",
+      "--format",
+      "{{json .NetworkSettings.Networks}}",
+      id,
+    ]);
+    const addresses = exec("docker", ["exec", id, "hostname", "-I"]);
+    const forwarders = exec("ps", ["-eo", "pid,ppid,etimes,args"])
+      .stdout.split("\n")
+      .filter((line) =>
+        /^[ \d]+\S*(?:rootlessport|slirp4netns|pasta|aardvark-dns)/.test(line),
+      );
     assert.fail(
-      `localhost:${port} answered '${answer}', not '${token}'. ` +
+      `localhost:${port} answered '${answer}', not '${token}' (error: ${problem}). ` +
         `Inside the container: '${own.stdout}${own.stderr}'. ` +
-        `docker port: '${published.stdout}${published.stderr}'`,
+        `docker port: '${published.stdout}${published.stderr}'. ` +
+        `Addresses: '${addresses.stdout}${addresses.stderr}'. Networks: ${networks.stdout}\n` +
+        `Forwarders:\n${forwarders.join("\n")}`,
     );
   };
 

@@ -160,7 +160,6 @@ describe("fake docker and devcontainer", () => {
             runArgs: ["--name", "weka-test-up", "--label", "weka.test=yes"],
           },
           env: {},
-          lifecycleEnv: {},
         },
       ]);
     } finally {

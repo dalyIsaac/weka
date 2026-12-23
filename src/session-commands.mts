@@ -24,6 +24,7 @@ import { TOKEN_HINT, hasSavedLogin } from "./harness-files.mts";
 import { claudeIsSignedIn, resolveHarnesses } from "./harnesses.mts";
 import { defaultRunner } from "./prerequisites.mts";
 import { recordedName } from "./recorded-name.mts";
+import { keepNetworkLimited } from "./network.mts";
 import { startSigner } from "./signer.mts";
 import { SHOW_TITLE, titleArguments } from "./title-bar.mts";
 
@@ -59,6 +60,7 @@ function runIn(
   session: Session,
   args: readonly string[],
 ): RunResult {
+  keepNetworkLimited(container.id, entry.path, session.limits, warnNow);
   const result = runDevcontainer(
     [
       "exec",
@@ -283,6 +285,8 @@ export async function codeWorktree(
     );
     if (started === undefined) startSigner(container.id, entry.path, "keep");
     const { config } = loadTarget(entry, context);
+    const session = sessionFor(config, entry.path);
+    keepNetworkLimited(container.id, entry.path, session.limits, warnNow);
     const uri = devContainerUri(entry.path, workspaceFolder(entry.path));
     const result = exec("code", ["--folder-uri", uri], {
       cwd: entry.path,
@@ -290,7 +294,7 @@ export async function codeWorktree(
       // and VS Code gives a new window this environment.
       env: {
         ...projectEnv(composeProjectName(key.repo, key.worktree)),
-        ...sessionFor(config, entry.path).env,
+        ...session.env,
       },
       output: "stream",
     });

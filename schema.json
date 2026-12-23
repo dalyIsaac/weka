@@ -244,6 +244,33 @@
         "pattern": "^(?!(init|new|up|down|shell|exec|code|env|rm|remove|prune|cd|path|ls|list|about|setup|completion)$)[a-z][a-z0-9]*(-[a-z0-9]+)*$"
       }
     },
+    "network": {
+      "description": "The hosts that the dev container can connect to. `false` turns the allowlist off.",
+      "anyOf": [
+        {
+          "type": "boolean",
+          "const": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "description": "Hosts to allow besides the default ones: host names, or IPv4 addresses or ranges.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^((25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}(\\/(3[0-2]|[12]?\\d))?|([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)*[a-z]([a-z0-9-]*[a-z0-9])?)$"
+              }
+            },
+            "defaults": {
+              "description": "Whether to allow the default hosts: GitHub, Claude Code, npm and VS Code. Defaults to true.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "env": {
       "description": "Environment variables for the dev container, by their name in it. Only these are forwarded from the host.",
       "type": "object",

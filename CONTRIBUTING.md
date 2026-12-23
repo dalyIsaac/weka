@@ -228,7 +228,7 @@ Tests must run `docker` through `src/exec.mts`.
 Every end-to-end test gets a temporary `WEKA_STATE_DIR`, so your own port registry is never touched.
 
 Real-container tests are in `test/containers/`.
-They run `weka up`, `down`, `rm`, `exec`, `shell`, harnesses and commit signing against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
+They run `weka up`, `down`, `rm`, `exec`, `shell`, harnesses, commit signing and the network allowlist against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing engine fails them.
 `npm run test:containers` runs one file at a time, because Podman can lose a port or an image layer when many tests create and remove things at once.

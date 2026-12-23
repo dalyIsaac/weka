@@ -248,6 +248,11 @@ To avoid that, set the line endings in `.gitattributes`, for example `* text=aut
 
 `weka up` gives git in the container your name, your email and your [GitHub login and commit signing](github.md).
 
+### Network
+
+`weka up` limits the hosts that the container can connect to, before it runs commands such as `postCreateCommand`.
+See [Network](network.md).
+
 ### Compose
 
 - `workspaceFolder` can't contain `${...}` variables.
@@ -261,6 +266,7 @@ To avoid that, set the line endings in `.gitattributes`, for example `* text=aut
 
 - a Compose config is used with Buildx 0.37.2 or later and Docker Compose older than 5.7.0, with the message `additional privileges requested` (upgrade Docker Compose)
 - the path of the worktree or the git directory contains a comma
+- the container's [network can't be limited](network.md#what-it-needs)
 
 ## `weka down [<branch or name>]`
 

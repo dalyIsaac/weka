@@ -35,6 +35,8 @@
 //                          print the value of, and "inside" names one that the
 //                          command would see in the container.
 //   WEKA_FAKE_NO_LOGIN     "1" when nobody has logged in to Claude Code in a container.
+//   WEKA_FAKE_NO_IPTABLES  "1" when the container can't get network rules.
+//   WEKA_FAKE_UNKNOWN_HOSTS  The allowed hosts that have no address, one on each line.
 //   WEKA_FAKE_GH_TOKEN     What `gh auth token` prints. It fails without it.
 //   WEKA_FAKE_HARNESS_FILE  What a harness's JSON file has in the container.
 //
@@ -166,6 +168,8 @@ function parseCompose(list) {
 function failureKeys() {
   const keys = [`${tool}:${args[0]}`];
   if (tool === "docker") {
+    // Without network rules, weka does nothing else (see WEKA_FAKE_NO_IPTABLES).
+    if (args.includes("--privileged")) return [];
     if (args[0] === "compose") {
       keys.push(`docker:compose ${parseCompose(args.slice(1)).sub}`);
     } else if (
@@ -181,7 +185,10 @@ function failureKeys() {
 function daemonIsDown(name, sub) {
   if (process.env.WEKA_FAKE_DOCKER_DOWN !== "1") return false;
   if (name === "docker") return sub !== "--version";
-  return name === "devcontainer" && ["up", "build", "exec"].includes(sub);
+  return (
+    name === "devcontainer" &&
+    ["up", "build", "exec", "run-user-commands"].includes(sub)
+  );
 }
 
 if (daemonIsDown(tool, args[0])) {
@@ -403,7 +410,7 @@ function parseOverride(text) {
       service = model.services[JSON.parse(match[1])] = {};
     } else if (
       service &&
-      (match = /^ {4}(labels|ports|volumes|security_opt):$/.exec(line))
+      (match = /^ {4}(labels|ports|volumes|security_opt|cap_drop):$/.exec(line))
     ) {
       section = match[1];
       service[section] = section === "labels" ? {} : [];
@@ -814,6 +821,14 @@ function info(format) {
 function dockerExec(rest) {
   // A script on stdin, after `-i -u <user>`.
   const script = rest[0] === "-i" ? readFileSync(0, "utf8") : "";
+  if (rest.includes("--privileged")) {
+    if (process.env.WEKA_FAKE_NO_IPTABLES !== "1") {
+      console.log(process.env.WEKA_FAKE_UNKNOWN_HOSTS ?? "");
+      return 0;
+    }
+    console.error("no iptables");
+    return 1;
+  }
   if (script.includes("weka_title"))
     return execInside(rest[3], { input: script });
   const runs = (text) => [script, ...rest].some((arg) => arg.includes(text));
@@ -922,6 +937,8 @@ function devcontainer(sub, rest) {
       return up(rest);
     case "build":
       return build(rest);
+    case "run-user-commands":
+      return runUserCommands(rest);
     case "exec":
       return execInside(flagValue(rest, "--container-id"), {
         added: () => remoteEnv(rest, readWorkspace(rest).config),
@@ -1193,21 +1210,7 @@ function up(rest) {
     container.labels["devcontainer.local_folder"] = workspace.folder;
     container.env = resolveEnv(workspace.config.containerEnv);
   }
-  container.lifecycleEnv = {
-    ...container.env,
-    ...remoteEnv(rest, workspace.config),
-  };
   saveState(state);
-  // The real CLI runs it once per container, even when it fails.
-  if (
-    !before.has(container.id) &&
-    workspace.config.postCreateCommand === "exit 1"
-  ) {
-    console.log(
-      JSON.stringify({ outcome: "error", message: "postCreateCommand failed" }),
-    );
-    return 1;
-  }
   console.log(
     JSON.stringify({
       outcome: "success",
@@ -1216,6 +1219,26 @@ function up(rest) {
     }),
   );
   return 0;
+}
+
+/** Runs the config's commands in the container, which `up` skips. */
+function runUserCommands(rest) {
+  const { config } = readWorkspace(rest);
+  const state = loadState();
+  const container = findContainer(state, flagValue(rest, "--container-id"));
+  // The real CLI runs it once per container, even when it fails.
+  const first = container.lifecycleEnv === undefined;
+  container.lifecycleEnv = { ...container.env, ...remoteEnv(rest, config) };
+  saveState(state);
+  const failed = first && config.postCreateCommand === "exit 1";
+  console.log(
+    JSON.stringify(
+      failed
+        ? { outcome: "error", message: "postCreateCommand failed" }
+        : { outcome: "success", result: "done" },
+    ),
+  );
+  return failed ? 1 : 0;
 }
 
 /**

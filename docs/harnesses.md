@@ -45,6 +45,8 @@ Set the variables in the `devcontainer` section, and read secrets from your mach
 
 Prefer Bedrock's short-term keys, or a long-term key that expires.
 
+Also [allow the provider's host](network.md), for example `bedrock-runtime.us-east-1.amazonaws.com`.
+
 ## Variables
 
 `env` lists variables to forward from your machine.

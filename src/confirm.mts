@@ -8,27 +8,34 @@ const RETRY_MS = 10;
 
 const STDIN = 0;
 
-/** Reads one line from stdin, or what there is of it before the input ends. */
-function readLine(): string {
-  const bytes: number[] = [];
+/** Reads one byte from stdin. Undefined when the input ends. Throws when it can't be read. */
+function readByte(): number | undefined {
   const byte = Buffer.alloc(1);
   for (;;) {
-    let count: number;
     try {
-      count = readSync(STDIN, byte, 0, 1, null);
+      return readSync(STDIN, byte, 0, 1, null) === 0 ? undefined : byte[0];
     } catch (error) {
       const code =
         error instanceof Error && "code" in error ? error.code : undefined;
-      if (code === "EAGAIN") {
-        sleep(RETRY_MS);
-        continue;
-      }
       // Windows reports the end of a closed pipe as EOF.
-      if (code === "EOF") break;
-      return "";
+      if (code === "EOF") return undefined;
+      if (code !== "EAGAIN") throw error;
     }
-    if (count === 0 || byte[0] === 0x0a) break;
-    bytes.push(byte[0] ?? 0);
+    sleep(RETRY_MS);
+  }
+}
+
+/** Reads one line from stdin, or what there is of it before the input ends. */
+function readLine(): string {
+  const bytes: number[] = [];
+  try {
+    let byte = readByte();
+    while (byte !== undefined && byte !== 0x0a) {
+      bytes.push(byte);
+      byte = readByte();
+    }
+  } catch {
+    return "";
   }
   return Buffer.from(bytes).toString("utf8");
 }

@@ -12,6 +12,14 @@ function splitVersion(text: string): { core: number[]; pre: string[] } {
   };
 }
 
+/** True when the prerelease identifier `x` has lower precedence than `y`, a different one. */
+function identifierIsOlder(x: string, y: string): boolean {
+  const xNumeric = /^\d+$/.test(x);
+  const yNumeric = /^\d+$/.test(y);
+  if (xNumeric && yNumeric) return Number(x) < Number(y);
+  return xNumeric === yNumeric ? x < y : xNumeric;
+}
+
 /** True when `version` has lower precedence than `minimum`. */
 export function referenceIsOlder(version: string, minimum: string): boolean {
   const a = splitVersion(version);
@@ -28,12 +36,6 @@ export function referenceIsOlder(version: string, minimum: string): boolean {
     const y = b.pre[i];
     if (x === undefined) return y !== undefined;
     if (y === undefined) return false;
-    if (x === y) continue;
-    const xNumeric = /^\d+$/.test(x);
-    const yNumeric = /^\d+$/.test(y);
-    if (xNumeric && yNumeric) return Number(x) < Number(y);
-    if (xNumeric) return true;
-    if (yNumeric) return false;
-    return x < y;
+    if (x !== y) return identifierIsOlder(x, y);
   }
 }

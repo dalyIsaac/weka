@@ -154,6 +154,92 @@ function clone(url: string, target: string): string | undefined {
   return detail === "" ? "git clone failed" : detail;
 }
 
+/** The primary clone that `weka setup` sets up. */
+interface Located {
+  root: string;
+  action: "cloned" | "adopted";
+  /** The worktree the command ran in, when it adopted that worktree's primary clone. */
+  viaWorktree?: string;
+}
+
+/** The primary clone of the repository that holds `cwd`, or why there is none. */
+function adoptCurrent(cwd: string): Located | string {
+  const found = findRepoRoot(cwd);
+  if (found === undefined) {
+    return "not inside a git repository; pass a URL to clone: weka setup <url> [<dir>]";
+  }
+  if (!isLinkedWorktree(found)) return { root: found, action: "adopted" };
+  const root = primaryCloneRoot(found);
+  return root === undefined
+    ? `${found} is a worktree, and its primary clone can't be found`
+    : { root, action: "adopted", viaWorktree: found };
+}
+
+/** The clone that is already at `target`, or why it isn't the primary clone of `url`. */
+function adoptExisting(
+  target: string,
+  url: string,
+  cwd: string,
+): Located | string {
+  if (isLinkedWorktree(target)) {
+    return `${target} is a worktree, not a primary clone`;
+  }
+  const origin = originUrl(target);
+  if (
+    origin === undefined ||
+    !sameRepository(originLocation(origin, target), url, cwd)
+  ) {
+    return `${target} is a clone of ${origin || "no remote"}, not ${url}. Run 'weka setup' inside it to adopt it, or choose another folder.`;
+  }
+  return { root: target, action: "adopted" };
+}
+
+/** Clones `url` into `dir`, or adopts the clone that is there. Returns what went wrong, if anything. */
+function cloneOrAdopt(
+  url: string,
+  dir: string | undefined,
+  cwd: string,
+): Located | string {
+  const folder = dir ?? repoNameFromUrl(url);
+  if (folder === undefined) {
+    return `can't work out a folder name from '${url}'; pass one: weka setup <url> <dir>`;
+  }
+  const target = resolve(cwd, folder);
+  if (existsSync(join(target, ".git"))) return adoptExisting(target, url, cwd);
+  if (
+    existsSync(target) &&
+    (!statSync(target).isDirectory() || !isEmptyDir(target))
+  ) {
+    return `${target} already exists and isn't a git clone`;
+  }
+  // git would "clone" a missing local path onto itself and succeed with an empty repository.
+  if (resolve(cwd, url) === target) return `${url} doesn't exist`;
+  mkdirSync(dirname(target), { recursive: true });
+  const error = clone(url, target);
+  return error === undefined
+    ? { root: target, action: "cloned" }
+    : `couldn't clone ${url}:\n${error}`;
+}
+
+/** What `weka setup` did. `created` is the worktrees folder, when it is new. */
+function describeSetup(
+  { root, action, viaWorktree }: Located,
+  created: string | undefined,
+): string {
+  const lines: string[] = [];
+  if (viaWorktree !== undefined) {
+    lines.push(
+      `${viaWorktree} is a worktree, so weka used its primary clone ${root}.`,
+    );
+  }
+  if (action === "cloned") lines.push(`Cloned into ${root}.`);
+  else if (created !== undefined) lines.push(`Adopted ${root}.`);
+  if (created !== undefined) {
+    lines.push(`Created the worktrees folder ${created}.`);
+  }
+  return lines.map((line) => `${line}\n`).join("");
+}
+
 /**
  * Sets up the primary clone: clones `<url>` (into `[<dir>]`, default the
  * repository name) or, with no arguments, adopts the clone containing the
@@ -168,75 +254,12 @@ export async function setup(
   const problems = checkPrerequisites();
   if (problems.length > 0) return failure(prerequisiteError(problems));
 
-  let root: string;
-  let action: "cloned" | "adopted";
-  /** The worktree the command ran in, when it adopted that worktree's primary clone. */
-  let viaWorktree: string | undefined;
-  if (url === undefined) {
-    const found = findRepoRoot(context.cwd);
-    if (found === undefined) {
-      return failure(
-        "weka setup: not inside a git repository; pass a URL to clone: weka setup <url> [<dir>]\n",
-      );
-    }
-    if (isLinkedWorktree(found)) {
-      const primary = primaryCloneRoot(found);
-      if (primary === undefined) {
-        return failure(
-          `weka setup: ${found} is a worktree, and its primary clone can't be found\n`,
-        );
-      }
-      viaWorktree = found;
-      root = primary;
-    } else {
-      root = found;
-    }
-    action = "adopted";
-  } else {
-    const name = repoNameFromUrl(url);
-    if (name === undefined && dirArgument === undefined) {
-      return failure(
-        `weka setup: can't work out a folder name from '${url}'; pass one: weka setup <url> <dir>\n`,
-      );
-    }
-    const target = resolve(context.cwd, dirArgument ?? name ?? "");
-    if (existsSync(join(target, ".git"))) {
-      if (isLinkedWorktree(target)) {
-        return failure(
-          `weka setup: ${target} is a worktree, not a primary clone\n`,
-        );
-      }
-      const origin = originUrl(target);
-      if (
-        origin === undefined ||
-        !sameRepository(originLocation(origin, target), url, context.cwd)
-      ) {
-        return failure(
-          `weka setup: ${target} is a clone of ${origin || "no remote"}, not ${url}. Run 'weka setup' inside it to adopt it, or choose another folder.\n`,
-        );
-      }
-      root = target;
-      action = "adopted";
-    } else if (
-      existsSync(target) &&
-      (!statSync(target).isDirectory() || !isEmptyDir(target))
-    ) {
-      return failure(
-        `weka setup: ${target} already exists and isn't a git clone\n`,
-      );
-    } else if (resolve(context.cwd, url) === target) {
-      // git would "clone" a missing local path onto itself and succeed with an empty repository.
-      return failure(`weka setup: ${url} doesn't exist\n`);
-    } else {
-      mkdirSync(dirname(target), { recursive: true });
-      const error = clone(url, target);
-      if (error !== undefined) {
-        return failure(`weka setup: couldn't clone ${url}:\n${error}\n`);
-      }
-      root = target;
-      action = "cloned";
-    }
-  }
+  const located =
+    url === undefined
+      ? adoptCurrent(context.cwd)
+      : cloneOrAdopt(url, dirArgument, context.cwd);
+  if (typeof located === "string") return failure(`weka setup: ${located}\n`);
+  const { root } = located;
 
   // Read the config after cloning, so its minimum version applies to what was cloned.
   const loaded = loadConfig(root, context.version);
@@ -256,22 +279,15 @@ export async function setup(
     return failure(`weka setup: ${reason}\n`);
   }
 
-  let stdout =
-    action === "cloned"
-      ? `Cloned into ${root}.\n`
-      : hadWorktrees
-        ? ""
-        : `Adopted ${root}.\n`;
-  if (!hadWorktrees) stdout += `Created the worktrees folder ${worktrees}.\n`;
-  if (viaWorktree !== undefined) {
-    stdout = `${viaWorktree} is a worktree, so weka used its primary clone ${root}.\n${stdout}`;
-  }
-  let stderr = "";
-  if (loaded.status === "none") {
-    stderr += `warning: ${root} has no ${CONFIG_FILE}; run 'weka init' in it.\n`;
-  }
+  const missing =
+    loaded.status === "none"
+      ? `warning: ${root} has no ${CONFIG_FILE}; run 'weka init' in it.\n`
+      : "";
   const shell = await setUpShell(context);
-  stdout += shell.stdout;
-  stderr += shell.stderr;
-  return { exitCode: 0, stdout, stderr };
+  const done = describeSetup(located, hadWorktrees ? undefined : worktrees);
+  return {
+    exitCode: 0,
+    stdout: done + shell.stdout,
+    stderr: missing + shell.stderr,
+  };
 }

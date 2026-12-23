@@ -51,33 +51,6 @@ export function shortHash(name: string): string {
 }
 
 /**
- * Gives each distinct name a unique slug. Names are handled in sorted order,
- * so the same set of names always gives the same mapping. Slugs are compared
- * case-insensitively, because Windows and macOS folders are case-insensitive.
- */
-export function assignSlugs(names: readonly string[]): Map<string, string> {
-  const used = new Set<string>();
-  const result = new Map<string, string>();
-
-  for (const name of [...new Set(names)].toSorted()) {
-    const base = slugify(name);
-    let slug = base;
-    if (used.has(slug.toLowerCase())) {
-      const suffix = `-${shortHash(name)}`;
-      slug = `${trimTail(base.slice(0, MAX_LENGTH - suffix.length))}${suffix}`;
-    }
-    // A hash collision is very unlikely, but a counter guarantees uniqueness.
-    for (let n = 2; used.has(slug.toLowerCase()); n++) {
-      const suffix = `-${n}`;
-      slug = `${trimTail(base.slice(0, MAX_LENGTH - suffix.length))}${suffix}`;
-    }
-    used.add(slug.toLowerCase());
-    result.set(name, slug);
-  }
-  return result;
-}
-
-/**
  * Finds the entry for `input`: an exact match on the original name first,
  * then an exact match on the slug.
  */

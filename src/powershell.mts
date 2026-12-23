@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Context } from "./commands.mts";
 import { completionScript } from "./completion-scripts.mts";
 import { exec } from "./exec.mts";
-import { managedBlock, setUpProfiles, type SetupOutput } from "./profile.mts";
+import { setUpProfiles, type SetupOutput } from "./profile.mts";
 
 const SCRIPT = "weka.ps1";
 
@@ -40,14 +40,6 @@ function loadLine(script: string, localAppData: string | undefined): string {
       ? `"$env:LOCALAPPDATA\\weka\\${SCRIPT}"`
       : `'${script.replaceAll(/['\u2018-\u201b]/g, "$&$&")}'`;
   return `if (Test-Path -LiteralPath ${path}) { . ${path} }`;
-}
-
-/** The block for a profile, which loads the script at `script`. */
-export function profileBlock(
-  script: string,
-  localAppData: string | undefined = process.env["LOCALAPPDATA"],
-): string {
-  return managedBlock([loadLine(script, localAppData)], "\r\n");
 }
 
 /**

@@ -16,6 +16,8 @@
 //                          `image`, `container`, `volume` and `network`. Options before the compose
 //                          subcommand are skipped. A matching call prints
 //                          "fake failure" and exits 1.
+//   WEKA_FAKE_IMAGE_WENT   How many times `docker image ls` fails in this folder,
+//                          as when an image goes while it lists them.
 //   WEKA_FAKE_IMAGE_VERSION  The version a pull fetches. Default "1". It is part
 //                          of the pulled image's layers.
 //   WEKA_FAKE_BUILD_TIME   When a build's steps run. It is part of the last layer
@@ -183,6 +185,18 @@ if (daemonIsDown(tool, args[0])) {
 if (failureKeys().includes(process.env.WEKA_FAKE_FAIL)) {
   console.error("fake failure");
   process.exit(1);
+}
+
+if (failureKeys().includes("docker:image ls")) {
+  // This call is recorded too.
+  const listings =
+    readFileSync(callsFile, "utf8").split('"image","ls"').length - 1;
+  if (listings <= Number(process.env.WEKA_FAKE_IMAGE_WENT ?? 0)) {
+    console.error(
+      `Error response from daemon: rpc error: code = NotFound desc = content digest sha256:${"0".repeat(64)}: not found`,
+    );
+    process.exit(1);
+  }
 }
 
 function loadState() {

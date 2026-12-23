@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { listImages } from "../../src/container.mts";
 import {
   composeProjectName,
   LABEL_REPO,
@@ -136,12 +137,10 @@ function buildImage(
 function removeImages(token: string): void {
   const remaining = (): string[] => [
     ...new Set([
-      ...lines(docker("images", "--format", "{{.Repository}}:{{.Tag}}")).filter(
+      ...listImages(".", "--format", "{{.Repository}}:{{.Tag}}").filter(
         (ref) => ref.includes(token) && !ref.endsWith(":<none>"),
       ),
-      ...lines(
-        docker("images", "-aq", "--filter", `label=${LABEL_TEST}=${token}`),
-      ),
+      ...listImages(".", "-aq", "--filter", `label=${LABEL_TEST}=${token}`),
     ]),
   ];
   for (let pass = 0; pass < 4; pass++) {
@@ -629,7 +628,7 @@ describe(
       assert.equal(removed.stderr, "");
       const image = `${isPodman() ? "localhost/" : ""}${fx.project}`;
       assert.ok(removed.stdout.includes(`  image ${image}\n`), removed.stdout);
-      const names = lines(docker("images", "--format", "{{.Repository}}"));
+      const names = listImages(".", "--format", "{{.Repository}}");
       assert.deepEqual(
         names.filter((name) => name.includes(fx.slug)),
         [],

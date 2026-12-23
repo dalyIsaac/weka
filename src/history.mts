@@ -13,6 +13,9 @@ import { stateDir } from "./ports.mts";
 /** Where the repository's history folder is mounted in its containers. */
 export const HISTORY_DIR = "/weka/history";
 
+/** Where fish keeps its history, in the home folder and in the shared one. */
+const FISH_DIR = ".local/share/fish";
+
 /**
  * The folder on this machine with the shell history of a repository's
  * worktrees. `repo` is the primary clone's canonical path. The name of its
@@ -24,10 +27,14 @@ export function historyFolder(repo: string, state = stateDir()): string {
   return join(state, "history", `${name}-${hash.slice(0, 16)}`);
 }
 
-/** Makes the folder, readable only by the user. A container can't start without it. */
+/**
+ * Makes the folder, readable only by the user. A container can't start without
+ * it. fish's folder is made here too: made in a container that runs as root, it
+ * would be root's, and the user couldn't delete it.
+ */
 export function createHistoryFolder(folder: string): void {
   try {
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(join(folder, FISH_DIR), { recursive: true, mode: 0o700 });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`can't make the shell history folder: ${reason}`, {
@@ -50,7 +57,7 @@ export function setUpHistory(container: InContainer): string {
   );
   // It becomes part of a script that root writes.
   if (!/^\d+$/.test(uid)) throw new Error(`unexpected user id: ${uid}`);
-  linkFolders(container, HISTORY_DIR, [".local/share/fish"]);
+  linkFolders(container, HISTORY_DIR, [FISH_DIR]);
   return uid;
 }
 

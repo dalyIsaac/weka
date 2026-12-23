@@ -18,7 +18,7 @@ import {
 import { projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
-import { declaredVariables } from "./env.mts";
+import { declaredVariables, terminalEnv } from "./env.mts";
 import { exec } from "./exec.mts";
 import { TOKEN_HINT, hasSavedLogin, isSignedIn } from "./harness-files.mts";
 import { resolveHarnesses } from "./harnesses.mts";
@@ -53,6 +53,20 @@ function openTarget(context: Context, parsed: Parsed): Target {
   return target;
 }
 
+/** Options that pass on the terminal's colours, unless the config sets those variables itself. */
+function terminalOptions(worktree: string): string[] {
+  if (!process.stdout.isTTY) return [];
+  const config = generatedConfig(worktree);
+  const own = new Set(
+    ["containerEnv", "remoteEnv"].flatMap((key) =>
+      Object.keys(Object(Reflect.get(config, key))),
+    ),
+  );
+  return Object.entries(terminalEnv(process.platform, process.env))
+    .filter(([name]) => !own.has(name))
+    .map(([name, value]) => `--remote-env=${name}=${value}`);
+}
+
 /** Runs `args` in a running container, with weka's own stdin, stdout and stderr. */
 function runIn(
   { entry, key }: Target,
@@ -68,6 +82,8 @@ function runIn(
       container.id,
       "--workspace-folder",
       ".",
+      // Before the session's own variables, which win.
+      ...terminalOptions(entry.path),
       // Also in devcontainer.json, except for one that wasn't set when weka up wrote it.
       ...session.options,
       // Without it, the CLI reads a command that starts with a dash as an option.
@@ -150,8 +166,8 @@ export function devContainerUri(hostPath: string, folder: string): string {
   return `vscode-remote://dev-container+${authority}${path.startsWith("/") ? "" : "/"}${path}`;
 }
 
-/** Where the generated devcontainer.json puts the worktree in the container. */
-function workspaceFolder(worktree: string): string {
+/** The worktree's generated devcontainer.json. */
+function generatedConfig(worktree: string): object {
   const path = join(worktree, DEVCONTAINER_DIR, DEVCONTAINER_FILE);
   let config: unknown;
   try {
@@ -163,10 +179,16 @@ function workspaceFolder(worktree: string): string {
       { cause: error },
     );
   }
-  const folder: unknown =
-    typeof config === "object" && config !== null
-      ? Reflect.get(config, "workspaceFolder")
-      : undefined;
+  return typeof config === "object" && config !== null ? config : {};
+}
+
+/** Where the generated devcontainer.json puts the worktree in the container. */
+function workspaceFolder(worktree: string): string {
+  const path = join(worktree, DEVCONTAINER_DIR, DEVCONTAINER_FILE);
+  const folder: unknown = Reflect.get(
+    generatedConfig(worktree),
+    "workspaceFolder",
+  );
   if (typeof folder !== "string") {
     throw new Error(
       `${path} has no workspaceFolder. Run 'weka up' to generate it again.`,

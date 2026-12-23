@@ -178,7 +178,7 @@ const CLAUDE: Harness = {
       omit: ["apiKeyHelper", "env"],
       keepEnv: BEDROCK_SETTINGS,
     },
-    ...["CLAUDE.md", "agents", "commands", "skills"].map((name) => ({
+    ...["CLAUDE.md", "agents", "commands", "skills", "themes"].map((name) => ({
       from: `${CLAUDE_DIR}/${name}`,
       to: `${CLAUDE_DIR}/${name}`,
     })),

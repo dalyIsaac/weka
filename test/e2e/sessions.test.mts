@@ -267,6 +267,43 @@ describe("weka exec and shell", () => {
   });
 
   it(
+    "exec passes on the terminal's colours, unless weka.json sets them",
+    { skip: NO_TERMINAL },
+    () => {
+      const fx = fixture();
+      fx.ok(["up"]);
+      const command = `"${process.execPath}" "${DIST_CLI}" exec -- true`;
+      const options = (): string[] => {
+        const result = inTerminal(command, {
+          cwd: fx.worktree,
+          env: {
+            ...fx.environment(),
+            TERM: "xterm-kitty",
+            COLORTERM: "truecolor",
+          },
+        });
+        assert.equal(result.status, 0, result.stdout);
+        const call = fx.fake
+          .calls()
+          .findLast((c) => c.tool === "devcontainer" && c.args[0] === "exec");
+        return (call?.args ?? []).filter((a) => /TERM=/.test(a));
+      };
+      assert.deepEqual(options(), [
+        "--remote-env=TERM=xterm-256color",
+        "--remote-env=COLORTERM=truecolor",
+      ]);
+      const own = {
+        ...CONFIG,
+        env: { COLORTERM: { value: "own" } },
+        devcontainer: { ...CONFIG.devcontainer, remoteEnv: { TERM: "own" } },
+      };
+      writeText(join(fx.worktree, "weka.json"), JSON.stringify(own));
+      fx.ok(["up", "--yes"]);
+      assert.deepEqual(options(), []);
+    },
+  );
+
+  it(
     "shell passes the colours in a terminal, unless NO_COLOR is set",
     { skip: NO_TERMINAL },
     () => {

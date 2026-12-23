@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { exec, start, type ExecResult } from "./exec.mts";
+import { exec, hideProgramWindows, start, type ExecResult } from "./exec.mts";
 import {
   SIGN_DIR,
   SIGN_RELAY,
@@ -161,6 +161,7 @@ function serve(relay: ChildProcess, worktree: string): Promise<void> {
 
 /** Runs in the background until the container stops. Its arguments are startSigner's. */
 export async function runSigner(args: readonly string[]): Promise<void> {
+  hideProgramWindows();
   const [id, worktree, mode] = args;
   if (id === undefined || worktree === undefined || mode === undefined) return;
   // The relay runs as the dev container's user, who owns this folder.

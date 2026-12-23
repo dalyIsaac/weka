@@ -1067,6 +1067,7 @@ export async function up(
     harnesses,
     signedIn: isSignedIn(harnesses, devcontainer, declared, env),
     githubToken: hasGithubToken(devcontainer, declared, github),
+    folder,
     warn,
   });
 

@@ -188,17 +188,35 @@ export function withoutSecretServers(state: Json): {
   };
 }
 
+/**
+ * Claude Code's state once someone trusts `folder`. `weka up` has already run
+ * the repository's own commands, so its question protects nothing.
+ */
+export function withTrust(state: Json, folder: string): Json {
+  const projects: Json = { ...Object(state["projects"]) };
+  const project: Json = { ...Object(projects[folder]) };
+  return {
+    ...state,
+    projects: {
+      ...projects,
+      [folder]: { ...project, hasTrustDialogAccepted: true },
+    },
+  };
+}
+
 interface StageOptions {
   /** The host's environment. */
   env: NodeJS.ProcessEnv;
   /** Reads a file in the container. Empty when it is missing. */
   read: (path: string) => string;
   signedIn: boolean;
+  /** The worktree's folder in the container. */
+  folder: string;
   warn: Warn;
 }
 
 function stageJson(entry: CopyEntry, to: string, options: StageOptions): void {
-  const { env, read, signedIn, warn } = options;
+  const { env, read, signedIn, folder, warn } = options;
   const from = hostPath(entry.from, env);
   const exists = statSync(from, { throwIfNoEntry: false })?.isFile() ?? false;
   const host = exists ? parseObject(readFileSync(from, "utf8")) : {};
@@ -216,7 +234,8 @@ function stageJson(entry: CopyEntry, to: string, options: StageOptions): void {
       );
     }
     // Else Claude Code asks for a login on its first run, even with a token.
-    merged = signedIn ? { ...state, hasCompletedOnboarding: true } : state;
+    const trusted = withTrust(state, folder);
+    merged = signedIn ? { ...trusted, hasCompletedOnboarding: true } : trusted;
   }
   // Without the host's file, there is nothing to replace the container's with.
   if (host === undefined && entry.only === undefined) return;
@@ -276,11 +295,13 @@ export interface SetUp extends InContainer {
   harnesses: ReadonlyMap<string, Harness>;
   /** Whether the environment signs Claude Code in. */
   signedIn: boolean;
+  /** The worktree's folder in the container. */
+  folder: string;
   warn: Warn;
 }
 
 function copyIn(setUp: SetUp, entries: readonly CopyEntry[], owner: string) {
-  const { id, user, signedIn, cwd, warn } = setUp;
+  const { id, user, signedIn, folder, cwd, warn } = setUp;
   const local = mkdtempSync(join(tmpdir(), "weka-harness-"));
   const stage = `${PERSIST_DIR}/.weka-${randomBytes(6).toString("hex")}`;
   try {
@@ -291,6 +312,7 @@ function copyIn(setUp: SetUp, entries: readonly CopyEntry[], owner: string) {
           relative(path),
         ]),
       signedIn,
+      folder,
       warn,
     });
     const copied = exec("docker", ["cp", local, `${id}:${stage}`], { cwd });

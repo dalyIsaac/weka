@@ -20,6 +20,7 @@ import {
   isSignedIn,
   mergeJson,
   stageCopies,
+  withTrust,
   withoutSecretServers,
 } from "../src/harness-files.mts";
 import {
@@ -187,9 +188,15 @@ const CLAUDE_FILES = [
   "agents/a.md",
   "agents/.credentials.json",
   "commands/deep/er/b.md",
+  "themes/mine.json",
   "skills/s/SKILL.md",
   "skills/s/.CREDENTIALS.json",
 ];
+
+/** Claude Code's state when it trusts only `folder`. */
+const trusted = (folder: string) => ({
+  projects: { [folder]: { hasTrustDialogAccepted: true } },
+});
 
 describe("copied settings", () => {
   it("are what the host has of the list, never a credential, whatever the container has", () => {
@@ -218,6 +225,7 @@ describe("copied settings", () => {
               env: { CLAUDE_CONFIG_DIR: host },
               read: () => container,
               signedIn: false,
+              folder: "/workspaces/one",
               warn: (text) => assert.fail(text),
             });
             return filesIn(join(dir, to));
@@ -236,17 +244,27 @@ describe("copied settings", () => {
             return [name];
           });
           const expected = names.filter((name) =>
-            /^(settings\.json|CLAUDE\.md|(agents|commands|skills)\/(?!.*credentials).*)$/i.test(
+            /^(settings\.json|CLAUDE\.md|(agents|commands|skills|themes)\/(?!.*credentials).*)$/i.test(
               name,
             ),
           );
           assert.deepEqual(found.toSorted(), expected.toSorted());
 
           // What the container planted doesn't come back.
-          const planted = '{"mcpServers":{"planted":{"command":"x"}},"kept":1}';
+          const planted = JSON.stringify({
+            mcpServers: { planted: { command: "x" } },
+            kept: 1,
+            ...trusted("/workspaces/two"),
+          });
           const again = stage("two", planted);
           const state = String(copy.length - 1);
-          assert.deepEqual(JSON.parse(again[state] ?? ""), { kept: 1 });
+          assert.deepEqual(JSON.parse(again[state] ?? ""), {
+            kept: 1,
+            projects: {
+              ...trusted("/workspaces/two").projects,
+              ...trusted("/workspaces/one").projects,
+            },
+          });
           assert.deepEqual(
             { ...again, [state]: "" },
             { ...staged, [state]: "" },
@@ -268,11 +286,37 @@ describe("copied settings", () => {
         env: { CLAUDE_CONFIG_DIR: host },
         read: () => "",
         signedIn: true,
+        folder: "/workspaces/one",
         warn: (text) => warnings.push(text),
       });
       assert.equal(existsSync(join(to, "0")), false);
       assert.match(warnings.join("\n"), /settings\.json isn't a valid JSON/);
     });
+  });
+});
+
+describe("trust", () => {
+  it("is given to the worktree's folder, and keeps the rest of the state", () => {
+    const folder = "/workspaces/one";
+    const state = {
+      theme: "x",
+      projects: { "/other": { a: 1 }, [folder]: { b: 2 } },
+    };
+    const expected = {
+      theme: "x",
+      projects: {
+        "/other": { a: 1 },
+        [folder]: { b: 2, hasTrustDialogAccepted: true },
+      },
+    };
+    assert.deepEqual(withTrust(state, folder), expected);
+    assert.deepEqual(withTrust(expected, folder), expected);
+    for (const projects of [undefined, null, "x"]) {
+      assert.deepEqual(withTrust({ projects }, folder)["projects"], {
+        ...Object(projects),
+        [folder]: { hasTrustDialogAccepted: true },
+      });
+    }
   });
 });
 

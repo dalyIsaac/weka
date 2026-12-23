@@ -58,6 +58,7 @@ The same script makes [`weka cd`](docs/commands.md#weka-cd-branch-or-name) work.
 - [Commands](docs/commands.md): every command, its arguments and aliases.
 - [Harnesses](docs/harnesses.md): Claude Code and other coding agents, how to sign in, and what the container can see.
 - [weka.json](docs/weka-json.md): the configuration file, its keys, the JSON Schema, and what to commit and what to gitignore.
+- [Custom CLIs](docs/custom-clis.md): write your own commands to run in the dev container, with `@dalyisaac/weka/common`.
 
 ## Contributing
 

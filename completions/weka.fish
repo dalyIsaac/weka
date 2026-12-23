@@ -1,3 +1,4 @@
+# <weka-only>
 # fish completion for weka, and the function that "weka cd" needs.
 #
 # To install it, add this line to ~/.config/fish/config.fish:
@@ -16,6 +17,7 @@ function weka
     set -l folder (command weka __cd $argv[2..-1]); or return
     cd "$folder"
 end
+# </weka-only>
 
 function __weka_complete
     set -l words (commandline -opc)
@@ -26,8 +28,13 @@ function __weka_complete
     if test (count $candidates) -gt 0
         # fish quotes what it inserts.
         printf '%s\n' $candidates
-    else if not contains -- "$words[2]" cd path
+    else
+        # <weka-only>
         # A file name wouldn't be a worktree.
+        if contains -- "$words[2]" cd path
+            return
+        end
+        # </weka-only>
         __fish_complete_path "$current"
     end
 end

@@ -1,8 +1,10 @@
+# <weka-only>
 # PowerShell completion for weka, and the function that "weka cd" needs.
 #
 # To install it, add this line to your profile (the path in $PROFILE):
 #
 #   weka completion powershell | Out-String | Invoke-Expression
+# </weka-only>
 
 Register-ArgumentCompleter -Native -CommandName 'weka', 'weka.cmd', 'weka.ps1' -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
@@ -55,15 +57,17 @@ Register-ArgumentCompleter -Native -CommandName 'weka', 'weka.cmd', 'weka.ps1' -
     $name = [string]$commandAst.GetCommandName()
     $command = Get-Command -Name $name -ErrorAction Ignore | Select-Object -First 1
     if ($command -is [System.Management.Automation.AliasInfo]) { $command = $command.ResolvedCommand }
-    # The function at the end of this script runs the first of these.
+    # weka's own function runs the first of these.
     $isFunction = $command -is [System.Management.Automation.FunctionInfo]
     if ($isFunction) {
         $command = Get-Command -Name $command.Name -CommandType ExternalScript, Application -ErrorAction Ignore | Select-Object -First 1
     }
     if ($command) { $name = $command.Name }
     if ($name -match '\.(cmd|bat)$') { $unsafe = '[&|<>^%"!]' }
+    # <weka-only>
     # For 'weka cd', the function passes the name on in base64.
     if ($isFunction -and $words[0] -ceq 'cd') { $unsafe = '[^\s\S]' }
+    # </weka-only>
 
     $found = $false
     foreach ($candidate in $text.Split([char]10)) {
@@ -76,6 +80,7 @@ Register-ArgumentCompleter -Native -CommandName 'weka', 'weka.cmd', 'weka.ps1' -
         [System.Management.Automation.CompletionResult]::new($quoted, $candidate, 'ParameterValue', $candidate)
     }
 
+    # <weka-only>
     # Returning nothing makes PowerShell complete file names, which wouldn't be
     # worktrees. Offering the typed word keeps it as it is. It can't be empty, and
     # $null is an error before PowerShell 7.7.
@@ -83,4 +88,5 @@ Register-ArgumentCompleter -Native -CommandName 'weka', 'weka.cmd', 'weka.ps1' -
         $typed = if ($wordToComplete) { $wordToComplete } else { ' ' }
         [System.Management.Automation.CompletionResult]::new($typed, $typed, 'ParameterValue', $typed)
     }
+    # </weka-only>
 }

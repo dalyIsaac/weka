@@ -235,6 +235,15 @@ const envVariable = z.union(
 );
 
 /**
+ * What a custom CLI can be called. The name goes into shell scripts, so it can't
+ * have characters that a shell acts on. A command `node` would run itself.
+ */
+export const CLI_NAME_PATTERN = /^(?!(weka|node)$)[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** A relative path, with forward slashes, that stays in the repository. */
+const CLI_PATH_PATTERN = /^(?!\/)(?!(.*\/)?\.\.(\/|$))(?!.*\\).+$/;
+
+/**
  * The shape of weka.json, and the single source of truth for both the
  * validator and the published JSON Schema (see src/schema.mts).
  */
@@ -307,6 +316,25 @@ export const configSchema = z.strictObject({
     .optional()
     .describe(
       "Environment variables for the dev container, by their name in it. Only these are forwarded from the host.",
+    ),
+  cli: z
+    .record(
+      z
+        .string()
+        .regex(
+          CLI_NAME_PATTERN,
+          "use letters, digits, dots, hyphens and underscores, starting with a letter or a digit, and not weka or node",
+        ),
+      z
+        .string()
+        .regex(
+          CLI_PATH_PATTERN,
+          "use a path in the repository, relative to its root, with forward slashes",
+        ),
+    )
+    .optional()
+    .describe(
+      "Commands of your own for the dev container, as name: the Node.js file that it runs, relative to the repository root. weka up puts them on the container's PATH.",
     ),
   // Validated only for unsupported keys (see checkDevcontainer); the dev
   // container CLI validates the rest. The JSON Schema embeds the full

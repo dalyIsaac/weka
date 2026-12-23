@@ -276,6 +276,8 @@ In a terminal, it first prints the worktree's [name in its colour](#colours-and-
 The container must be running.
 The command runs in the workspace folder, and `weka exec` exits with its exit code.
 
+`weka exec`, `weka shell` and the [harnesses](harnesses.md) set `TERM` and `COLORTERM` in the container to match your terminal's colours, unless `weka.json` sets them.
+
 Everything after `--` is passed on unchanged, without a shell.
 For pipes or variables inside the container, run a shell yourself:
 

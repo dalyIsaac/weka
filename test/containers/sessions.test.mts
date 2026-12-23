@@ -178,6 +178,12 @@ describe(
       assert.equal(bash.status, 3, bash.stderr);
       assert.match(bash.stdout, /bash\nlogin\n$/);
 
+      const colours = inTerminal(
+        `"${process.execPath}" "${DIST_CLI}" exec -- sh -c 'echo "$TERM $COLORTERM"'`,
+        { cwd: worktree, env: { ...environment(), COLORTERM: "truecolor" } },
+      );
+      assert.match(colours.stdout, /xterm-256color truecolor/);
+
       // In a terminal, the title is first.
       const terminal = inTerminal(`"${process.execPath}" "${DIST_CLI}" shell`, {
         cwd: worktree,

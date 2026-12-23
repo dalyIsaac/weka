@@ -908,6 +908,7 @@ export async function up(
   prepareHarnesses(result.stdout, {
     harnesses,
     signedIn: isSignedIn(harnesses, devcontainer, declared, env),
+    folder,
     cwd: worktree,
     warn,
   });

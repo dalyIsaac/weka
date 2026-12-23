@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { VSCODE_AREAS, type Colour } from "./colour.mts";
 import { ownedFieldProblems } from "./config.mts";
 import { shortHash, slugify } from "./names.mts";
 
@@ -39,6 +40,8 @@ export interface GenerateInput {
   gitDir: string;
   /** The value of the weka.config label (see configHash). Without it there is no such label. */
   configHash?: string;
+  /** The worktree's colour, for its VS Code window. Without it no colours are added. */
+  colour?: Colour;
   /** Named ports from `weka.json`, with their reserved host ports. */
   ports: Readonly<Record<string, PortMapping>>;
   /** Set when the engine is Podman on Linux. Only for Compose: the dev container CLI handles the rest itself. */
@@ -127,11 +130,66 @@ function mergeArrays(base: unknown[], extra: unknown[]): unknown[] {
   return merged;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {};
+  return isRecord(value) ? { ...value } : {};
+}
+
+/**
+ * `value` with the object at `path` in it changed by `change`, and missing
+ * objects on the way added. When something there isn't an object, `value` is
+ * returned as it is.
+ */
+function changeAt(
+  value: unknown,
+  path: readonly string[],
+  change: (found: Record<string, unknown>) => Record<string, unknown>,
+): unknown {
+  if (value !== undefined && !isRecord(value)) return value;
+  const found = value ?? {};
+  const [key, ...rest] = path;
+  if (key === undefined) return change(found);
+  return { ...found, [key]: changeAt(found[key], rest, change) };
+}
+
+/**
+ * Adds `colour` to the user's `workbench.colorCustomizations`. An area where
+ * the user has set any colour, for every theme or in a `[Theme]` block, is left
+ * to them: weka's text could be unreadable on their background.
+ */
+function addColour(
+  user: Record<string, unknown>,
+  colour: Colour,
+): Record<string, unknown> {
+  const taken = new Set(
+    Object.entries(user).flatMap(([key, value]) =>
+      key.startsWith("[") && isRecord(value) ? Object.keys(value) : [key],
+    ),
+  );
+  const result = { ...user };
+  for (const { background, foregrounds } of VSCODE_AREAS) {
+    if ([background, ...foregrounds].some((key) => taken.has(key))) continue;
+    result[background] = colour.background;
+    for (const key of foregrounds) result[key] = colour.foreground;
   }
-  return Object.fromEntries(Object.entries(value));
+  return result;
+}
+
+/** The devcontainer section with `colour`, if given, in its VS Code settings. */
+function withColour(
+  section: Record<string, unknown>,
+  colour: Colour | undefined,
+): Record<string, unknown> {
+  if (colour === undefined) return section;
+  const customizations = changeAt(
+    section["customizations"],
+    ["vscode", "settings", "workbench.colorCustomizations"],
+    (found) => addColour(found, colour),
+  );
+  return { ...section, customizations };
 }
 
 /** `file` in the host directory `dir`, joined with the separator `dir` uses. */
@@ -188,7 +246,8 @@ function podmanLines(podman: PodmanOptions | undefined): string[] {
  * (see ownedFieldProblems) is an error and throws. weka's `name`, `appPort`
  * and `workspaceMount` replace the section's, and `mounts`, `runArgs`,
  * `containerEnv` and (for Compose) `dockerComposeFile` are merged rather than
- * replaced.
+ * replaced. The worktree's colour is added to the VS Code settings in
+ * `customizations`, where the user's own colours win.
  *
  * Git works in the container because the git common directory is mounted, and
  * copies of the two files that hold host paths are mounted over the originals
@@ -212,7 +271,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
       `the devcontainer section conflicts with weka: ${problems.join("; ")}`,
     );
   }
-  const user = { ...input.devcontainer };
+  const user = withColour({ ...input.devcontainer }, input.colour);
   const name = containerName(input.repo, input.worktree);
   const labels: Record<string, string> = {
     [LABEL_REPO]: shortHash(input.repo),

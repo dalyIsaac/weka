@@ -115,7 +115,7 @@ function docker(
   cwd: string,
   args: readonly string[],
   what: string,
-  options: Pick<ExecOptions, "env" | "timeoutMs"> = {},
+  options: Pick<ExecOptions, "env" | "input" | "timeoutMs"> = {},
 ): string {
   return succeeded(exec("docker", args, { cwd, ...options }), what).stdout;
 }
@@ -137,6 +137,19 @@ export function projectEnv(project: string): NodeJS.ProcessEnv {
   }
   env["COMPOSE_PROJECT_NAME"] = project;
   return env;
+}
+
+/** Runs `command` in a running container as root, with `input` as its stdin, and returns what it printed. */
+export function runAsRoot(
+  id: string,
+  { command, input }: { command: readonly string[]; input: string },
+  cwd: string,
+  timeoutMs: number,
+): string {
+  return docker(cwd, ["exec", "-i", "-u", "0", id, ...command], "docker exec", {
+    input,
+    timeoutMs,
+  });
 }
 
 /** Every container, running or not, that has all of `labels` (`name=value`). */

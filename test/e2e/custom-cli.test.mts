@@ -132,8 +132,9 @@ function kaka(
   });
   return {
     status: result.status ?? 1,
+    // Windows programs, and Node.js's own stack traces there, end lines with \r\n.
     stdout: result.stdout.replaceAll("\r\n", "\n"),
-    stderr: result.stderr,
+    stderr: result.stderr.replaceAll("\r\n", "\n"),
   };
 }
 

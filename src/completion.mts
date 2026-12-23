@@ -12,15 +12,20 @@ export type Completable = Pick<
   "name" | "aliases" | "args" | "maxPositionals" | "flags" | "candidates"
 > & {
   /** Options that take a value, as `--from <branch>` or `--from=<branch>`. `value` names the kind of value. */
-  valueFlags?: Readonly<Record<string, { value: string }>>;
+  valueFlags?: Readonly<
+    Record<string, { value: string; choices?: readonly string[] }>
+  >;
+  /** The fixed choices for each argument, instead of `candidates`. The last ones also count for any arguments after it. */
+  argumentChoices?: readonly (readonly string[])[];
 };
 
 /** The hidden command that the shell scripts call. It isn't in COMMANDS, so help doesn't list it. */
 export const COMPLETE_COMMAND = "__complete";
 
+export const HELP_OPTIONS = ["-h", "--help"];
+export const VERSION_OPTIONS = ["-v", "--version"];
 /** What `weka` accepts without a command. */
-const ROOT_OPTIONS = ["-h", "--help", "-v", "--version"];
-const HELP_OPTIONS = ["-h", "--help"];
+const ROOT_OPTIONS = [...HELP_OPTIONS, ...VERSION_OPTIONS];
 
 /** The names a repository offers. Each is only looked up when it is needed. */
 export interface Names {
@@ -62,8 +67,15 @@ function positionalCandidates(
   command: Completable,
   prefix: string,
   names: Names,
+  /** How many arguments come before it. */
+  index: number,
 ): readonly string[] {
-  const { candidates } = command;
+  const { argumentChoices, candidates } = command;
+  if (argumentChoices !== undefined) {
+    return argumentChoices[Math.min(index, argumentChoices.length - 1)] ?? [];
+  }
+  // A list of choices, or a branch, is only for the first argument.
+  if (index > 0) return [];
   if (Array.isArray(candidates)) return candidates;
   if (candidates === "branches") return names.branches().filter(isUsable);
   if (!command.args.includes("<branch or name>")) return [];
@@ -100,13 +112,14 @@ function readGiven(command: Completable, words: readonly string[]): Given {
   return given;
 }
 
-/** The values for an option. Only branches can be completed. */
+/** The values for an option: its choices, or branches. */
 function valueCandidates(
   command: Completable,
   option: string,
   names: Names,
 ): string[] {
-  const value = command.valueFlags?.[option]?.value ?? "";
+  const { value = "", choices } = command.valueFlags?.[option] ?? {};
+  if (choices !== undefined) return [...choices];
   return value.includes("branch") ? names.startPoints().filter(isUsable) : [];
 }
 
@@ -118,6 +131,7 @@ export function complete(
   words: readonly string[],
   commands: readonly Completable[],
   names: Names,
+  rootOptions: readonly string[] = ROOT_OPTIONS,
 ): string[] {
   const prefix = words.at(-1) ?? "";
   const before = words.slice(0, -1);
@@ -128,7 +142,7 @@ export function complete(
   if (name === undefined) {
     return matching(
       prefix.startsWith("-")
-        ? ROOT_OPTIONS
+        ? rootOptions
         : commands.flatMap((c) => [c.name, ...c.aliases]),
     );
   }
@@ -158,9 +172,9 @@ export function complete(
     ]);
   }
   if (given.positionals >= command.maxPositionals) return [];
-  // A list of choices, or a branch, is only for the first argument.
-  if (given.positionals > 0) return [];
-  return matching(positionalCandidates(command, prefix, names));
+  return matching(
+    positionalCandidates(command, prefix, names, given.positionals),
+  );
 }
 
 function nameOf(info: { branch: string | undefined; path: string }): string {
@@ -270,11 +284,13 @@ export function completeOutput(
   args: readonly string[],
   commands: readonly Completable[],
   cwd?: string,
+  rootOptions?: readonly string[],
 ): string {
   const { words, encode } = wordsFromShell(args);
   let text = "";
   try {
-    text = complete(words, commands, repositoryNames(cwd ?? process.cwd()))
+    const names = repositoryNames(cwd ?? process.cwd());
+    text = complete(words, commands, names, rootOptions)
       .map((candidate) => `${candidate}\n`)
       .join("");
   } catch {

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-
 import {
   COMPLETE_COMMAND,
   completeOutput,
@@ -17,22 +15,10 @@ import {
 } from "./commands.mts";
 import { configProblem, loadConfig } from "./config.mts";
 import { CD_COMMAND } from "./folder-commands.mts";
+import { getVersion } from "./version.mts";
 
 export type { RunResult } from "./commands.mts";
-
-export function getVersion(): string {
-  const pkgUrl = new URL("../package.json", import.meta.url);
-  const pkg: unknown = JSON.parse(readFileSync(pkgUrl, "utf8"));
-  if (
-    typeof pkg !== "object" ||
-    pkg === null ||
-    !("version" in pkg) ||
-    typeof pkg.version !== "string"
-  ) {
-    throw new Error("package.json has no version");
-  }
-  return pkg.version;
-}
+export { getVersion } from "./version.mts";
 
 export interface RunOptions {
   /** The directory commands run in. Defaults to the current directory. */

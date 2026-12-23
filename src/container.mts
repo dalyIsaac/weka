@@ -5,7 +5,7 @@ import {
   LABEL_WORKTREE,
   composeProjectName,
 } from "./devcontainer-config.mts";
-import { exec, type ExecOptions, type ExecResult } from "./exec.mts";
+import { exec, sleep, type ExecOptions, type ExecResult } from "./exec.mts";
 import { shortHash } from "./names.mts";
 import type { WorktreeKey } from "./ports.mts";
 
@@ -339,6 +339,23 @@ export function removeResources(
 const CLI_IMAGE =
   /^(?:localhost\/)?(vsc-.+-[0-9a-f]{64})(-features)?(-uid)?(:latest)?$/;
 
+/** What Docker says when an image goes while it lists them all. */
+const IMAGE_WENT = /content digest sha256:[0-9a-f]{64}: not found/;
+
+/**
+ * The lines that `docker image ls` prints. Lists them again when an image went
+ * meanwhile, since something else, such as another weka, may be removing its own.
+ */
+export function listImages(cwd: string, ...args: string[]): string[] {
+  for (let retries = 4; ; retries--) {
+    const result = exec("docker", ["image", "ls", ...args], { cwd });
+    if (result.ok || retries === 0 || !IMAGE_WENT.test(result.stderr)) {
+      return outputLines(succeeded(result, "docker image ls").stdout);
+    }
+    sleep(250);
+  }
+}
+
 /**
  * The images that were built for one worktree: those named after its Compose
  * project, which weka and Compose both do, and those that the dev container CLI
@@ -351,13 +368,7 @@ export function worktreeImages(
   cwd: string,
 ): string[] {
   const stems = new Set(own.flatMap((c) => CLI_IMAGE.exec(c.image)?.[1] ?? []));
-  return outputLines(
-    docker(
-      cwd,
-      ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
-      "docker image ls",
-    ),
-  )
+  return listImages(cwd, "--format", "{{.Repository}}:{{.Tag}}")
     .filter((ref) => ref.endsWith(":latest"))
     .map((ref) => ref.slice(0, -":latest".length))
     .filter((ref) => {

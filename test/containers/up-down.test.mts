@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { listImages } from "../../src/container.mts";
 import {
   composeProjectName,
   LABEL_REPO,
@@ -130,29 +131,16 @@ function buildImage(
 }
 
 /**
- * The lines that `docker images` prints. Docker fails when a test running at
- * the same time removes an image while it lists them, so then this lists again.
- */
-function imageLines(...args: string[]): string[] {
-  for (let attempt = 1; ; attempt++) {
-    const result = exec("docker", ["images", ...args], { timeoutMs: 300_000 });
-    if (result.ok) return lines(result.stdout);
-    const raced = /content digest sha256:\w+: not found/.test(result.stderr);
-    assert.ok(raced && attempt < 10, `docker images: ${result.stderr}`);
-  }
-}
-
-/**
  * Removes the images that carry `token` in their name or their test label. An
  * image can't go before those built on it, so it takes a few passes.
  */
 function removeImages(token: string): void {
   const remaining = (): string[] => [
     ...new Set([
-      ...imageLines("--format", "{{.Repository}}:{{.Tag}}").filter(
+      ...listImages(".", "--format", "{{.Repository}}:{{.Tag}}").filter(
         (ref) => ref.includes(token) && !ref.endsWith(":<none>"),
       ),
-      ...imageLines("-aq", "--filter", `label=${LABEL_TEST}=${token}`),
+      ...listImages(".", "-aq", "--filter", `label=${LABEL_TEST}=${token}`),
     ]),
   ];
   for (let pass = 0; pass < 4; pass++) {
@@ -640,7 +628,7 @@ describe(
       assert.equal(removed.stderr, "");
       const image = `${isPodman() ? "localhost/" : ""}${fx.project}`;
       assert.ok(removed.stdout.includes(`  image ${image}\n`), removed.stdout);
-      const names = lines(docker("images", "--format", "{{.Repository}}"));
+      const names = listImages(".", "--format", "{{.Repository}}");
       assert.deepEqual(
         names.filter((name) => name.includes(fx.slug)),
         [],

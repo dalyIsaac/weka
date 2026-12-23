@@ -1,15 +1,12 @@
 import { readSync } from "node:fs";
 
 import type { Context } from "./commands.mts";
+import { sleep } from "./exec.mts";
 
 /** How long to wait before reading stdin again after it reports EAGAIN. */
 const RETRY_MS = 10;
 
 const STDIN = 0;
-
-function sleep(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
 
 /** Reads one line from stdin, or what there is of it before the input ends. */
 function readLine(): string {

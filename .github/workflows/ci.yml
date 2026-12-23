@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
 
+# A new push to a pull request cancels its older run. Each run on main has a
+# group of its own, so it always finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

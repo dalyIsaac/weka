@@ -98,6 +98,9 @@ The dev container is named after the folder, and the branch keeps its own name.
 Other commands accept either name, and `weka ls` lists the worktree under its folder name.
 `weka new` refuses a `--name` that is taken, or that can't be used as a folder and container name, such as one with a `/`.
 
+When the dev container has started, `weka new` lists commands to run next.
+They include one for each [harness](harnesses.md) in the new worktree's `weka.json`, and `weka claude`, which is built in.
+
 If the dev container can't start, the worktree is kept.
 Fix the problem, then run [`weka up`](#weka-up-branch-or-name).
 

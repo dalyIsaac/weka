@@ -87,6 +87,24 @@ CI runs the type check, the linter, the schema check, the pin check, fallow and 
 A separate job runs the tests with coverage, shows the table in the job summary and uploads `coverage/lcov.info` as an artifact.
 The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current LTS.
 
+### `wk`
+
+In the [dev container](#in-a-dev-container), `wk` runs the usual tasks, from any folder of the worktree:
+
+| Command                      | What it does                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `wk check`                   | Run the type check, linter, schema check, pin check and fallow, and list what failed |
+| `wk check --fix`             | First update `schema.json`, and fix lint and format problems                         |
+| `wk test`                    | The same as `npm test`                                                               |
+| `wk test <suite>`            | Build, then run `unit`, `e2e`, `containers` or `shells`                              |
+| `wk test e2e -- --test-only` | Pass options on to `node --test`                                                     |
+
+`wk test containers` and `wk test shells` set the variable that those tests need.
+On your machine, use `node scripts/wk.mts` instead.
+
+`wk` is a [custom CLI](docs/custom-clis.md), in `scripts/wk.mts`.
+CI runs the npm scripts themselves.
+
 ## Dependencies
 
 Every dependency in `package.json` is pinned to an exact version, and `package-lock.json` is committed.

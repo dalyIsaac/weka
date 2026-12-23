@@ -33,6 +33,7 @@ The login is kept for all the worktrees of that repository.
 
 Weka copies the variables that turn Bedrock on, and choose its region and models, from `env` in your `~/.claude/settings.json`.
 It leaves the others there out, such as keys and endpoint URLs.
+Claude Code uses these instead of variables with the same names in `weka.json`.
 
 Forward your credentials with the `devcontainer` section:
 

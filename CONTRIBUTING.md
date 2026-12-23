@@ -228,6 +228,7 @@ Real-container tests are in `test/containers/`.
 They run `weka up`, `down`, `rm`, `exec`, `shell` and harnesses against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing engine fails them.
+`npm run test:containers` runs one file at a time, because Podman can lose a port or an image layer when many tests create and remove things at once.
 CI runs them on Linux only, in one job with Docker and one for each supported version of Podman.
 
 To run them locally, you need a running container engine.

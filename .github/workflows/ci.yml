@@ -85,6 +85,58 @@ jobs:
         env:
           WEKA_REAL_CONTAINERS: "1"
 
+  podman:
+    name: dev container tests (Podman ${{ matrix.podman }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each runner image comes with its own version of Podman.
+        include:
+          - os: ubuntu-26.04
+            podman: "5"
+          - os: ubuntu-24.04
+            podman: "4.9"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - name: Make docker run rootless Podman
+        run: |
+          bin="$RUNNER_TEMP/podman-bin"
+          mkdir -p "$bin"
+          printf '#!/bin/sh\nexec podman "$@"\n' > "$bin/docker"
+          # `podman compose` runs this one, not the runner's own.
+          curl -fsSL -o "$bin/docker-compose" \
+            https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64
+          echo "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  $bin/docker-compose" | sha256sum --check
+          chmod +x "$bin/docker" "$bin/docker-compose"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "PODMAN_COMPOSE_PROVIDER=$bin/docker-compose" >> "$GITHUB_ENV"
+          # The --rebuild test runs a registry without TLS on a loopback address.
+          mkdir -p ~/.config/containers/registries.conf.d
+          printf '[[registry]]\nlocation = "127.0.0.1"\ninsecure = true\n' > ~/.config/containers/registries.conf.d/weka.conf
+          # The dev container CLI expects this name for images that Compose builds.
+          mkdir -p ~/.config/containers/containers.conf.d
+          printf '[engine]\ncompat_api_enforce_docker_hub = false\n' > ~/.config/containers/containers.conf.d/weka.conf
+          # Docker Compose talks to Podman's API service.
+          systemctl --user start podman.socket
+      - name: Check that docker is the expected Podman
+        run: |
+          docker --version
+          docker --version | grep -F "podman version ${{ matrix.podman }}."
+          test "$(docker info --format '{{.Host.Security.Rootless}}')" = true
+          docker compose version
+      - run: npm run build
+      - name: Run the dev container tests
+        run: npm run test:containers
+        env:
+          WEKA_REAL_CONTAINERS: "1"
+
   shells:
     name: shell completion tests (ubuntu-latest)
     runs-on: ubuntu-latest

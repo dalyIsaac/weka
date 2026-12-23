@@ -226,9 +226,16 @@ Real-container tests are in `test/containers/`.
 They run `weka up`, `down`, `rm`, `exec` and `shell` against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing engine fails them.
-CI runs them in a separate job on Linux only.
+CI runs them on Linux only, in one job with Docker and one for each supported version of Podman.
 
 To run them locally, you need a running container engine.
+With Podman, see [what Weka needs](docs/commands.md#podman), and allow the tests' registry in `~/.config/containers/registries.conf`:
+
+```toml
+[[registry]]
+location = "127.0.0.1"
+insecure = true
+```
 
 ```sh
 npm run build

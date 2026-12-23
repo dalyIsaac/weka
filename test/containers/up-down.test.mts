@@ -45,8 +45,8 @@ const IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
 const PORT = 3000;
 /** The label the test Dockerfiles put on their images, so those can be found again. */
 const LABEL_TEST = "weka.test";
-/** A registry of the test's own, so that it can move a tag. */
-const REGISTRY_IMAGE = "registry:2";
+/** A registry of the test's own, so that it can move a tag. Podman needs the full name. */
+const REGISTRY_IMAGE = "docker.io/library/registry:2";
 
 /** Runs docker, fails when it does, and returns its output. */
 function docker(...args: string[]): string {
@@ -54,6 +54,10 @@ function docker(...args: string[]): string {
   assert.ok(result.ok, `docker ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
+
+/** Whether `docker` runs Podman, or only the given major version of it. */
+const isPodman = (major = ""): boolean =>
+  docker("--version").includes(`podman version ${major}`);
 
 const lines = (text: string): string[] =>
   text.split(/\r?\n/).filter((line) => line !== "");
@@ -374,7 +378,7 @@ describe(
   () => {
     before(() => {
       // A missing engine fails the tests here; it never skips them.
-      docker("info", "--format", "{{.ServerVersion}}");
+      docker("info");
       // Fetched once, rather than by several tests at once.
       if (!exec("docker", ["image", "inspect", IMAGE]).ok) {
         docker("pull", "-q", IMAGE);
@@ -473,7 +477,7 @@ describe(
       const again = await fx.weka(["up", "--yes"]);
       assert.equal(again.status, 1, again.stdout);
       const second = fx.container();
-      assert.notEqual(second, id);
+      assert.notEqual(second, id, again.stderr);
       assert.equal(fx.inside(second, "cat /tmp/weka-post-create"), "ran");
     });
 
@@ -520,18 +524,21 @@ describe(
 
       // Runs the steps again, as after losing the build cache. Later builds
       // then reuse the new layers, whose folders have other modified times.
-      docker(
-        "build",
-        "-q",
-        "--no-cache",
-        "-t",
-        `${fx.project}-uncached`,
-        "-f",
-        join(fx.worktree, ".devcontainer", "Dockerfile"),
-        fx.worktree,
-      );
-      assert.match((await fx.ok("up")).stdout, /already running/);
-      assert.equal(fx.container(), first);
+      // weka can't see past those with Podman (see docs/commands.md).
+      if (!isPodman()) {
+        docker(
+          "build",
+          "-q",
+          "--no-cache",
+          "-t",
+          `${fx.project}-uncached`,
+          "-f",
+          join(fx.worktree, ".devcontainer", "Dockerfile"),
+          fx.worktree,
+        );
+        assert.match((await fx.ok("up")).stdout, /already running/);
+        assert.equal(fx.container(), first);
+      }
 
       writeText(join(fx.worktree, "copied.txt"), "two\n");
       assert.match(
@@ -550,7 +557,8 @@ describe(
       );
       assert.equal(removed.status, 0, removed.stderr);
       assert.equal(removed.stderr, "");
-      assert.ok(removed.stdout.includes(`  image ${fx.project}\n`));
+      const image = `${isPodman() ? "localhost/" : ""}${fx.project}`;
+      assert.ok(removed.stdout.includes(`  image ${image}\n`), removed.stdout);
       const names = lines(docker("images", "--format", "{{.Repository}}"));
       assert.deepEqual(
         names.filter((name) => name.includes(fx.slug)),
@@ -659,9 +667,12 @@ describe(
         const marker = (id: string): string => fx.inside(id, "cat /opt/marker");
         assert.match((await fx.ok("up")).stdout, /^Created/);
         const first = fx.container();
-        assert.equal(marker(first), "old");
-        assert.match((await fx.ok("up")).stdout, /already running/);
-        assert.equal(fx.container(), first);
+        // Podman 5.5 and later fetch it in any build (see docs/commands.md).
+        if (!isPodman("5.")) {
+          assert.equal(marker(first), "old");
+          assert.match((await fx.ok("up")).stdout, /already running/);
+          assert.equal(fx.container(), first);
+        }
 
         assert.match(
           (await fx.ok("up", "--rebuild", "--yes")).stdout,
@@ -837,17 +848,20 @@ describe(
       assert.deepEqual(all.map(isRunning), [true, true]);
       await fx.checkContainer(app);
 
-      // Runs the build's steps again, as after losing the build cache.
-      docker(
-        "build",
-        "-q",
-        "--no-cache",
-        "-t",
-        `${fx.project}-uncached`,
-        join(fx.worktree, ".devcontainer"),
-      );
-      assert.match((await fx.ok("up")).stdout, /already running/);
-      assert.equal(fx.container("app"), app);
+      // Runs the build's steps again, as after losing the build cache. weka
+      // can't see past that with Podman (see docs/commands.md).
+      if (!isPodman()) {
+        docker(
+          "build",
+          "-q",
+          "--no-cache",
+          "-t",
+          `${fx.project}-uncached`,
+          join(fx.worktree, ".devcontainer"),
+        );
+        assert.match((await fx.ok("up")).stdout, /already running/);
+        assert.equal(fx.container("app"), app);
+      }
 
       const side = fx.container("side");
       docker("exec", side, "sh", "-c", "echo kept > /data/file");
@@ -866,8 +880,9 @@ describe(
       const second = fx.container("app");
       assert.notEqual(second, app);
       assert.equal(fx.inside(second, "printenv WEKA_IT_CHANGED"), "yes");
-      assert.equal(fx.container("side"), side);
-      assert.equal(kept(side), "kept");
+      // Compose recreates every service with Podman 4 (see docs/commands.md).
+      if (!isPodman("4.")) assert.equal(fx.container("side"), side);
+      assert.equal(kept(fx.container("side")), "kept");
 
       // The side service's own configuration changes.
       writeText(

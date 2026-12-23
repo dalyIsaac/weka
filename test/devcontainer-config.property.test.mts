@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
+import { VSCODE_AREAS, worktreeColour } from "../src/colour.mts";
 import { OWNED_ENV_PATTERN, parseConfigValue } from "../src/config.mts";
 import {
   GITDIR_COPY,
@@ -124,6 +125,54 @@ function drawPorts(tc: hegel.TestCase): Record<string, PortMapping> {
   );
 }
 
+const COLOURS = "workbench.colorCustomizations";
+const COLOUR_PATH = ["customizations", "vscode", "settings", COLOURS];
+
+/** Customizations with colours of the user's own, or something else on the way to them. */
+function drawCustomizations(tc: hegel.TestCase): unknown {
+  const key = gs.sampledFrom([
+    ...VSCODE_AREAS.flatMap((area) => [area.background, ...area.foregrounds]),
+    "editor.background",
+  ]);
+  const colours = (): Record<string, unknown> =>
+    Object.fromEntries(
+      tc
+        .draw(gs.arrays(key, { maxSize: 3 }))
+        .map((name) => [name, tc.draw(gs.sampledFrom(["#123456", null]))]),
+    );
+  let value: unknown = colours();
+  if (tc.draw(gs.booleans())) {
+    value = { ...colours(), "[Some Theme]": colours(), "[Odd]": "text" };
+  }
+  // The keys around it, from the inside out.
+  for (const name of COLOUR_PATH.slice(1).toReversed()) {
+    const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 9 }));
+    if (kind === 0) value = tc.draw(gs.sampledFrom([null, "text", 5, [1]]));
+    value = { other: [name], ...(kind === 1 ? {} : { [name]: value }) };
+  }
+  return value;
+}
+
+/** What is at `path` in `value`: undefined when missing, or "blocked" by something that isn't an object. */
+function coloursAt(value: unknown, path: string[] = COLOUR_PATH): unknown {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return "blocked";
+  const [key, ...rest] = path;
+  return key === undefined ? value : coloursAt(value[key], rest);
+}
+
+/** `value` without the object at `path`, nor objects on the way that are then empty. */
+function withoutColours(value: unknown, path: string[] = COLOUR_PATH): unknown {
+  const [key, ...rest] = path;
+  if (key === undefined) return undefined;
+  if (!isRecord(value) || !(key in value)) return value;
+  const { [key]: inner, ...others } = value;
+  const left = withoutColours(inner, rest);
+  const isEmpty = isRecord(left) && Object.keys(left).length === 0;
+  if (left !== undefined && !isEmpty) others[key] = left;
+  return others;
+}
+
 function drawInput(tc: hegel.TestCase): GenerateInput {
   const devcontainer = drawDevcontainer(tc);
   // The generator must still win when the section sets a field weka owns.
@@ -181,6 +230,9 @@ function drawInput(tc: hegel.TestCase): GenerateInput {
     gitDir: [gitCommonDir, "worktrees", slug].join(separator),
     ports: drawPorts(tc),
   };
+  if (tc.draw(gs.booleans())) {
+    devcontainer["customizations"] = drawCustomizations(tc);
+  }
   if (tc.draw(gs.booleans())) input.configHash = configHash([slug]);
   return input;
 }
@@ -360,6 +412,54 @@ describe("generateDevcontainer properties", () => {
         assert.deepEqual({ ...given, devcontainer, composeOverride }, without);
       },
       { testCases: 300 },
+    );
+  });
+
+  it("adds the colour to areas the user hasn't coloured, and changes nothing else", () => {
+    hegel.test(
+      (tc) => {
+        const input = drawInput(tc);
+        const colour = worktreeColour(tc.draw(unsafeName()));
+        const original = structuredClone(input);
+        const without = generateDevcontainer(input);
+        const given = generateDevcontainer({ ...input, colour });
+        assert.deepEqual(input, original, "the input isn't changed");
+        assert.deepEqual(
+          { ...given, devcontainer: withoutColours(given.devcontainer) },
+          { ...without, devcontainer: withoutColours(without.devcontainer) },
+        );
+
+        const before = coloursAt(input.devcontainer);
+        const after = coloursAt(given.devcontainer);
+        if (before === "blocked") {
+          assert.deepEqual(given, without);
+          return;
+        }
+        const user = record(before ?? {});
+        const expected = { ...user };
+        const themes = Object.values(user).filter(isRecord);
+        for (const { background, foregrounds } of VSCODE_AREAS) {
+          const keys = [background, ...foregrounds];
+          const isTheirs = [user, ...themes].some((colours) =>
+            keys.some((key) => key in colours),
+          );
+          if (isTheirs) continue;
+          for (const key of foregrounds) expected[key] = colour.foreground;
+          expected[background] = colour.background;
+        }
+        assert.deepEqual(after, expected);
+
+        const again = generateDevcontainer({
+          ...input,
+          colour,
+          devcontainer: {
+            ...record(input.devcontainer),
+            customizations: given.devcontainer["customizations"],
+          },
+        });
+        assert.deepEqual(again, given);
+      },
+      { testCases: 500 },
     );
   });
 

@@ -1,3 +1,4 @@
+// Uses only Node.js built-ins, because setup-local-weka imports it before `npm ci`.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 

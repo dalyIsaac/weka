@@ -10,6 +10,7 @@ import { fetchPrune, listWorktrees } from "./git.mts";
 import { confirmFromStdin } from "./confirm.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, releasePorts } from "./ports.mts";
+import { recordedName } from "./recorded-name.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
   describeResources,
@@ -97,6 +98,7 @@ export async function newWorktree(
     if (!created.ok) return fail(`weka new: ${created.error}`);
 
     const { entry, how } = created;
+    recordedName(entry);
     const branch = entry.branch ?? input;
     const origin =
       how === "existing-local"

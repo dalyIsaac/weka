@@ -728,15 +728,17 @@ describe("removing the images of a worktree", () => {
       db: { image: "db:1" },
     },
   };
-  const buildFixture = () =>
-    fixture({ "weka.json": COMPOSE_CONFIG, "compose.json": builds });
-
-  it("removes only those built for it, and none with --keep-images", () => {
-    const fx = buildFixture();
+  const buildFixture = () => {
+    const fx = fixture({ "weka.json": COMPOSE_CONFIG, "compose.json": builds });
     writeText(join(fx.primary, "Dockerfile"), "FROM base:1\n");
     git(fx.primary, ["add", "-A"]);
     git(fx.primary, ["commit", "-q", "-m", "Add a Dockerfile"]);
     git(fx.primary, ["push", "-q", "origin", "main"]);
+    return fx;
+  };
+
+  it("removes only those built for it, and none with --keep-images", () => {
+    const fx = buildFixture();
     for (const name of ["a", "a-b", "c", "d"]) fx.ok("new", name);
     const own = (slug: string): string => `${fx.project(slug)}-app`;
     const shared = ["base:1", "db:1", "shared-build"];
@@ -772,6 +774,35 @@ describe("removing the images of a worktree", () => {
 
     fx.ok("prune", "--all", "--yes");
     assert.deepEqual(images(fx), [own("c"), ...shared].toSorted());
+  });
+
+  it("lists them again when an image goes meanwhile, but not forever", () => {
+    const fx = buildFixture();
+    const listings = (): number =>
+      fx.fake
+        .calls()
+        .filter(({ args }) => args[0] === "image" && args[1] === "ls").length;
+    const rm = (fake: Record<string, string>) =>
+      fx.weka(["rm", "a", "--yes"], { fake });
+    fx.ok("new", "a");
+    const image = `${fx.project("a")}-app`;
+    assert.equal(listings(), 0);
+
+    const other = rm({ WEKA_FAKE_FAIL: "docker:image ls" });
+    assert.equal(other.status, 1);
+    assert.match(other.stderr, /docker image ls failed:\nfake failure/);
+    assert.equal(listings(), 1, "another error isn't tried again");
+
+    const forever = rm({ WEKA_FAKE_IMAGE_WENT: "100" });
+    assert.equal(forever.status, 1);
+    assert.match(forever.stderr, /content digest sha256:0+: not found/);
+    assert.equal(listings(), 6);
+    assert.ok(images(fx).includes(image));
+
+    // The first two of these fail.
+    const removed = rm({ WEKA_FAKE_IMAGE_WENT: "8" });
+    assert.equal(removed.status, 0, removed.stderr);
+    assert.ok(!images(fx).includes(image));
   });
 });
 

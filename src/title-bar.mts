@@ -1,5 +1,5 @@
 import { ansiRgb, type Colour } from "./colour.mts";
-import { BEGIN, END } from "./powershell.mts";
+import { BEGIN, END } from "./profile.mts";
 
 /** A POSIX sh function that prints a title, on a line filled with a background and foreground if given. */
 const PRINT_TITLE = String.raw`weka_title() {

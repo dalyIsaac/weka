@@ -103,7 +103,9 @@ let testStateDir: string | undefined;
  * exits. A WEKA_STATE_DIR that the caller set is kept, but one inherited from the
  * developer's shell is not.
  */
-function withStateDir(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function withStateDir(
+  env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
   const given = env["WEKA_STATE_DIR"];
   if (given && given !== process.env["WEKA_STATE_DIR"]) return env;
   if (testStateDir === undefined) {

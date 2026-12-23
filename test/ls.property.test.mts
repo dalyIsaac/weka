@@ -6,9 +6,9 @@ import * as gs from "@hegeldev/hegel/generators";
 
 import {
   renderWorktrees,
-  type ContainerState,
   type WorktreeRow,
 } from "../src/worktree-commands.mts";
+import type { ContainerState } from "../src/container-state.mts";
 import { branchName, portName, portNumber } from "./support/generators.mts";
 
 const STATES: ContainerState[] = ["running", "stopped", "none", "unknown"];

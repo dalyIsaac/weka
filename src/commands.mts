@@ -9,7 +9,6 @@ import {
   findRepoRoot,
   loadConfig,
   configProblem,
-  type Config,
 } from "./config.mts";
 import { SHELLS, completionCommand } from "./completion-scripts.mts";
 import {
@@ -19,6 +18,7 @@ import {
 } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
 import { logo } from "./logo.mts";
+import { askForMissing, type Prompter } from "./missing.mts";
 import { installSchema } from "./schema.mts";
 import {
   codeWorktree,
@@ -34,6 +34,8 @@ import {
   removeWorktreeCommand,
 } from "./worktree-commands.mts";
 
+import type { Entry } from "./worktrees.mts";
+
 export interface RunResult {
   exitCode: number;
   stdout: string;
@@ -46,18 +48,24 @@ export interface Context {
   /** Whether output may use ANSI colours. */
   color: boolean;
   /**
-   * Asks a yes/no question before a destructive step. Defaults to reading stdin.
+   * Asks a yes/no question before a destructive step. Defaults to prompts in a terminal, or else to reading stdin.
    * An answer that is neither gives `fallback`, which is false by default.
    */
   confirm?: (question: string, fallback?: boolean) => boolean;
   /** Whether a person can answer, so that optional questions are worth asking. */
   interactive?: boolean;
+  /** Whether stdin and stdout are both terminals, so that weka can show prompts. */
+  terminal?: boolean;
+  /** Asks for arguments that were left out. Defaults to prompts in the terminal. */
+  prompter?: Prompter;
   /** Finds the user's PowerShell profiles. Tests set it, so they never edit the real ones. */
   powerShellProfiles?: () => string[];
 }
 
 export interface Parsed {
   positionals: string[];
+  /** The worktree chosen in a prompt. Its name is in `positionals` too, but another worktree's folder can have that name. */
+  worktree?: Entry;
   /** The command's own options that were given, such as `--laser`. */
   flags: string[];
   /** The values of the command's options that take one, by option, such as `--from`. */
@@ -284,7 +292,7 @@ export const COMMANDS: readonly Command[] = [
     aliases: [],
     args: "[<url> [<dir>]]",
     summary:
-      "Clone a repository, or adopt the clone you are in, and create its worktrees folder",
+      "Clone a repository, or adopt the clone you are in, create its worktrees folder, and offer to set up your shell",
     maxPositionals: 2,
     flags: {},
     passthrough: false,
@@ -347,10 +355,10 @@ function commandHelp(command: Command): string {
   }
   if (command.args.includes("<branch or name>")) {
     const defaults = command.args.includes("[<branch or name>]")
-      ? " Defaults to the current worktree."
-      : " It is required.";
+      ? " Defaults to the current worktree. Outside a worktree, weka asks for it."
+      : " When it is left out, weka asks for it.";
     sections.push(
-      `Arguments:\n  <branch or name>  A branch or worktree name.${defaults}`,
+      `Arguments:\n  <branch or name>  A branch or worktree name.${defaults} Without a terminal, weka fails instead of asking.`,
     );
   }
   if (command.name === "setup") {
@@ -443,6 +451,16 @@ function parseArguments(
   return { positionals, flags, values, rest };
 }
 
+/** Runs the command, once it has the `<branch or name>` it needs. */
+async function askThenRun(
+  command: Command,
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
+  const ready = await askForMissing(command, parsed, context);
+  return "exitCode" in ready ? ready : command.handler(ready, context);
+}
+
 export async function runCommand(
   command: Command,
   args: readonly string[],
@@ -498,7 +516,7 @@ export async function runCommand(
     }
   }
 
-  const result = await command.handler(parsed, context);
+  const result = await askThenRun(command, parsed, context);
   if (updateWarnings.length === 0) return result;
   return {
     ...result,
@@ -515,6 +533,33 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A new weka.json: the required keys, then the others commented out. */
+function configTemplate(version: string): string {
+  return `{
+  "$schema": ${JSON.stringify(`./${LOCAL_SCHEMA_PATH}`)},
+  // The oldest weka that may run in this repository.
+  "minimumVersion": ${JSON.stringify(version)},
+
+  // The dev container for each worktree, in the format of devcontainer.json.
+  // weka new and weka up need it to start a container.
+  // "devcontainer": {
+  //   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  // },
+
+  // Container ports, by name. Each worktree gets its own host port for each.
+  // "ports": {
+  //   "web": 3000,
+  // },
+
+  // Where worktrees go. Defaults to <repo-name>.worktrees/ beside the clone.
+  // "worktreesFolder": "worktrees",
+
+  // The branch that new worktrees start from. Detected from origin by default.
+  // "defaultBranch": "main",
+}
+`;
+}
+
 function init(context: Context): RunResult {
   const root = findRepoRoot(context.cwd);
   if (root === undefined) {
@@ -527,10 +572,6 @@ function init(context: Context): RunResult {
     return failure(`weka init: ${file} already exists\n`);
   }
 
-  const config: Config = {
-    $schema: `./${LOCAL_SCHEMA_PATH}`,
-    minimumVersion: context.version,
-  };
   // weka.json is written last, so a failure never leaves one that blocks a rerun.
   try {
     installSchema(root);
@@ -556,14 +597,14 @@ function init(context: Context): RunResult {
   }
 
   try {
-    writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+    writeFileSync(file, configTemplate(context.version));
   } catch (error) {
     return failure(
       `${stderr}weka init: couldn't write ${file}: ${errorMessage(error)}\n`,
     );
   }
 
-  let stdout = `Created ${CONFIG_FILE} and ${LOCAL_SCHEMA_PATH}.\n`;
+  let stdout = `Created ${CONFIG_FILE} and ${LOCAL_SCHEMA_PATH}.\nUncomment the "devcontainer" section of ${CONFIG_FILE} to give each worktree a dev container.\n`;
   if (treated.length > 0) {
     stdout += `Treating ${CONFIG_FILE} as JSON with comments ${treated.join(" and ")}.\n`;
   }

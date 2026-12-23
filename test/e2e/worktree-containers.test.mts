@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
+import { worktreeColour } from "../../src/colour.mts";
 import { composeProjectName } from "../../src/devcontainer-config.mts";
 import { canonicalPath } from "../../src/paths.mts";
 import {
@@ -160,6 +161,18 @@ function changes(fake: FakeDocker, from = 0): string[] {
 }
 
 describe("weka new with a dev container", () => {
+  it("records the name even when the container can't start", () => {
+    const fx = fixture();
+    assert.equal(fx.weka(["new", "feat/one"], { fake: DOWN }).status, 1);
+    git(fx.path("feat-one"), ["switch", "-q", "-c", "other"]);
+    fx.ok("up", "feat-one");
+    const file = join(fx.path("feat-one"), ".devcontainer/devcontainer.json");
+    const { background } = worktreeColour("feat/one");
+    assert.ok(
+      readText(file).includes(`"statusBar.background": "${background}"`),
+    );
+  });
+
   it("starts the container of the new worktree", () => {
     const fx = fixture();
     const result = fx.ok("new", "feat/one");

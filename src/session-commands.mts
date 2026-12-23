@@ -93,8 +93,8 @@ function runInside(
     if (container?.running !== true) {
       throw new Error(
         container === undefined
-          ? `${entry.name} has no dev container. Create it with 'weka up ${entry.name}'.`
-          : `the dev container for ${entry.name} isn't running. Start it with 'weka up ${entry.name}'.`,
+          ? `${entry.label} has no dev container. Create it with 'weka up ${entry.label}'.`
+          : `the dev container for ${entry.label} isn't running. Start it with 'weka up ${entry.label}'.`,
       );
     }
     return runIn(target, container, args(target));
@@ -268,7 +268,7 @@ export async function codeWorktree(
     }
     return {
       exitCode: 0,
-      stdout: `${started}Opened ${entry.name} in VS Code.\n`,
+      stdout: `${started}Opened ${entry.label} in VS Code.\n`,
       stderr: warnings,
     };
   } catch (error) {

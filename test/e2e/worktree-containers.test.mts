@@ -235,6 +235,45 @@ describe("weka new with a dev container", () => {
     assert.equal(git(fx.primary, ["branch", "--list", "d"]), "");
   });
 
+  it("names the worktree what --name says", () => {
+    const fx = fixture();
+    const made = fx.ok("new", "feat/one", "--name", "short");
+    assert.match(made.stdout, /Branch feat\/one: created from /);
+    assert.ok(existsSync(fx.path("short")));
+    assert.ok(!existsSync(fx.path("feat-one")));
+    assert.equal(
+      git(fx.path("short"), ["branch", "--show-current"]),
+      "feat/one",
+    );
+    assert.match(made.stdout, /Created the dev container for short\./);
+    assert.match(made.stdout, /\n {2}weka shell short +Open/);
+    assert.match(fx.row("short"), /^ +short +feat\/one .* running/);
+    const gitDir = git(fx.path("short"), ["rev-parse", "--absolute-git-dir"]);
+    assert.equal(readText(join(gitDir, "weka-title")), "short\n");
+    // An existing branch, and the other form of the option.
+    git(fx.primary, ["branch", "existing"]);
+    fx.ok("new", "existing", "--name=other");
+    assert.ok(existsSync(fx.path("other")));
+
+    for (const [name, pattern] of [
+      ["short", /the name short is already taken/],
+      ["SHORT", /the name SHORT is already taken/],
+      ["existing", /the name existing is taken by the worktree /],
+      ["a/b", /a\/b can't be used .* Try --name a-b/],
+      ["..", /can't be used/],
+      ["", /--name needs a value/],
+    ] as const) {
+      const refused = fx.weka(["new", "d", `--name=${name}`]);
+      assert.equal(refused.status, 1, name);
+      assert.match(refused.stderr, pattern);
+    }
+    assert.equal(git(fx.primary, ["branch", "--list", "d"]), "");
+
+    fx.ok("rm", "short", "--yes", "--force");
+    assert.ok(!existsSync(fx.path("short")));
+    assert.equal(fx.fake.state().containers.length, 1);
+  });
+
   it("keeps the worktree when the container can't start", () => {
     const noSection = fixture({ "weka.json": { minimumVersion: "0.1.0" } });
     const missing = noSection.weka(["new", "a"]);

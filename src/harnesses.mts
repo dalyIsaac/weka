@@ -18,6 +18,8 @@ export const RESERVED_NAMES: readonly string[] = [
   "rm",
   "remove",
   "prune",
+  "cd",
+  "path",
   "ls",
   "list",
   "about",

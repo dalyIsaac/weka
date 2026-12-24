@@ -172,7 +172,7 @@ jobs:
           podman machine init --now
           if ($LASTEXITCODE -ne 0) { throw "podman machine init failed" }
           podman info
-      - name: Run weka without docker, then with a docker.bat
+      - name: Run weka without docker
         shell: bash
         run: |
           weka() { node "$GITHUB_WORKSPACE/dist/cli.mjs" "$@"; }
@@ -186,9 +186,6 @@ jobs:
           weka new smoke
           weka exec smoke -- git status
           weka down smoke
-          mkdir "$RUNNER_TEMP/shim"
-          printf '@echo off\r\npodman %%*\r\n' > "$RUNNER_TEMP/shim/docker.bat"
-          export PATH="$(cygpath -u "$RUNNER_TEMP")/shim:$PATH"
           weka up smoke
           weka exec smoke -- git status
 

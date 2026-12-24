@@ -291,82 +291,63 @@ describe("exec", () => {
   });
 });
 
-describe(
-  "docker on Windows",
-  { skip: WINDOWS ? false : "only on Windows" },
-  () => {
-    const SHIM =
-      "@echo Emulate Docker CLI using podman. 1>&2\r\n@echo podman version 6.2.0\r\n";
-    const DOCKER = "@echo Docker version 29.0.0\r\n";
+/** Writes an empty program called `name`, and returns its path. */
+function writeTool(dir: string, name: string): string {
+  const file = join(dir, WINDOWS ? `${name}.EXE` : name);
+  writeFileSync(file, "", { mode: 0o755 });
+  return file;
+}
 
-    it("is podman.exe when docker is missing, or a batch file that runs Podman", () => {
-      hegel.test(
-        (tc) => {
-          const docker = tc.draw(
-            gs.sampledFrom(["", "docker.exe", "docker.cmd", "docker.bat"]),
+describe("podman in place of docker", () => {
+  it("is used exactly when podman is on PATH and docker isn't", () => {
+    hegel.test(
+      (tc) => {
+        const docker = tc.draw(gs.booleans());
+        const podman = tc.draw(gs.booleans());
+        const dockerFirst = tc.draw(gs.booleans());
+        withTempDir((temp) => {
+          const [one, two] = [
+            join(temp, "docker bin"),
+            join(temp, "podman bin"),
+          ];
+          mkdirSync(one);
+          mkdirSync(two);
+          if (docker) writeTool(one, "docker");
+          const file = podman ? writeTool(two, "podman") : undefined;
+          const path = (dockerFirst ? [one, two] : [two, one]).join(delimiter);
+          assert.equal(
+            podmanAsDocker(envWithPath(path))?.toLowerCase(),
+            docker ? undefined : file?.toLowerCase(),
           );
-          const shim = tc.draw(gs.booleans());
-          const podman = tc.draw(
-            gs.sampledFrom(["", "podman.exe", "podman.cmd"]),
-          );
-          const dockerFirst = tc.draw(gs.booleans());
-          withTempDir((temp) => {
-            const [one, two] = [
-              join(temp, "docker bin"),
-              join(temp, "podman bin"),
-            ];
-            mkdirSync(one);
-            mkdirSync(two);
-            if (docker) writeFileSync(join(one, docker), shim ? SHIM : DOCKER);
-            if (podman) writeFileSync(join(two, podman), "");
-            const path = (dockerFirst ? [one, two] : [two, one]).join(
-              delimiter,
-            );
-            const replaced =
-              podman === "podman.exe" &&
-              (docker === "" || (docker !== "docker.exe" && shim));
-            assert.equal(
-              podmanAsDocker(envWithPath(path))?.toLowerCase(),
-              replaced ? join(two, podman).toLowerCase() : undefined,
-            );
-          });
-        },
-        { ...SLOW, testCases: 50 },
-      );
-    });
+        });
+      },
+      { ...SLOW, testCases: 25 },
+    );
+  });
 
-    it("gives the dev container CLI the path of podman.exe", () => {
-      withTempDir((temp) => {
-        writeFileSync(join(temp, "docker.bat"), SHIM);
-        writeFileSync(join(temp, "podman.exe"), "");
-        const override = process.env["WEKA_DEVCONTAINER_CLI"];
-        process.env["WEKA_DEVCONTAINER_CLI"] = writeArgsScript(temp);
-        try {
-          const result = runDevcontainer(
-            ["exec", "--container-id", "x", "ls"],
-            {
-              env: envWithPath(temp),
-            },
-          );
-          assert.ok(result.ok, result.stderr);
-          const args: unknown = JSON.parse(result.stdout.toLowerCase());
-          assert.deepEqual(args, [
-            "exec",
-            "--docker-path",
-            join(temp, "podman.exe").toLowerCase(),
-            "--container-id",
-            "x",
-            "ls",
-          ]);
-        } finally {
-          if (override === undefined)
-            delete process.env["WEKA_DEVCONTAINER_CLI"];
-          else process.env["WEKA_DEVCONTAINER_CLI"] = override;
-        }
-      });
+  it("is given to the dev container CLI, after the subcommand", () => {
+    withTempDir((temp) => {
+      const podman = writeTool(temp, "podman");
+      const override = process.env["WEKA_DEVCONTAINER_CLI"];
+      process.env["WEKA_DEVCONTAINER_CLI"] = writeArgsScript(temp);
+      try {
+        const args = ["--container-id", "x", "ls"];
+        const env = envWithPath(temp);
+        const result = runDevcontainer(["exec", ...args], { env });
+        assert.ok(result.ok, result.stderr);
+        assert.deepEqual(JSON.parse(result.stdout.toLowerCase()), [
+          "exec",
+          "--docker-path",
+          podman.toLowerCase(),
+          ...args,
+        ]);
+      } finally {
+        if (override === undefined) delete process.env["WEKA_DEVCONTAINER_CLI"];
+        else process.env["WEKA_DEVCONTAINER_CLI"] = override;
+      }
     });
-  },
-);
+  });
+});
 
 /** Prints the handle of the console window that the program got, or 0. */
 const CONSOLE_WINDOW = `Add-Type -Name Native -Namespace Weka -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();'; [Weka.Native]::GetConsoleWindow().ToInt64()`;

@@ -26,10 +26,7 @@ export const PREREQUISITES: readonly Prerequisite[] = [
     name: "docker",
     command: "docker",
     args: ["--version"],
-    hint:
-      process.platform === "win32"
-        ? "https://docs.docker.com/get-docker/ (or Podman: https://podman.io/docs/installation)"
-        : "https://docs.docker.com/get-docker/ (or Podman with its docker-compatible `docker` command: https://podman.io/docs/installation)",
+    hint: "https://docs.docker.com/get-docker/ (or Podman: https://podman.io/docs/installation)",
   },
   {
     name: "node",

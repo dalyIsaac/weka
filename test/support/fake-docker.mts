@@ -98,7 +98,7 @@ export interface FakeState {
 }
 
 export interface FakeDocker {
-  /** Holds the `docker`, `podman`, `devcontainer`, `code` and `gh` launchers. Put it first on PATH. */
+  /** Holds the `docker`, `devcontainer`, `code` and `gh` launchers. Put it first on PATH. */
   binDir: string;
   /** Holds calls.jsonl and state.json. */
   dataDir: string;
@@ -145,9 +145,6 @@ export function makeFakeDocker(): FakeDocker {
   const binDir = makeTempDir("weka-fake-bin-");
   const dataDir = makeTempDir("weka-fake-data-");
   writeLauncher(binDir, "docker");
-  // Hides the developer's Podman, which weka would run on Windows when the fake
-  // docker says that it is Podman.
-  writeLauncher(binDir, "podman");
   writeLauncher(binDir, "devcontainer");
   // Always there, so that no test opens the developer's VS Code.
   writeLauncher(binDir, "code");

@@ -402,8 +402,8 @@ CI runs the dev container tests with rootless Podman 4.9.3 and 5.7.0.
 CI also tries `weka up` with Podman 6.2.0 on Windows, but that job can fail without failing CI.
 Podman on macOS isn't tested.
 
-Weka runs `docker`, so on Linux and macOS `docker` must run Podman, for example through the `podman-docker` package.
-On Windows, Weka runs `podman.exe` when `docker` isn't on `PATH`, or is a `docker.bat` or `docker.cmd` that runs Podman.
+Weka runs `podman` when `docker` isn't on `PATH`.
+With both installed, it runs `docker`.
 
 A config that uses Compose also needs:
 

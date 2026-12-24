@@ -131,14 +131,24 @@ Merging one doesn't release Weka either, because the Release workflow only publi
 
 [fallow](https://fallow.tools/docs/) (`npm run fallow`) fails on:
 
-- unused files, exports and dependencies
+- unused files, exports and dependencies, where use by a test alone doesn't count
 - import cycles
 - duplicate code outside the tests
 - functions with a cyclomatic complexity above 20 or a cognitive complexity above 15
 
 Fix a finding when you can.
 Otherwise, add an exception with a reason to `.fallowrc.jsonc`.
-Functions that were already too complex are listed there with their current values as limits, so they can't get worse.
+
+What `src/common.mts` and `src/index.mts` export is public, and other people's CLIs may use it even when weka doesn't.
+Mark each `export` there with `@public`, or fallow reports it when nothing in weka uses it:
+
+```ts
+/** @public */
+export { slugify } from "./names.mts";
+```
+
+Don't use the tag in other files, because nothing outside weka can import from them.
+
 fallow also lists large functions, but they don't fail the check.
 
 ## Testing

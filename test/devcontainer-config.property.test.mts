@@ -25,7 +25,7 @@ import { GIT_SETTINGS } from "../src/git-settings.mts";
 import { CREDENTIAL_HELPER } from "../src/github.mts";
 import { envSuffix } from "../src/env.mts";
 import { PERSIST_DIR } from "../src/harnesses.mts";
-import { assignSlugs, shortHash } from "../src/names.mts";
+import { shortHash, slugify } from "../src/names.mts";
 import {
   drawConflictingRunArgs,
   drawDevcontainer,
@@ -33,6 +33,7 @@ import {
   portName,
   unsafeName,
 } from "./support/generators.mts";
+import { pickSlugs } from "./support/slugs.mts";
 
 const REPOS = ["/home/a/repo", "/home/b/repo", "C:\\work\\repo"];
 const SERVICES = ["app", "on", "my app", "a:b"];
@@ -221,7 +222,7 @@ function drawInput(tc: hegel.TestCase): GenerateInput {
     );
   }
   if (tc.draw(gs.booleans())) drawGitConfig(tc, devcontainer);
-  const slug = defined([...assignSlugs([tc.draw(unsafeName())]).values()][0]);
+  const slug = slugify(tc.draw(unsafeName()));
   const gitCommonDir = tc.draw(
     gs.sampledFrom([
       "/home/a/repo/.git",
@@ -760,7 +761,7 @@ describe("generateDevcontainer properties", () => {
         const names = tc.draw(
           gs.arrays(unsafeName(), { minSize: 1, maxSize: 8 }),
         );
-        const slugs = [...assignSlugs(names).values()];
+        const slugs = [...pickSlugs(names).values()];
         const repos = tc.draw(
           gs.arrays(gs.sampledFrom(REPOS), {
             minSize: 1,

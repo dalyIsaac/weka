@@ -14,9 +14,19 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
 import { completionScript } from "../src/completion-scripts.mts";
-import { profileBlock, setUpPowerShell } from "../src/powershell.mts";
+import { setUpPowerShell } from "../src/powershell.mts";
+import { managedBlock } from "../src/profile.mts";
 import { withState } from "./support/state-dir.mts";
 import { withTempDir, withTempDirAsync } from "./support/temp.mts";
+
+/** The block that a profile should get, to load the script at `script`. */
+function profileBlock(script: string): string {
+  const path = `'${script.replaceAll("'", "''")}'`;
+  return managedBlock(
+    [`if (Test-Path -LiteralPath ${path}) { . ${path} }`],
+    "\r\n",
+  );
+}
 
 describe("setting up a PowerShell profile", () => {
   it("only adds one block, after a yes, and keeps what was there", async () => {

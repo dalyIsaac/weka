@@ -29,6 +29,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const PARSE_OPTIONS = { allowTrailingComma: true };
+
+/** Why weka can't safely edit the settings file `text`, or undefined when it can. */
+function editProblem(text: string): string | undefined {
+  const errors: ParseError[] = [];
+  const settings: unknown = parse(text, errors, PARSE_OPTIONS);
+  if (errors.length > 0) return "it has syntax errors";
+  if (!isRecord(settings)) return "it isn't a JSON object";
+  const existing = settings["files.associations"];
+  return existing === undefined || isRecord(existing)
+    ? undefined
+    : "'files.associations' isn't an object";
+}
+
+/** The settings file `text`, with files that match `pattern` read as JSONC. */
+function withAssociation(text: string, pattern: string): string {
+  const settings: unknown = parse(text, [], PARSE_OPTIONS);
+  const associations = isRecord(settings)
+    ? settings["files.associations"]
+    : undefined;
+  if (isRecord(associations) && associations[pattern] === "jsonc") return text;
+  return applyEdits(
+    text,
+    modify(text, ["files.associations", pattern], "jsonc", {
+      formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" },
+    }),
+  );
+}
+
 /**
  * Makes VS Code treat weka.json as JSONC, so comments aren't flagged.
  * Merges into an existing .vscode/settings.json and keeps its comments. Never
@@ -41,33 +70,9 @@ export function associateJsonc(root: string): EditorResult {
     const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
     // An empty settings file is valid for VS Code, and means an empty object.
     const original = stripBom(raw).trim() === "" ? "{}\n" : stripBom(raw);
-    const errors: ParseError[] = [];
-    const initial: unknown = parse(original, errors, {
-      allowTrailingComma: true,
-    });
-    if (errors.length > 0) return skip("it has syntax errors");
-    if (!isRecord(initial)) return skip("it isn't a JSON object");
-    const existing = initial["files.associations"];
-    if (existing !== undefined && !isRecord(existing)) {
-      return skip("'files.associations' isn't an object");
-    }
-
-    let text = original;
-    for (const pattern of ASSOCIATIONS) {
-      const current: unknown = parse(text, [], { allowTrailingComma: true });
-      const associations = isRecord(current)
-        ? current["files.associations"]
-        : undefined;
-      if (isRecord(associations) && associations[pattern] === "jsonc") {
-        continue;
-      }
-      text = applyEdits(
-        text,
-        modify(text, ["files.associations", pattern], "jsonc", {
-          formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" },
-        }),
-      );
-    }
+    const problem = editProblem(original);
+    if (problem !== undefined) return skip(problem);
+    const text = ASSOCIATIONS.reduce(withAssociation, original);
     if (text === original) return { changed: false };
     write(path, `${bom}${text}`);
     return { changed: true };

@@ -406,6 +406,29 @@ function parseOverrideVolumes(text) {
 }
 
 /**
+ * Reads a line inside a service of weka's Compose override into `service`.
+ * Returns the section that the line is in, or undefined when it has another form.
+ */
+function readServiceLine(service, section, line) {
+  const header = /^ {4}(labels|ports|volumes|security_opt|cap_drop):$/.exec(
+    line,
+  );
+  if (header) {
+    service[header[1]] = header[1] === "labels" ? {} : [];
+    return header[1];
+  }
+  const label = /^ {6}("(?:[^"\\]|\\.)*"): (".*")$/.exec(line);
+  if (section === "labels" && label) {
+    service.labels[JSON.parse(label[1])] = JSON.parse(label[2]);
+    return section;
+  }
+  const item = /^ {6}- (".*")$/.exec(line);
+  if (!section || !item) return undefined;
+  service[section].push(JSON.parse(item[1]));
+  return section;
+}
+
+/**
  * Parses weka's Compose override. It has a fixed layout with JSON-quoted
  * scalars, so this reads it line by line.
  */
@@ -422,21 +445,9 @@ function parseOverride(text) {
       owner[match[1]] = JSON.parse(match[2]);
     } else if ((match = /^ {2}(".*"):$/.exec(line))) {
       service = model.services[JSON.parse(match[1])] = {};
-    } else if (
-      service &&
-      (match = /^ {4}(labels|ports|volumes|security_opt|cap_drop):$/.exec(line))
-    ) {
-      section = match[1];
-      service[section] = section === "labels" ? {} : [];
-    } else if (
-      section === "labels" &&
-      (match = /^ {6}("(?:[^"\\]|\\.)*"): (".*")$/.exec(line))
-    ) {
-      service.labels[JSON.parse(match[1])] = JSON.parse(match[2]);
-    } else if (section && (match = /^ {6}- (".*")$/.exec(line))) {
-      service[section].push(JSON.parse(match[1]));
     } else {
-      throw new Error(`unexpected line: ${line}`);
+      section = service && readServiceLine(service, section, line);
+      if (!section) throw new Error(`unexpected line: ${line}`);
     }
   }
   return model;
@@ -772,6 +783,25 @@ function createVolume(rest) {
   return 0;
 }
 
+/** Removes the volumes or networks in `names`, except volumes in use. */
+function removeItems(state, kind, names, find) {
+  let status = 0;
+  for (const ref of names) {
+    const name = find(ref);
+    const used =
+      kind === "volume" &&
+      state.containers.some((c) => c.mounts?.includes(name));
+    if (name === undefined || used) {
+      console.error(
+        `Error response from daemon: ${used ? `${kind} is in use` : `no such ${kind}`}: ${ref}`,
+      );
+      status = 1;
+    } else delete state[`${kind}s`][name];
+  }
+  saveState(state);
+  return status;
+}
+
 /** `docker volume` and `docker network`: ls, inspect and rm. */
 function resource(kind, [sub, ...rest]) {
   const state = loadState();
@@ -802,22 +832,7 @@ function resource(kind, [sub, ...rest]) {
       `No such ${kind}`,
     );
   }
-  if (sub !== "rm") return 0;
-  let status = 0;
-  for (const ref of targets(rest)) {
-    const name = find(ref);
-    const used =
-      kind === "volume" &&
-      state.containers.some((c) => c.mounts?.includes(name));
-    if (name === undefined || used) {
-      console.error(
-        `Error response from daemon: ${used ? `${kind} is in use` : `no such ${kind}`}: ${ref}`,
-      );
-      status = 1;
-    } else delete items[name];
-  }
-  saveState(state);
-  return status;
+  return sub === "rm" ? removeItems(state, kind, targets(rest), find) : 0;
 }
 
 function info(format) {
@@ -864,82 +879,87 @@ function dockerCp([source]) {
   return 0;
 }
 
-/** The docker commands that a function of their own handles. */
-const dockerCommands = {
-  buildx,
-  compose,
-  cp: dockerCp,
-  exec: dockerExec,
-  image: images,
-  inspect: inspectContainers,
-  network: (rest) => resource("network", rest),
-  ps,
-  volume: (rest) =>
-    rest[0] === "create" ? createVolume(rest) : resource("volume", rest),
-};
-
 /** `docker --version` */
 function version() {
   console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
   return 0;
 }
 
-function docker(sub, rest) {
-  if (Object.hasOwn(dockerCommands, sub)) return dockerCommands[sub](rest);
-  switch (sub) {
-    case "--version":
-      return version();
-    case "info":
-      return info(flagValue(rest, "--format"));
-    case "container":
-      return rest[0] === "inspect" ? inspectContainers(rest.slice(1)) : 0;
-    case "pull": {
-      const state = loadState();
-      for (const ref of refs(rest)) {
-        pullImage(state, ref);
-        console.log(ref);
-      }
-      saveState(state);
-      return 0;
-    }
-    case "stop":
-    case "start": {
-      const state = loadState();
-      let status = 0;
-      for (const ref of targets(rest)) {
-        const container = findContainer(state, ref);
-        if (container) container.running = sub === "start";
-        else status = noSuchContainer(ref);
-      }
-      saveState(state);
-      return status;
-    }
-    case "rm": {
-      const state = loadState();
-      let status = 0;
-      for (const ref of targets(rest)) {
-        const container = findContainer(state, ref);
-        if (!container) {
-          status = noSuchContainer(ref);
-          continue;
-        }
-        if (rest.includes("-v")) {
-          for (const name of container.mounts ?? []) {
-            const anonymous =
-              ANONYMOUS_LABEL in (state.volumes[name]?.labels ?? {});
-            if (anonymous && !container.carried) delete state.volumes[name];
-          }
-        }
-        state.containers = state.containers.filter(
-          (c) => c.name !== ref && c.id !== ref,
-        );
-      }
-      saveState(state);
-      return status;
-    }
-    default:
-      return 0;
+function pullImages(rest) {
+  const state = loadState();
+  for (const ref of refs(rest)) {
+    pullImage(state, ref);
+    console.log(ref);
   }
+  saveState(state);
+  return 0;
+}
+
+/** `docker start` and `docker stop` */
+function setRunning(rest, running) {
+  const state = loadState();
+  let status = 0;
+  for (const ref of targets(rest)) {
+    const container = findContainer(state, ref);
+    if (container) container.running = running;
+    else status = noSuchContainer(ref);
+  }
+  saveState(state);
+  return status;
+}
+
+/** Removes the anonymous volumes of a container, except those carried over from an older one. */
+function removeAnonymousVolumes(state, container) {
+  if (container.carried) return;
+  for (const name of container.mounts ?? []) {
+    if (ANONYMOUS_LABEL in (state.volumes[name]?.labels ?? {})) {
+      delete state.volumes[name];
+    }
+  }
+}
+
+/** `docker rm` */
+function removeContainers(rest) {
+  const state = loadState();
+  let status = 0;
+  for (const ref of targets(rest)) {
+    const container = findContainer(state, ref);
+    if (!container) {
+      status = noSuchContainer(ref);
+      continue;
+    }
+    if (rest.includes("-v")) removeAnonymousVolumes(state, container);
+    state.containers = state.containers.filter(
+      (c) => c.name !== ref && c.id !== ref,
+    );
+  }
+  saveState(state);
+  return status;
+}
+
+const dockerCommands = {
+  "--version": version,
+  buildx,
+  compose,
+  container: ([sub, ...rest]) =>
+    sub === "inspect" ? inspectContainers(rest) : 0,
+  cp: dockerCp,
+  exec: dockerExec,
+  image: images,
+  info: (rest) => info(flagValue(rest, "--format")),
+  inspect: inspectContainers,
+  network: (rest) => resource("network", rest),
+  ps,
+  pull: pullImages,
+  rm: removeContainers,
+  start: (rest) => setRunning(rest, true),
+  stop: (rest) => setRunning(rest, false),
+  volume: (rest) =>
+    rest[0] === "create" ? createVolume(rest) : resource("volume", rest),
+};
+
+function docker(sub, rest) {
+  return Object.hasOwn(dockerCommands, sub) ? dockerCommands[sub](rest) : 0;
 }
 
 function devcontainer(sub, rest) {
@@ -1131,6 +1151,13 @@ function reuseContainer(state, name, remove) {
   return container;
 }
 
+/** Builds or pulls the image of a Compose service, unless it is already there. */
+function ensureServiceImage(state, model, key, image) {
+  if (!image || imageKey(state, image) !== undefined) return;
+  if (model.services[key].build) buildService(state, model, key, image);
+  else pullImage(state, image);
+}
+
 /**
  * Creates, or starts, a container per Compose service and returns the dev
  * container. As the dev container CLI does, an existing dev container means
@@ -1161,10 +1188,7 @@ function composeUp(state, workspace, remove) {
     const carried = stale ? existing.mounts : undefined;
     let container = reuseContainer(state, name, (remove && isMain) || stale);
     if (!container) {
-      if (image && imageKey(state, image) === undefined) {
-        if (service.build) buildService(state, model, key, image);
-        else pullImage(state, image);
-      }
+      ensureServiceImage(state, model, key, image);
       container = createContainer(state, {
         name,
         labels: {

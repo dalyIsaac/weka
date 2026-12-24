@@ -445,6 +445,32 @@ async function askThenRun(
   return "exitCode" in ready ? ready : command.handler(ready, context);
 }
 
+/**
+ * Checks weka.json before `command` runs, and refreshes what weka keeps in the
+ * repository. Returns warnings to show, or the error when it can't run.
+ */
+function prepareToRun(command: Command, context: Context): string[] | string {
+  const loaded = loadConfig(context.cwd, context.version);
+  const problem = configProblem(loaded, context.version);
+  if (problem !== undefined) return problem;
+  if (loaded.status !== "ok") return [];
+  if (command.refreshesSchema) {
+    try {
+      installSchema(loaded.root);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return `weka ${command.name}: can't write ${LOCAL_SCHEMA_PATH}: ${reason}\n`;
+    }
+  }
+  const primary = primaryCloneRoot(loaded.root);
+  if (primary === undefined) return [];
+  return checkPrimaryClone(primary, {
+    now: Date.now(),
+    intervalMinutes:
+      loaded.config.updateCheck?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
+  });
+}
+
 export async function runCommand(
   command: Command,
   args: readonly string[],
@@ -465,39 +491,15 @@ export async function runCommand(
     );
   }
 
-  let updateWarnings: string[] = [];
-  if (command.standalone !== true) {
-    const loaded = loadConfig(context.cwd, context.version);
-    const problem = configProblem(loaded, context.version);
-    if (problem !== undefined) return failure(problem);
-    if (loaded.status === "ok" && command.refreshesSchema) {
-      try {
-        installSchema(loaded.root);
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        return failure(
-          `weka ${command.name}: can't write ${LOCAL_SCHEMA_PATH}: ${reason}\n`,
-        );
-      }
-    }
-    if (loaded.status === "ok") {
-      const primary = primaryCloneRoot(loaded.root);
-      if (primary !== undefined) {
-        updateWarnings = checkPrimaryClone(primary, {
-          now: Date.now(),
-          intervalMinutes:
-            loaded.config.updateCheck?.intervalMinutes ??
-            DEFAULT_INTERVAL_MINUTES,
-        });
-      }
-    }
-  }
+  const warnings =
+    command.standalone === true ? [] : prepareToRun(command, context);
+  if (typeof warnings === "string") return failure(warnings);
 
   const result = await askThenRun(command, parsed, context);
-  if (updateWarnings.length === 0) return result;
+  if (warnings.length === 0) return result;
   return {
     ...result,
-    stderr: `${updateWarnings.join("\n")}\n${result.stderr}`,
+    stderr: `${warnings.join("\n")}\n${result.stderr}`,
   };
 }
 

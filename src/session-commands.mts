@@ -10,25 +10,21 @@ import {
   loadTarget,
   ownContainer,
   requireTools,
-  targetVariables,
+  sessionFor,
   up,
+  type Session,
   type Target,
 } from "./container-commands.mts";
 import { projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
-import {
-  declaredVariables,
-  remoteEnvOptions,
-  sessionHostEnv,
-  terminalEnv,
-  type DeclaredVariable,
-} from "./env.mts";
+import { declaredVariables, terminalEnv } from "./env.mts";
 import { exec } from "./exec.mts";
 import { TOKEN_HINT, hasSavedLogin, isSignedIn } from "./harness-files.mts";
 import { resolveHarnesses } from "./harnesses.mts";
 import { defaultRunner } from "./prerequisites.mts";
 import { recordedName } from "./recorded-name.mts";
+import { startSigner } from "./signer.mts";
 import { SHOW_TITLE, titleArguments } from "./title-bar.mts";
 
 import type { Context, Parsed, RunResult } from "./commands.mts";
@@ -74,7 +70,7 @@ function terminalOptions(worktree: string): string[] {
 function runIn(
   { entry, key }: Target,
   container: Container,
-  declared: readonly DeclaredVariable[],
+  session: Session,
   args: readonly string[],
 ): RunResult {
   const result = runDevcontainer(
@@ -87,7 +83,7 @@ function runIn(
       // Before the session's own variables, which win.
       ...terminalOptions(entry.path),
       // Also in devcontainer.json, except for one that wasn't set when weka up wrote it.
-      ...remoteEnvOptions(declared, "session"),
+      ...session.options,
       // Without it, the CLI reads a command that starts with a dash as an option.
       "--",
       ...args,
@@ -96,7 +92,7 @@ function runIn(
       cwd: entry.path,
       env: {
         ...projectEnv(composeProjectName(key.repo, key.worktree)),
-        ...sessionHostEnv(declared),
+        ...session.env,
       },
       output: "inherit",
     },
@@ -127,10 +123,12 @@ function runInside(
           : `the dev container for ${entry.label} isn't running. Start it with 'weka up ${entry.label}'.`,
       );
     }
+    startSigner(container.id, entry.path, "keep");
+    const { config } = loadTarget(entry, context);
     return runIn(
       target,
       container,
-      targetVariables(entry, context),
+      sessionFor(config, entry.path),
       args(target),
     );
   } catch (error) {
@@ -252,7 +250,11 @@ export async function runHarness(
     if (started !== undefined) {
       // Not on stdout, which is the harness's own.
       process.stderr.write(started);
-    } else if (
+    } else {
+      startSigner(container.id, target.entry.path, "keep");
+    }
+    if (
+      started === undefined &&
       name === "claude" &&
       !isSignedIn(
         harnesses,
@@ -266,7 +268,8 @@ export async function runHarness(
     }
     const program = harness.command[0] ?? name;
     const missing = `weka ${name}: '${program}' isn't in the dev container. Install it in the image that ${file} uses, then run 'weka up'.`;
-    return runIn(target, container, declared, [
+    const session = sessionFor(config, target.entry.path);
+    return runIn(target, container, session, [
       "sh",
       "-c",
       RUN_OR_EXPLAIN,
@@ -292,7 +295,7 @@ export async function codeWorktree(
     }
     const target = openTarget(context, parsed);
     const { entry, key } = target;
-    const { started = "" } = await ensureRunning(
+    const { container, started } = await ensureRunning(
       target,
       parsed,
       context,
@@ -300,6 +303,8 @@ export async function codeWorktree(
         warnings += `warning: ${text}\n`;
       },
     );
+    if (started === undefined) startSigner(container.id, entry.path, "keep");
+    const { config } = loadTarget(entry, context);
     const uri = devContainerUri(entry.path, workspaceFolder(entry.path));
     const result = exec("code", ["--folder-uri", uri], {
       cwd: entry.path,
@@ -307,7 +312,7 @@ export async function codeWorktree(
       // and VS Code gives a new window this environment.
       env: {
         ...projectEnv(composeProjectName(key.repo, key.worktree)),
-        ...sessionHostEnv(targetVariables(entry, context)),
+        ...sessionFor(config, entry.path).env,
       },
       output: "stream",
     });
@@ -318,7 +323,7 @@ export async function codeWorktree(
     }
     return {
       exitCode: 0,
-      stdout: `${started}Opened ${entry.label} in VS Code.\n`,
+      stdout: `${started ?? ""}Opened ${entry.label} in VS Code.\n`,
       stderr: warnings,
     };
   } catch (error) {

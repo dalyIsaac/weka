@@ -15,6 +15,7 @@ import {
 } from "./commands.mts";
 import { configProblem, loadConfig } from "./config.mts";
 import { CD_COMMAND } from "./folder-commands.mts";
+import { SIGNER_COMMAND, runSigner } from "./signer.mts";
 import { getVersion } from "./version.mts";
 
 export type { RunResult } from "./commands.mts";
@@ -101,6 +102,11 @@ export async function run(
       ),
       stderr: "",
     };
+  }
+
+  if (first === SIGNER_COMMAND) {
+    await runSigner(rest);
+    return { exitCode: 0, stdout: "", stderr: "" };
   }
 
   if (first === "-v" || first === "--version") {

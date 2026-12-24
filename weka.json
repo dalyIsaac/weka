@@ -16,7 +16,7 @@
     "postStartCommand": "npm ci --prefer-offline",
     "customizations": {
       "vscode": {
-        "extensions": ["oxc.oxc-vscode"]
+        "extensions": ["github.vscode-pull-request-github", "oxc.oxc-vscode"]
       }
     }
   }

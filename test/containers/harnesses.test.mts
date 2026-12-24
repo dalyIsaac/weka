@@ -13,6 +13,7 @@ import { after, before, describe, it } from "node:test";
 
 import { LABEL_REPO } from "../../src/devcontainer-config.mts";
 import { exec } from "../../src/exec.mts";
+import { CREDENTIAL_HELPER } from "../../src/github.mts";
 import { shortHash } from "../../src/names.mts";
 import { canonicalPath } from "../../src/paths.mts";
 import {
@@ -255,6 +256,9 @@ describe(
       );
       ok(two, ["up"], { CLAUDE_CODE_OAUTH_TOKEN: "token" });
       assert.equal(inside(two, "cat ~/.claude/history"), "kept\n");
+      // Compose would expand the variables in it.
+      const [name, helper] = CREDENTIAL_HELPER;
+      assert.equal(inside(two, `git config --get ${name}`).trimEnd(), helper);
       ok(clone, ["rm", `two-${id}`, "--force", "--yes"]);
       assert.equal(inside(one, "cat ~/.claude/history"), "kept\n");
     });

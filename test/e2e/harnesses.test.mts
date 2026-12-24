@@ -241,3 +241,39 @@ describe("harnesses", () => {
     );
   });
 });
+
+describe("the GitHub login", () => {
+  const seen = { WEKA_FAKE_EXEC: '{"inside":"GH_TOKEN"}' };
+  const print = ["exec", "--", "printenv", "GH_TOKEN"];
+
+  it("comes from gh or the host's variables, and isn't in a file or a command", () => {
+    const fx = fixture();
+    const login = { ...seen, WEKA_FAKE_GH_TOKEN: "secret-gh" };
+    assert.equal(fx.weka(["up"], login).status, 0);
+    assert.equal(fx.weka(print, login).stdout, "secret-gh");
+    assert.equal(fx.weka(print, seen).stdout, "");
+    const variable = { ...seen, GITHUB_TOKEN: "secret-variable" };
+    assert.equal(fx.weka(print, variable).stdout, "secret-variable");
+
+    // Logging in or out doesn't recreate the container.
+    assert.match(fx.weka(["up"]).stdout, /is already running/);
+    const file = join(fx.worktree, ".devcontainer", "devcontainer.json");
+    const [container] = fx.fake.state().containers;
+    const all = [fx.fake.calls(), container?.env, readText(file)];
+    assert.doesNotMatch(JSON.stringify(all), /secret/);
+  });
+
+  it("gives way to one in weka.json", () => {
+    const fx = fixture();
+    const own = JSON.parse(config({}));
+    own.env = { GH_TOKEN: { fromHost: "BOT_TOKEN", lifetime: "session" } };
+    writeText(join(fx.worktree, "weka.json"), JSON.stringify(own));
+    const login = {
+      ...seen,
+      WEKA_FAKE_GH_TOKEN: "secret-gh",
+      BOT_TOKEN: "bot",
+    };
+    assert.equal(fx.weka(["up"], login).status, 0);
+    assert.equal(fx.weka(print, login).stdout, "bot");
+  });
+});

@@ -95,7 +95,7 @@ export interface FakeState {
 }
 
 export interface FakeDocker {
-  /** Holds the `docker`, `devcontainer` and `code` launchers. Put it first on PATH. */
+  /** Holds the `docker`, `devcontainer`, `code` and `gh` launchers. Put it first on PATH. */
   binDir: string;
   /** Holds calls.jsonl and state.json. */
   dataDir: string;
@@ -134,7 +134,7 @@ function writeLauncher(binDir: string, tool: string): void {
 }
 
 /**
- * A fake `docker`, `devcontainer` and `code` for the end-to-end tests. Each call is
+ * A fake `docker`, `devcontainer`, `code` and `gh` for the end-to-end tests. Each call is
  * recorded, and containers persist between calls in dataDir. Remove it with
  * remove() when the test finishes.
  */
@@ -145,6 +145,8 @@ export function makeFakeDocker(): FakeDocker {
   writeLauncher(binDir, "devcontainer");
   // Always there, so that no test opens the developer's VS Code.
   writeLauncher(binDir, "code");
+  // Nor reads the developer's GitHub login.
+  writeLauncher(binDir, "gh");
   // weka runs its own copy of the dev container CLI, so it is pointed at this one.
   const cli = join(binDir, "devcontainer.mjs");
   writeText(

@@ -54,7 +54,10 @@ import {
   type PodmanOptions,
   type PortMapping,
 } from "./devcontainer-config.mts";
-import type { InContainer } from "./container-links.mts";
+import { runScript, type InContainer } from "./container-links.mts";
+import { gitSetUpScript, hostGit } from "./git-settings.mts";
+import { githubEntry, githubHostEnv, hasGithubToken } from "./github.mts";
+import { startSigner } from "./signer.mts";
 import {
   containerHostValues,
   declaredVariables,
@@ -105,6 +108,7 @@ import {
   type Entry,
 } from "./worktrees.mts";
 
+import type { Config } from "./config.mts";
 import type { Context, Parsed, RunResult } from "./commands.mts";
 
 export const DEVCONTAINER_DIR = ".devcontainer";
@@ -629,6 +633,27 @@ function prepareHistory(
   }
 }
 
+/** Gives the container the host's git identity, and a way to sign and to use GitHub. */
+function prepareGit(
+  container: InContainer,
+  githubToken: boolean,
+  warn: (text: string) => void,
+): void {
+  try {
+    const host = hostGit(container.cwd);
+    const uid = runScript(container, container.user, "id -u");
+    // It becomes part of a script that root runs.
+    if (!/^\d+$/.test(uid)) throw new Error(`unexpected user id: ${uid}`);
+    runScript(container, "0", gitSetUpScript({ host, githubToken, uid }));
+    startSigner(container.id, container.cwd, "replace");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    warn(
+      `couldn't set up git, so signing and GitHub may not work in the dev container: ${reason}`,
+    );
+  }
+}
+
 /** Sets up the harnesses in the container, and says how to sign Claude Code in when nothing does. */
 function prepareHarnesses(setUp: SetUp): void {
   setUpHarnesses(setUp);
@@ -656,12 +681,23 @@ function warnUnset(
   }
 }
 
-/** The `env` section of the target's weka.json, with the values from this process. */
-export function targetVariables(
-  entry: Entry,
-  context: Context,
-): DeclaredVariable[] {
-  return declaredVariables(loadTarget(entry, context).config.env, process.env);
+/** What a command or VS Code gets when it starts in a container. */
+export interface Session {
+  /** Options for `devcontainer exec`. */
+  options: readonly string[];
+  /** What to add to the environment of the dev container CLI or VS Code. */
+  env: Readonly<Record<string, string>>;
+}
+
+export function sessionFor(config: Config, worktree: string): Session {
+  const declared = declaredVariables(config.env, process.env);
+  return {
+    options: remoteEnvOptions(declared, "session"),
+    env: {
+      ...sessionHostEnv(declared),
+      ...githubHostEnv(config.devcontainer ?? {}, declared, worktree),
+    },
+  };
 }
 
 /** Far longer than it takes, for a container that hangs. */
@@ -708,7 +744,7 @@ function setUpTerminals(
 }
 
 /**
- * Sets up terminals, custom CLIs, shell history and harnesses in the container that
+ * Sets up terminals, custom CLIs, shell history, git and harnesses in the container that
  * `devcontainer up` started. `output` is what it printed. Failures only warn.
  */
 function setUpContainer(
@@ -716,6 +752,7 @@ function setUpContainer(
   output: string,
   options: Omit<SetUp, keyof InContainer> & {
     title: string;
+    githubToken: boolean;
     /** The script that installs the custom CLIs. */
     installClis: string;
   },
@@ -724,7 +761,7 @@ function setUpContainer(
   const started = startedContainer(output, target.entry.path);
   if (started === undefined) {
     warn(
-      "devcontainer up didn't say which container it started, so shell history and the harnesses weren't set up",
+      "devcontainer up didn't say which container it started, so shell history, git and the harnesses weren't set up",
     );
   }
   const history = started && prepareHistory(started, warn);
@@ -735,7 +772,10 @@ function setUpContainer(
   );
   // In one go, because each `docker exec` takes a while.
   setUpTerminals(target, { command, input: `${installClis}${input}` }, warn);
-  if (started) prepareHarnesses({ ...started, ...options });
+  if (started) {
+    prepareGit(started, options.githubToken, warn);
+    prepareHarnesses({ ...started, ...options });
+  }
 }
 
 /** Docker's mount syntax can't have a comma in a path. */
@@ -839,7 +879,10 @@ export async function up(
     gitCommonDir,
     gitDir,
     ports,
-    remoteEnv: harnessEnv(harnesses, devcontainer, declared),
+    remoteEnv: {
+      ...harnessEnv(harnesses, devcontainer, declared),
+      ...githubEntry(devcontainer, declared),
+    },
     harnessVolume: harnessVolume(key.repo),
     historyFolder: history,
     podman,
@@ -946,10 +989,11 @@ export async function up(
   createHistoryFolder(history);
   const makes = decision.action === "create" || decision.action === "recreate";
   if (makes) writeFileSync(setupMarker, "");
+  const github = githubHostEnv(devcontainer, declared, worktree);
   // Also for a running container: it is quick, and makes sure it is ready.
   const result = runDevcontainer(
     ["up", "--workspace-folder", ".", ...remoteEnvOptions(declared, "setup")],
-    { cwd: worktree, env, output: "progress" },
+    { cwd: worktree, env: { ...env, ...github }, output: "progress" },
   );
   if (!result.ok) {
     const error = cliError("up", result);
@@ -968,6 +1012,7 @@ export async function up(
     installClis: installClisScript(clis, folder),
     harnesses,
     signedIn: isSignedIn(harnesses, devcontainer, declared, env),
+    githubToken: hasGithubToken(devcontainer, declared, github),
     folder,
     warn,
   });

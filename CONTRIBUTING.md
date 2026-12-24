@@ -40,7 +40,7 @@ To go back to the installed Weka, open a new shell.
 
 Weka has a dev container of its own, set up by `weka.json` and `.devcontainer/`.
 It has Node.js 24 and its own Docker engine, so every test runs in it, including the [real-container tests](#dev-container-tests).
-It also has Claude Code, so `weka claude my-branch` works.
+It also has Claude Code, so `weka claude my-branch` works, and GitHub CLI, which uses [your GitHub login](docs/github.md).
 
 You need Docker on your machine.
 [Set up your local Weka](#run-your-local-weka), then create a worktree and open a shell in its dev container:
@@ -247,7 +247,7 @@ Tests must run `docker` through `src/exec.mts`.
 Every end-to-end test gets a temporary `WEKA_STATE_DIR`, so your own port registry is never touched.
 
 Real-container tests are in `test/containers/`.
-They run `weka up`, `down`, `rm`, `exec`, `shell` and harnesses against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
+They run `weka up`, `down`, `rm`, `exec`, `shell`, harnesses and commit signing against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
 One also runs a [custom CLI](docs/custom-clis.md) in its container, and needs the npm registry to install weka there.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing engine fails them.

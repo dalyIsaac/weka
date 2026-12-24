@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Fake `docker`, `devcontainer` and `code` CLIs for the end-to-end tests, so they run
+// Fake `docker`, `devcontainer`, `code` and `gh` CLIs for the end-to-end tests, so they run
 // without a Docker daemon on Linux, macOS and Windows.
 //
-// Usage: node fake-docker-cli.mjs <docker|devcontainer|code> <args...>
+// Usage: node fake-docker-cli.mjs <docker|devcontainer|code|gh> <args...>
 //
 // Environment:
 //   WEKA_FAKE_DOCKER_DIR   Directory for calls.jsonl and state.json. Created if
@@ -37,6 +37,7 @@
 //                          print the value of, and "inside" names one that the
 //                          command would see in the container.
 //   WEKA_FAKE_NO_LOGIN     "1" when nobody has logged in to Claude Code in a container.
+//   WEKA_FAKE_GH_TOKEN     What `gh auth token` prints. It fails without it.
 //   WEKA_FAKE_HARNESS_FILE  What a harness's JSON file has in the container.
 //
 // Commands:
@@ -1260,7 +1261,15 @@ function code(sub) {
   return 0;
 }
 
-const handlers = { docker, devcontainer, code };
+/** Only `gh auth token`. */
+function gh() {
+  const token = process.env.WEKA_FAKE_GH_TOKEN;
+  if (!token) return 1;
+  console.log(token);
+  return 0;
+}
+
+const handlers = { docker, devcontainer, code, gh };
 if (!(tool in handlers)) {
   console.error(`unknown tool: ${tool}`);
   process.exit(2);

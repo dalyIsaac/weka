@@ -458,7 +458,7 @@ describe(
       const startupFiles = (): string =>
         fx.inside(
           id,
-          "stat -c '%n %a %U %Y' /etc/weka/* /etc/bash.bashrc /etc/zsh/zshrc",
+          "stat -c '%n %a %U %Y' /etc/weka/title* /etc/bash.bashrc /etc/zsh/zshrc",
         );
       const files = startupFiles();
       assert.equal(fx.inside(id, "stat -c '%a %U' /etc/weka"), "755 root");

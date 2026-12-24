@@ -2,9 +2,10 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 
 import { containerStates, type ContainerState } from "./container-state.mts";
-import { up } from "./container-commands.mts";
+import { loadTarget, up } from "./container-commands.mts";
 import { loadConfig } from "./config.mts";
 import { fetchPrune, listWorktrees } from "./git.mts";
+import { resolveHarnesses } from "./harnesses.mts";
 import { askWhatElse, askYesNo, type Extra } from "./confirm.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, releasePorts } from "./ports.mts";
@@ -61,14 +62,23 @@ function table(rows: readonly (readonly string[])[]): string {
     .join("\n")}\n`;
 }
 
-/** What to run next in a new worktree, by a name that no shell needs quoted. */
-function nextCommands(entry: Pick<Entry, "label" | "slug">): string {
+/**
+ * What to run next in a new worktree, by a name that no shell needs quoted.
+ * `harnesses` are the names of those in its weka.json.
+ */
+function nextCommands(
+  entry: Pick<Entry, "label" | "slug">,
+  harnesses: Iterable<string>,
+): string {
   const name = /^[\w.][\w./+-]*$/.test(entry.label) ? entry.label : entry.slug;
   const rows = [
     [`weka cd ${name}`, "Go to its folder"],
     [`weka shell ${name}`, "Open a shell in the dev container"],
     [`weka exec ${name} -- <command>`, "Run a command in it"],
     [`weka code ${name}`, "Open it in VS Code"],
+    ...[...harnesses]
+      .toSorted()
+      .map((harness) => [`weka ${harness} ${name}`, `Run ${harness} in it`]),
     [`weka down ${name}`, "Stop it"],
     [`weka rm ${name}`, "Remove the worktree and its dev container"],
   ];
@@ -116,7 +126,12 @@ export async function newWorktree(
           warnings += `warning: ${text}\n`;
         },
       );
-      return ok(`${stdout}${started}${nextCommands(entry)}`, warnings);
+      const { config } = loadTarget(entry, context);
+      const next = nextCommands(
+        entry,
+        resolveHarnesses(config.harnesses).keys(),
+      );
+      return ok(`${stdout}${started}${next}`, warnings);
     } catch (error) {
       return {
         exitCode: 1,

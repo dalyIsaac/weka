@@ -1,17 +1,31 @@
 # Pull requests
 
-Start the description of every pull request with a "Commit message" section.
-It holds one code block with a brief summary, which is used as the body of the commit message when the pull request is squash merged.
-Leave out the pull request's title, because GitHub fills in the first line with it:
+Keep PRs as small as possible.
+Aim for fewer than 500 changed lines (additions plus deletions), including tests.
+Generated files, such as lockfiles, don't count.
 
-````markdown
-## Commit message
+- Before starting work that won't fit, propose how to split it into PRs that can each be reviewed and merged on their own.
+- Keep tests in the same PR as the code they cover.
+  Don't leave them out, or defer them, to meet the target.
+- If a PR can't reasonably be split, say why in its description.
+
+Every PR must have its own issue, and close it with `Closes #<number>` in its description.
+
+- If there's no issue yet, create one before opening the PR.
+- If an issue needs several PRs, give each PR a subtask of that issue.
+  The last PR closes the parent issue too.
+
+GitHub uses the PR's title and description as the squash commit's message, so write the description as that message.
+
+- Use plain text, without headings or code blocks.
+- End with the `Closes #<number>` line.
+- Put notes for reviewers, such as testing and caveats, in a comment on the PR.
+- Never add "Generated with Claude Code" or `Co-Authored-By` lines, in commits, PRs, issues or comments.
 
 ```text
-Say what changes and why in a few sentences, wrapped at 78 columns.
+The README banner is now an animated GIF of the kea landing on a branch.
+
+The wings also bend at the elbow on the upstroke.
+
+Closes #<number>.
 ```
-
-## Details
-````
-
-Update the block when the pull request changes.

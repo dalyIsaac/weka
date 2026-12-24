@@ -97,6 +97,16 @@ function findProgram(
     : command;
 }
 
+let hideWindows = false;
+
+/**
+ * Stops programs from opening a window on Windows. A process without a console,
+ * such as weka's background one, would otherwise open one for each program.
+ */
+export function hideProgramWindows(): void {
+  hideWindows = true;
+}
+
 /** Starts a program with pipes for stdin and stdout, or returns undefined when it isn't on PATH. */
 export function start(
   command: string,
@@ -138,6 +148,7 @@ export const exec: Exec = (command, args, options = {}) => {
       stdio: [options.input === undefined ? stdin : "pipe", stdout, stderrTo],
       encoding: "utf8",
       maxBuffer: MAX_BUFFER,
+      windowsHide: hideWindows,
     });
     const stderr = (result.stderr ?? "").trim();
     return {

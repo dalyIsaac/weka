@@ -88,13 +88,46 @@ function findOnWindowsPath(
     .find(isFile);
 }
 
+/** Whether each docker.cmd or docker.bat, by its path, runs Podman. */
+const podmanShims = new Map<string, boolean>();
+
+function isPodmanShim(shim: string, env: NodeJS.ProcessEnv): boolean {
+  const known = podmanShims.get(shim);
+  if (known !== undefined) return known;
+  const { stdout } = spawnSync(shim, ["--version"], {
+    env,
+    timeout: 10_000,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  const podman = /podman/i.test(stdout ?? "");
+  podmanShims.set(shim, podman);
+  return podman;
+}
+
+/**
+ * The full path of the podman.exe to run as `docker`, or undefined to run
+ * `docker` itself. Only on Windows, when `docker` isn't on PATH, or is a batch
+ * file that runs Podman, which the dev container CLI can't start.
+ */
+export function podmanAsDocker(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  const docker = findOnWindowsPath("docker", env);
+  if (docker !== undefined && !/\.(?:cmd|bat)$/i.test(docker)) return undefined;
+  const podman = findOnWindowsPath("podman", env);
+  if (podman === undefined || !/\.exe$/i.test(podman)) return undefined;
+  return docker === undefined || isPodmanShim(docker, env) ? podman : undefined;
+}
+
 function findProgram(
   command: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  return process.platform === "win32"
-    ? findOnWindowsPath(command, env)
-    : command;
+  if (process.platform !== "win32") return command;
+  const podman = command === "docker" ? podmanAsDocker(env) : undefined;
+  return podman ?? findOnWindowsPath(command, env);
 }
 
 let hideWindows = false;
@@ -125,7 +158,8 @@ export function start(
  * Runs a program and waits for it, with no stdin unless `input` is given or `output` is `inherit`. cross-spawn quotes the
  * arguments for Windows `.cmd` shims such as code.cmd, which can't take
  * arguments with line breaks. On every platform only PATH is searched, never the
- * current folder. Never throws: a failure to start the program, or
+ * current folder. On Windows, `docker` can run Podman (see podmanAsDocker).
+ * Never throws: a failure to start the program, or
  * a timeout, is reported as `ok: false` with the error message in `stderr`.
  */
 export const exec: Exec = (command, args, options = {}) => {

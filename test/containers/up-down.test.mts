@@ -340,6 +340,7 @@ function fixture(t: TestContext, options: FixtureOptions) {
       inside(id, "printenv WEKA_PORT_WEB WEKA_HOST_PORT_WEB"),
       `${PORT}\n${hostPort()}`,
     );
+    checkAddress(id);
     checkPort(id);
   };
 
@@ -351,6 +352,13 @@ function fixture(t: TestContext, options: FixtureOptions) {
     );
     assert.doesNotMatch(own, /^prunable/m);
     assert.match(readText(join(worktree, ".git")), /^gitdir: (?!\/c\/)/);
+  };
+
+  /** Other machines can't reach the published port. */
+  const checkAddress = (id: string): void => {
+    assert.deepEqual(lines(docker("port", id)), [
+      `${PORT}/tcp -> 127.0.0.1:${hostPort()}`,
+    ]);
   };
 
   /** Listens in the container and reads the answer from the host, on the reserved port. */
@@ -394,6 +402,7 @@ function fixture(t: TestContext, options: FixtureOptions) {
     containers,
     container,
     inside,
+    checkAddress,
     checkContainer,
     checkHostWorktree,
   };
@@ -578,6 +587,7 @@ describe(
 
       await fx.ok("up");
       const first = fx.container();
+      fx.checkAddress(first);
       const original = imageId();
       const oldContents = contents();
 

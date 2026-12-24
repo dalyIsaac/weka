@@ -20,7 +20,7 @@ Building the image isn't limited, so install system packages in a Dockerfile.
 
 ## What else works
 
-- Connections from your machine to the container's [ports](weka-json.md#ports).
+- Connections from your machine to the container's [ports](weka-json.md#ports), which are [published on `127.0.0.1` only](commands.md#ports).
 - For a Compose config, the other services on the container's networks.
 - DNS lookups, for any name.
 

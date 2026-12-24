@@ -302,7 +302,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
     const file = readText(generatedPath(fx.worktree));
     const json = generated(fx.worktree);
     assert.equal(json.image, IMAGE);
-    assert.deepEqual(json.appPort, [`${entry.hostPort}:3000`]);
+    assert.deepEqual(json.appPort, [`127.0.0.1:${entry.hostPort}:3000`]);
     assert.equal(json.workspaceFolder, "/workspaces/feat-one");
     assert.equal(
       json.containerEnv["WEKA_HOST_PORT_WEB"],

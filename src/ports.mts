@@ -162,8 +162,8 @@ export function releaseEntries(
 
 /** Whether something on this machine is listening on the port, or the port can't be bound. */
 export async function isPortFree(port: number): Promise<boolean> {
-  // Docker publishes on the wildcard address, and a loopback listener is not
-  // always seen by a wildcard bind (and vice versa on Windows), so check both.
+  // weka publishes on 127.0.0.1, but another program may listen on the wildcard
+  // address. A bind to one doesn't always see a listener on the other, so check both.
   return (await canBind(port, "0.0.0.0")) && (await canBind(port, "127.0.0.1"));
 }
 

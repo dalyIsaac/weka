@@ -269,7 +269,7 @@ describe("generateDevcontainer properties", () => {
             ),
           );
           const expectedPorts = Object.values(input.ports).map(
-            (p) => `${p.host}:${p.container}`,
+            (p) => `127.0.0.1:${p.host}:${p.container}`,
           );
           assert.deepEqual(out["appPort"] ?? [], expectedPorts);
         } else {
@@ -810,7 +810,10 @@ describe("generateDevcontainer", () => {
     ]);
     assert.equal("appPort" in devcontainer, false);
     assert.equal("workspaceMount" in devcontainer, false);
-    assert.match(composeOverride ?? "", /"20001:3000"/);
+    assert.match(
+      composeOverride ?? "",
+      /\n {4}ports:\n {6}- "127\.0\.0\.1:20001:3000"\n/,
+    );
     assert.match(composeOverride ?? "", /"weka.worktree": "feat"/);
     assert.ok(
       composeOverride?.includes(`name: "${composeProjectName("/r", "feat")}"`),

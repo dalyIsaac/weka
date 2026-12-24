@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
@@ -279,4 +288,44 @@ describe("exec", () => {
     assert.equal(result.ok, false);
     assert.match(result.stderr, /ETIMEDOUT/);
   });
+});
+
+/** Prints the handle of the console window that the program got, or 0. */
+const CONSOLE_WINDOW = `Add-Type -Name Native -Namespace Weka -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();'; [Weka.Native]::GetConsoleWindow().ToInt64()`;
+
+/** The window that a program gets from a process like weka's background one. */
+async function windowOf(hide: boolean): Promise<string> {
+  const module = new URL("../src/exec.mts", import.meta.url).href;
+  const dir = mkdtempSync(join(tmpdir(), "weka-window-"));
+  try {
+    const out = join(dir, "out");
+    const command = Buffer.from(CONSOLE_WINDOW, "utf16le").toString("base64");
+    const script = [
+      'import { writeFileSync } from "node:fs";',
+      `import { exec, hideProgramWindows } from ${JSON.stringify(module)};`,
+      hide ? "hideProgramWindows();" : "",
+      `const r = exec("powershell", ["-NoProfile", "-EncodedCommand", "${command}"]);`,
+      `writeFileSync(${JSON.stringify(out)}, r.ok ? r.stdout : r.stderr);`,
+    ].join("\n");
+    const child = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { detached: true, stdio: "ignore", windowsHide: true },
+    );
+    await once(child, "close");
+    return readFileSync(out, "utf8");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("a process without a console", () => {
+  it(
+    "opens no windows for its programs once it hides them",
+    { skip: WINDOWS ? false : "only Windows opens windows" },
+    async () => {
+      assert.match(await windowOf(false), /^[1-9]\d*$/);
+      assert.equal(await windowOf(true), "0");
+    },
+  );
 });

@@ -132,6 +132,63 @@ jobs:
         env:
           WEKA_REAL_CONTAINERS: "1"
 
+  podman-windows:
+    name: weka up with Podman (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    # Not required yet: a Podman machine needs WSL 2 on the runner.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Hide the runner's own docker
+        shell: pwsh
+        run: |
+          Get-Command docker -All -ErrorAction Ignore |
+            ForEach-Object { Rename-Item $_.Source "hidden-$($_.Name)" }
+          if (Get-Command docker -ErrorAction Ignore) { throw "docker is still on PATH" }
+          exit 0
+      - name: Install Podman
+        shell: pwsh
+        run: |
+          $url = "https://github.com/podman-container-tools/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip"
+          $zip = "$env:RUNNER_TEMP/podman.zip"
+          Invoke-WebRequest $url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne "c085a4860cadf8957aaee0b4693ea98117a908ce960aeb2a74d1570eba76aa88") { throw "podman.zip has the hash $hash" }
+          Expand-Archive $zip "$env:RUNNER_TEMP/podman"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP/podman" -Recurse -Filter podman.exe | Select-Object -First 1
+          if (-not $exe) { throw "podman.exe isn't in the archive" }
+          $exe.DirectoryName >> $env:GITHUB_PATH
+      - name: Start a Podman machine
+        shell: pwsh
+        run: |
+          wsl --version
+          podman machine init --now
+          if ($LASTEXITCODE -ne 0) { throw "podman machine init failed" }
+          podman info
+      - name: Run weka without docker
+        shell: bash
+        run: |
+          weka() { node "$GITHUB_WORKSPACE/dist/cli.mjs" "$@"; }
+          mkdir "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          git init --quiet
+          git config user.name "weka tests"
+          git config user.email weka-tests@example.invalid
+          echo '{ "minimumVersion": "0.1.0", "network": false, "devcontainer": { "image": "mcr.microsoft.com/devcontainers/base:ubuntu" } }' > weka.json
+          git add weka.json
+          git commit --quiet -m "Smoke test"
+          weka new smoke
+          weka exec smoke -- git status
+          weka down smoke
+          weka up smoke
+          weka exec smoke -- git status
+
   shells:
     name: shell completion tests (ubuntu-latest)
     runs-on: ubuntu-latest

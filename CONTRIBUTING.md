@@ -241,7 +241,7 @@ In CI, a test that would skip fails instead, with the reason in its message.
 
 ### Dev container tests
 
-Weka needs Docker or a Docker-compatible CLI that provides `docker`.
+Weka needs Docker or Podman.
 Tests use a fake `docker`, `devcontainer` and `code` on `PATH` (`makeFakeDocker()` in `test/support/fake-docker.mts`), so they run everywhere without Docker and never open VS Code.
 The fake also covers Compose, image builds, images, volumes and networks.
 `WEKA_FAKE_DOCKER_DOWN=1` makes the engine look stopped.

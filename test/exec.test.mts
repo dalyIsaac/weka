@@ -10,13 +10,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { describe, it } from "node:test";
 
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
-import { exec, type ExecOptions } from "../src/exec.mts";
+import { runDevcontainer } from "../src/devcontainer-cli.mts";
+import { exec, podmanAsDocker, type ExecOptions } from "../src/exec.mts";
 import { withTempDir } from "./support/temp.mts";
 
 const WINDOWS = process.platform === "win32";
@@ -287,6 +288,64 @@ describe("exec", () => {
     );
     assert.equal(result.ok, false);
     assert.match(result.stderr, /ETIMEDOUT/);
+  });
+});
+
+/** Writes an empty program called `name`, and returns its path. */
+function writeTool(dir: string, name: string): string {
+  const file = join(dir, WINDOWS ? `${name}.EXE` : name);
+  writeFileSync(file, "", { mode: 0o755 });
+  return file;
+}
+
+describe("podman in place of docker", () => {
+  it("is used exactly when podman is on PATH and docker isn't", () => {
+    hegel.test(
+      (tc) => {
+        const docker = tc.draw(gs.booleans());
+        const podman = tc.draw(gs.booleans());
+        const dockerFirst = tc.draw(gs.booleans());
+        withTempDir((temp) => {
+          const [one, two] = [
+            join(temp, "docker bin"),
+            join(temp, "podman bin"),
+          ];
+          mkdirSync(one);
+          mkdirSync(two);
+          if (docker) writeTool(one, "docker");
+          const file = podman ? writeTool(two, "podman") : undefined;
+          const path = (dockerFirst ? [one, two] : [two, one]).join(delimiter);
+          assert.equal(
+            podmanAsDocker(envWithPath(path))?.toLowerCase(),
+            docker ? undefined : file?.toLowerCase(),
+          );
+        });
+      },
+      { ...SLOW, testCases: 25 },
+    );
+  });
+
+  it("is given to the dev container CLI, after the subcommand", () => {
+    withTempDir((temp) => {
+      const podman = writeTool(temp, "podman");
+      const override = process.env["WEKA_DEVCONTAINER_CLI"];
+      process.env["WEKA_DEVCONTAINER_CLI"] = writeArgsScript(temp);
+      try {
+        const args = ["--container-id", "x", "ls"];
+        const env = envWithPath(temp);
+        const result = runDevcontainer(["exec", ...args], { env });
+        assert.ok(result.ok, result.stderr);
+        assert.deepEqual(JSON.parse(result.stdout.toLowerCase()), [
+          "exec",
+          "--docker-path",
+          podman.toLowerCase(),
+          ...args,
+        ]);
+      } finally {
+        if (override === undefined) delete process.env["WEKA_DEVCONTAINER_CLI"];
+        else process.env["WEKA_DEVCONTAINER_CLI"] = override;
+      }
+    });
   });
 });
 

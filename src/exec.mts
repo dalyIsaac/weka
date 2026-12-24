@@ -62,24 +62,30 @@ function variable(env: NodeJS.ProcessEnv, name: string): string {
   return (key === undefined ? undefined : env[key]) ?? "";
 }
 
+/** The file names that `command` can have on Windows, in the order that it tries them. */
+function windowsNames(command: string, env: NodeJS.ProcessEnv): string[] {
+  const extensions = (variable(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .filter((extension) => extension !== "");
+  return [
+    ...(/\.[^.]+$/.test(command) ? [command] : []),
+    ...extensions.map((extension) => `${command}${extension}`),
+  ];
+}
+
 /**
- * The full path of `command` on Windows, from PATH alone, or undefined when it
- * isn't there. Windows itself looks in the current folder first, so a
+ * The full path of `command`, from PATH alone, or undefined when it isn't
+ * there. Windows itself looks in the current folder first, so a
  * docker.cmd committed to a repository would run instead of the real one.
  * A command with a path in it is returned as it is.
  */
-function findOnWindowsPath(
+function findOnPath(
   command: string,
   env: NodeJS.ProcessEnv,
 ): string | undefined {
   if (/[\\/]/.test(command)) return command;
-  const extensions = (variable(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
-    .split(";")
-    .filter((extension) => extension !== "");
-  const names = [
-    ...(/\.[^.]+$/.test(command) ? [command] : []),
-    ...extensions.map((extension) => `${command}${extension}`),
-  ];
+  const names =
+    process.platform === "win32" ? windowsNames(command, env) : [command];
   return variable(env, "PATH")
     .split(delimiter)
     .map((dir) => dir.replace(/^"(.*)"$/, "$1"))
@@ -88,13 +94,25 @@ function findOnWindowsPath(
     .find(isFile);
 }
 
+/**
+ * The full path of the podman to run as `docker`, or undefined to run `docker`
+ * itself. Only when `docker` isn't on PATH and `podman` is.
+ */
+export function podmanAsDocker(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  return findOnPath("docker", env) === undefined
+    ? findOnPath("podman", env)
+    : undefined;
+}
+
 function findProgram(
   command: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  return process.platform === "win32"
-    ? findOnWindowsPath(command, env)
-    : command;
+  const podman = command === "docker" ? podmanAsDocker(env) : undefined;
+  if (podman !== undefined) return podman;
+  return process.platform === "win32" ? findOnPath(command, env) : command;
 }
 
 let hideWindows = false;
@@ -125,7 +143,8 @@ export function start(
  * Runs a program and waits for it, with no stdin unless `input` is given or `output` is `inherit`. cross-spawn quotes the
  * arguments for Windows `.cmd` shims such as code.cmd, which can't take
  * arguments with line breaks. On every platform only PATH is searched, never the
- * current folder. Never throws: a failure to start the program, or
+ * current folder. `docker` can run Podman (see podmanAsDocker).
+ * Never throws: a failure to start the program, or
  * a timeout, is reported as `ok: false` with the error message in `stderr`.
  */
 export const exec: Exec = (command, args, options = {}) => {

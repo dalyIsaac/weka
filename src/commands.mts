@@ -9,6 +9,7 @@ import {
   findRepoRoot,
   loadConfig,
   configProblem,
+  type Config,
 } from "./config.mts";
 import {
   asksForHelp,
@@ -26,6 +27,7 @@ import {
   upWorktree,
 } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
+import { resolveHarnesses } from "./harnesses.mts";
 import { cdCommand, pathCommand } from "./folder-commands.mts";
 import { logo } from "./logo.mts";
 import { askForMissing, type Prompter } from "./missing.mts";
@@ -33,6 +35,7 @@ import { installSchema } from "./schema.mts";
 import {
   codeWorktree,
   execWorktree,
+  runHarness,
   shellWorktree,
 } from "./session-commands.mts";
 import { primaryCloneRoot, setup } from "./setup.mts";
@@ -348,6 +351,23 @@ export const COMMANDS: readonly Command[] = [
   },
 ];
 
+/** A command for each harness of the weka.json, and for the built-in one. */
+export function harnessCommands(config?: Config): Command[] {
+  return [...resolveHarnesses(config?.harnesses).keys()]
+    .toSorted()
+    .map((name) => ({
+      name,
+      aliases: [],
+      args: `${BRANCH} [-- <args>]`,
+      summary: `Run ${name} in the dev container, starting it if needed`,
+      maxPositionals: 1,
+      flags: {},
+      passthrough: "optional",
+      refreshesSchema: false,
+      handler: (parsed, context) => runHarness(name, parsed, context),
+    }));
+}
+
 export function findCommand(name: string): Command | undefined {
   return COMMANDS.find(
     (command) => command.name === name || command.aliases.includes(name),
@@ -358,11 +378,18 @@ export function usageLine(command: Command): string {
   return `weka ${usageOf(command)}`;
 }
 
-export function rootHelp(): string {
+export function rootHelp(
+  harnesses: readonly Command[] = harnessCommands(),
+): string {
+  // Listed together, so that both parts line up.
+  const lines = commandList([...COMMANDS, ...harnesses]).split("\n");
   return `Usage: weka <command> [options]
 
 Commands:
-${commandList(COMMANDS)}
+${lines.slice(0, COMMANDS.length).join("\n")}
+
+Harnesses:
+${lines.slice(COMMANDS.length).join("\n")}
 
 Options:
   -h, --help     Show this help, or help for a command
@@ -393,7 +420,11 @@ function commandHelp(command: Command): string {
       "Arguments:\n  <url>  The repository to clone. Omit it to adopt the clone containing the current folder.\n  <dir>  The folder to clone into. Defaults to the repository's name.",
     );
   }
-  if (command.passthrough) {
+  if (command.passthrough === "optional") {
+    sections.push(
+      `<args>            Arguments for ${command.name}, after \`--\`.`,
+    );
+  } else if (command.passthrough) {
     sections.push("<command>         The command to run, after `--`.");
   }
   sections.push(optionsHelp(command));

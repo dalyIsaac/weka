@@ -129,7 +129,11 @@ function fixture(files: Record<string, unknown> = {}) {
     path: (slug: string) => join(`${primary}.worktrees`, slug),
     project: (slug: string) => composeProjectName(canonicalPath(primary), slug),
     ports: (): PortEntry[] => readRegistry(registryPath(stateDir)),
-    volumes: () => Object.keys(fake.state().volumes),
+    /** Without the harnesses' volume, which outlives every worktree. */
+    volumes: () =>
+      Object.keys(fake.state().volumes).filter(
+        (name) => !/^weka-[0-9a-f]+-harnesses$/.test(name),
+      ),
     /** The `weka ls` line for a worktree. */
     row: (branch: string, fakeEnv: Record<string, string> = {}): string => {
       const result = weka(["ls"], { fake: fakeEnv });

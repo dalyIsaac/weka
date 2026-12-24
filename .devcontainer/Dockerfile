@@ -12,6 +12,9 @@ RUN install -m 0755 -d /etc/apt/keyrings \
   && rm -rf /var/lib/apt/lists/* \
   && usermod -aG docker node
 
+# For `weka claude`.
+RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
+
 COPY start-docker.sh /usr/local/bin/start-docker
 COPY weka.sh /usr/local/bin/weka
 RUN chmod +x /usr/local/bin/start-docker /usr/local/bin/weka

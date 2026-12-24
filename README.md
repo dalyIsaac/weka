@@ -39,11 +39,12 @@ Uncomment the `devcontainer` section of `weka.json` to give each worktree a dev 
 | `cd`, `path`               | Change to a worktree's folder, or print it                                          |
 | `up`, `down`               | Start and stop a worktree's dev container                                           |
 | `shell`, `exec`, `code`    | Open a shell, run a command, or open VS Code in a dev container                     |
+| `claude`                   | Run Claude Code, or another [harness](docs/harnesses.md), in a dev container        |
 | `env`                      | List the environment variables that a dev container gets                            |
 | `completion`               | Print a script that adds tab completion and `weka cd` to your shell                 |
 
 `weka new` and `weka rm` need a branch or worktree name.
-`weka up`, `weka down`, `weka shell`, `weka exec`, `weka code` and `weka env` default to the current worktree.
+`weka up`, `weka down`, `weka shell`, `weka exec`, `weka code`, `weka claude` and `weka env` default to the current worktree.
 `weka cd` and `weka path` default to the primary clone.
 In a terminal, Weka [asks for a name](docs/commands.md#prompts) that is missing.
 `weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
@@ -55,6 +56,7 @@ The same script makes [`weka cd`](docs/commands.md#weka-cd-branch-or-name) work.
 ## Documentation
 
 - [Commands](docs/commands.md): every command, its arguments and aliases.
+- [Harnesses](docs/harnesses.md): Claude Code and other coding agents, how to sign in, and what the container can see.
 - [weka.json](docs/weka-json.md): the configuration file, its keys, the JSON Schema, and what to commit and what to gitignore.
 - [Custom CLIs](docs/custom-clis.md): write your own commands to run in the dev container, with `@dalyisaac/weka/common`.
 

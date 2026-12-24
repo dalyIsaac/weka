@@ -402,7 +402,9 @@ function fixture(t: TestContext, options: FixtureOptions) {
 describe(
   "weka up and down with real containers",
   {
-    concurrency: 4,
+    // Podman fails a build when an image goes meanwhile ("layer not known"),
+    // and these tests remove their images.
+    concurrency: ENABLED && isPodman() ? 1 : 4,
     skip: ENABLED ? false : SKIP_REASON,
     timeout: 900_000,
   },
@@ -757,8 +759,9 @@ describe(
       };
       // On Windows, the dev container CLI inspects every dev container on the
       // machine, and fails if one is removed meanwhile. These two would remove
-      // theirs at about the same time, so there they take turns.
-      if (process.platform === "win32") {
+      // theirs at about the same time, so there they take turns. With Podman they
+      // do too, because weka up removes images too.
+      if (process.platform === "win32" || isPodman()) {
         await check(single);
         await check(compose);
         return;

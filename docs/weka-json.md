@@ -50,6 +50,7 @@ Weka looks for it in the current folder, then in each parent folder up to the re
 | `env`             | No       | object           | The [environment variables](#env) of the dev container                                                           |
 | `cli`             | No       | object           | Your own [commands](#cli) for the dev container                                                                  |
 | `updateCheck`     | No       | object           | How often Weka [checks the primary clone](#update-check) for updates                                             |
+| `harnesses`       | No       | object           | The [coding agents](#harnesses) that `weka <name>` runs                                                          |
 | `devcontainer`    | No       | object           | The [dev container](#devcontainer) of each worktree                                                              |
 
 ### Minimum version
@@ -188,6 +189,38 @@ It runs with every command except `weka init`, `weka setup` and `weka about`.
 
 It fast-forwards the clone only when the clone is on the default branch, with no local commits and no uncommitted changes to tracked files.
 Otherwise it warns and changes nothing.
+
+### Harnesses
+
+`harnesses` maps a command name to a program in the dev container:
+
+```jsonc
+"harnesses": {
+  // Runs with `weka opencode`.
+  "opencode": {
+    "command": ["opencode"],
+    "env": ["ANTHROPIC_API_KEY"],
+    "copy": ["~/.config/opencode"],
+    "persist": ["~/.local/share/opencode"],
+  },
+  // Only a command.
+  "my-agent": ["node", "tools/my-agent.mts"],
+},
+```
+
+| Key       | Meaning                                                                      |
+| --------- | ---------------------------------------------------------------------------- |
+| `command` | The program and its first arguments. It runs in the workspace folder         |
+| `env`     | Environment variables to [forward](harnesses.md#variables) from your machine |
+| `copy`    | Files and folders to [copy](harnesses.md#settings) from your home folder     |
+| `persist` | Folders to [keep](harnesses.md#kept-folders) when the container is recreated |
+
+Names are lowercase kebab-case and start with a letter.
+A harness can't have the name or alias of a Weka command, such as `rm` or `list`.
+Every command that reads `weka.json` fails until you rename it.
+
+`claude` is built in.
+Set `claude` to change it: a key that you leave out keeps its default.
 
 ### devcontainer
 

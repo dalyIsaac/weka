@@ -48,7 +48,7 @@
     "release": "node scripts/release.mts",
     "schema": "node scripts/build-schema.mts",
     "schema:check": "node scripts/build-schema.mts --check",
-    "test:containers": "node --test \"test/containers/**/*.test.mts\"",
+    "test:containers": "node --test --test-concurrency=1 \"test/containers/**/*.test.mts\"",
     "test:shells": "node --test \"test/shells/**/*.test.mts\"",
     "test:e2e": "node --test \"test/e2e/**/*.test.mts\""
   },

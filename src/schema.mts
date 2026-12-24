@@ -9,6 +9,7 @@ import {
   UNSUPPORTED_DEVCONTAINER_PROPERTIES,
   configSchema,
 } from "./config.mts";
+import { HARNESS_NAME_PATTERN } from "./harnesses.mts";
 
 const PACKAGE_NAME = "@dalyisaac/weka";
 
@@ -77,6 +78,11 @@ export function buildSchema(version: string, devcontainerSchema: Json): Json {
     ...rest,
     properties: {
       ...properties,
+      // zod can't express this for an object that also names a property.
+      harnesses: {
+        ...asRecord(properties["harnesses"]),
+        propertyNames: { pattern: HARNESS_NAME_PATTERN.source },
+      },
       devcontainer: {
         description: devcontainer["description"] ?? "",
         $ref: "#/$defs/devcontainer",

@@ -6,11 +6,14 @@ import {
 import {
   COMMANDS,
   findCommand,
+  harnessCommands,
   rootHelp,
   runCommand,
+  type Command,
   type Context,
   type RunResult,
 } from "./commands.mts";
+import { configProblem, loadConfig } from "./config.mts";
 import { CD_COMMAND } from "./folder-commands.mts";
 import { getVersion } from "./version.mts";
 
@@ -26,12 +29,33 @@ export interface RunOptions {
   color?: boolean;
 }
 
-function unknownCommand(name: string): RunResult {
+interface Harnesses {
+  commands: Command[];
+  /** Why weka.json can't be used, when it can't. */
+  problem: string | undefined;
+}
+
+/** The harnesses that the weka.json for `cwd` offers. */
+function findHarnesses(cwd: string, version: string): Harnesses {
+  const loaded = loadConfig(cwd, version);
+  return {
+    commands: harnessCommands(
+      loaded.status === "ok" ? loaded.config : undefined,
+    ),
+    problem: configProblem(loaded, version),
+  };
+}
+
+function unknownCommand(name: string, harnesses: Harnesses): RunResult {
   const kind = name.startsWith("-") && name !== "-" ? "option" : "command";
+  if (kind === "command" && harnesses.problem !== undefined) {
+    // It may be a harness in the file.
+    return { exitCode: 1, stdout: "", stderr: harnesses.problem };
+  }
   return {
     exitCode: 1,
     stdout: "",
-    stderr: `weka: unknown ${kind} '${name}'\n\n${rootHelp()}`,
+    stderr: `weka: unknown ${kind} '${name}'\n\n${rootHelp(harnesses.commands)}`,
   };
 }
 
@@ -56,15 +80,25 @@ export async function run(
   options: RunOptions = {},
 ): Promise<RunResult> {
   const [first, ...rest] = args;
+  const cwd = options.cwd ?? process.cwd();
+  const version = options.version ?? getVersion();
 
   if (first === undefined || first === "-h" || first === "--help") {
-    return { exitCode: 0, stdout: rootHelp(), stderr: "" };
+    return {
+      exitCode: 0,
+      stdout: rootHelp(findHarnesses(cwd, version).commands),
+      stderr: "",
+    };
   }
 
   if (first === COMPLETE_COMMAND) {
     return {
       exitCode: 0,
-      stdout: completeOutput(rest, COMMANDS, options.cwd),
+      stdout: completeOutput(
+        rest,
+        [...COMMANDS, ...findHarnesses(cwd, version).commands],
+        cwd,
+      ),
       stderr: "",
     };
   }
@@ -72,18 +106,20 @@ export async function run(
   if (first === "-v" || first === "--version") {
     return {
       exitCode: 0,
-      stdout: `${options.version ?? getVersion()}\n`,
+      stdout: `${version}\n`,
       stderr: "",
     };
   }
 
   const shellFunction = first === CD_COMMAND;
   const name = shellFunction ? "cd" : first;
-  const command = Object.hasOwn(Object.prototype, name)
+  let command = Object.hasOwn(Object.prototype, name)
     ? undefined
     : findCommand(name);
   if (command === undefined) {
-    return unknownCommand(first);
+    const harnesses = findHarnesses(cwd, version);
+    command = harnesses.commands.find((harness) => harness.name === first);
+    if (command === undefined) return unknownCommand(first, harnesses);
   }
 
   const { words, encode } = shellFunction

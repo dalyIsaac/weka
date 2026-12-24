@@ -54,6 +54,196 @@
         "maximum": 65535
       }
     },
+    "harnesses": {
+      "description": "Coding agents and other tools to run in the dev container, by name. `weka <name>` runs one. `claude` is built in.",
+      "type": "object",
+      "properties": {
+        "claude": {
+          "anyOf": [
+            {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The program to run in the dev container, and its first arguments."
+            },
+            {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "The program to run in the dev container, and its first arguments."
+                },
+                "env": {
+                  "description": "Environment variables to forward from your machine. Everything that runs in the container can read them.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  }
+                },
+                "copy": {
+                  "description": "Files and folders to copy from your home folder each time weka starts the container. They replace the container's own.",
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^~(\\/(?!\\.{1,2}(\\/|$))[^/\\\\]+)+$"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string",
+                            "pattern": "^~(\\/(?!\\.{1,2}(\\/|$))[^/\\\\]+)+$",
+                            "description": "The file or folder on your machine."
+                          },
+                          "to": {
+                            "description": "Where it goes in the container. Defaults to `from`.",
+                            "type": "string",
+                            "pattern": "^~(\\/(?!\\.{1,2}(\\/|$))[^/\\\\]+)+$"
+                          },
+                          "only": {
+                            "description": "For a JSON file: copy only these top-level keys, and keep the rest of the container's file.",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "omit": {
+                            "description": "For a JSON file: leave out these top-level keys.",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "from"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "persist": {
+                  "description": "Folders in the container's home folder to keep in a volume, which the repository's worktrees share.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^~(\\/(?!\\.{1,2}(\\/|$))[^/\\\\]+)+$"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The program to run in the dev container, and its first arguments."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "command": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The program to run in the dev container, and its first arguments."
+              },
+              "env": {
+                "description": "Environment variables to forward from your machine. Everything that runs in the container can read them.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                }
+              },
+              "copy": {
+                "description": "Files and folders to copy from your home folder each time weka starts the container. They replace the container's own.",
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^~(\\/(?!\\.{1,2}(\\/|$))[^/\\\\]+)+$"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "pattern": "^~(\\/(?!\\.{1,2}(\\/|$))[^/\\\\]+)+$",
+                          "description": "The file or folder on your machine."
+                        },
+                        "to": {
+                          "description": "Where it goes in the container. Defaults to `from`.",
+                          "type": "string",
+                          "pattern": "^~(\\/(?!\\.{1,2}(\\/|$))[^/\\\\]+)+$"
+                        },
+                        "only": {
+                          "description": "For a JSON file: copy only these top-level keys, and keep the rest of the container's file.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "omit": {
+                          "description": "For a JSON file: leave out these top-level keys.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "from"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "persist": {
+                "description": "Folders in the container's home folder to keep in a volume, which the repository's worktrees share.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^~(\\/(?!\\.{1,2}(\\/|$))[^/\\\\]+)+$"
+                }
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "propertyNames": {
+        "pattern": "^(?!(init|new|up|down|shell|exec|code|env|rm|remove|prune|cd|path|ls|list|about|setup|completion)$)[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+      }
+    },
     "env": {
       "description": "Environment variables for the dev container, by their name in it. Only these are forwarded from the host.",
       "type": "object",

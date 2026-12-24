@@ -104,7 +104,7 @@ describe("weka __complete", () => {
   it("lists commands and aliases, and options after a dash", () => {
     assert.deepEqual(
       completions(clone, ""),
-      COMMANDS.flatMap((c) => [c.name].concat(c.aliases)).toSorted(),
+      ["claude", ...COMMANDS.flatMap((c) => [c.name, ...c.aliases])].toSorted(),
     );
     assert.deepEqual(completions(clone, "-"), [
       "--help",

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { VSCODE_AREAS, type Colour } from "./colour.mts";
 import { ownedFieldProblems } from "./config.mts";
 import { wekaVariables, type EnvEntries } from "./env.mts";
+import { PERSIST_DIR } from "./harnesses.mts";
 import { shortHash, slugify } from "./names.mts";
 
 /** The label that marks a container as weka's, with the repository and worktree it belongs to. */
@@ -45,6 +46,10 @@ export interface GenerateInput {
   colour?: Colour;
   /** Named ports from `weka.json`, with their reserved host ports. */
   ports: Readonly<Record<string, PortMapping>>;
+  /** remoteEnv entries that weka adds. The section's own win. */
+  remoteEnv?: Readonly<Record<string, string>>;
+  /** The volume to mount for the harnesses' folders. It must exist already. */
+  harnessVolume?: string;
   /** The `env` section's variables. They replace those of the section with the same names. */
   env?: EnvEntries;
   /** Set when the engine is Podman on Linux. Only for Compose: the dev container CLI handles the rest itself. */
@@ -100,8 +105,8 @@ export function containerPath(hostPath: string): string {
   return drive ? `/${drive[1]!.toLowerCase()}/${drive[2]}` : normal;
 }
 
-function mountString(source: string, target: string): string {
-  return `source=${source},target=${target},type=bind`;
+function mountString(source: string, target: string, type = "bind"): string {
+  return `source=${source},target=${target},type=${type}`;
 }
 
 function asArray(value: unknown): unknown[] {
@@ -223,18 +228,52 @@ function gitConfigEnv(
   return out;
 }
 
-/** The `remoteEnv` field, when there are variables to add to the user's own. */
-function remoteEnvField(
-  user: Record<string, unknown>,
-  env: EnvEntries | undefined,
-): Record<string, unknown> {
-  const added = env?.remoteEnv ?? {};
-  if (Object.keys(added).length === 0) return {};
-  return { remoteEnv: { ...asRecord(user["remoteEnv"]), ...added } };
-}
-
 function yamlString(value: string): string {
   return JSON.stringify(value);
+}
+
+/** What the Compose override calls the harnesses' volume. */
+const VOLUME_KEY = "weka-harnesses";
+
+/** The Compose override's lines that mount and declare the harnesses' volume. */
+function volumeLines(volume: string | undefined): {
+  mount: string[];
+  declaration: string[];
+} {
+  if (volume === undefined) return { mount: [], declaration: [] };
+  return {
+    mount: [`      - ${yamlString(`${VOLUME_KEY}:${PERSIST_DIR}`)}`],
+    declaration: [
+      "volumes:",
+      `  ${yamlString(VOLUME_KEY)}:`,
+      `    name: ${yamlString(volume)}`,
+      // Or Compose would make one for each worktree.
+      "    external: true",
+    ],
+  };
+}
+
+/** The remoteEnv field, if it has any entries: the harnesses', then the section's own, then the `env` section's. */
+function remoteEnvField(
+  input: GenerateInput,
+  user: Record<string, unknown>,
+): Record<string, unknown> {
+  const remoteEnv = {
+    ...input.remoteEnv,
+    ...asRecord(user["remoteEnv"]),
+    ...input.env?.remoteEnv,
+  };
+  return Object.keys(remoteEnv).length > 0 ? { remoteEnv } : {};
+}
+
+/** The harnesses' volume as a mount. Compose services mount it themselves. */
+function volumeMounts(
+  volume: string | undefined,
+  isCompose: boolean,
+): string[] {
+  return volume === undefined || isCompose
+    ? []
+    : [mountString(volume, PERSIST_DIR, "volume")];
 }
 
 /** What a Compose service needs with Podman, as the dev container CLI gives other containers. */
@@ -309,6 +348,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     content: `${folder}/.git\n`,
   };
   const mounts = [
+    ...volumeMounts(input.harnessVolume, isCompose),
     mountString(input.gitCommonDir, gitTarget),
     mountString(gitfile.path, `${folder}/.git`),
     mountString(gitdir.path, `${gitAdminTarget}/gitdir`),
@@ -334,7 +374,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     containerEnv: containerEnvOut,
     mounts: mergeArrays(asArray(user["mounts"]), mounts),
   };
-  Object.assign(result, remoteEnvField(user, input.env));
+  Object.assign(result, remoteEnvField(input, user));
   // weka owns the published ports; the non-Compose branch sets them again below.
   delete result["appPort"];
   // weka owns the workspace mount too: the Compose service mounts it instead.
@@ -370,7 +410,10 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     const volume = `${input.worktreePath}:${workspaceFolder}:cached`;
     // Compose reads `$` as the start of a variable, and `$$` as a `$`.
     lines.push(`      - ${yamlString(volume.replaceAll("$", "$$$$"))}`);
+    const harnessLines = volumeLines(input.harnessVolume);
+    lines.push(...harnessLines.mount);
     lines.push(...podmanLines(input.podman));
+    lines.push(...harnessLines.declaration);
     composeOverride = `${lines.join("\n")}\n`;
   } else {
     // Only a string or a list of strings is a Compose file reference.

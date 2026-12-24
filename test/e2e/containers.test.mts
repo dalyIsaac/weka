@@ -377,7 +377,8 @@ describe("weka up and down", { concurrency: 4 }, () => {
       // oxlint-disable-next-line no-await-in-loop
       assert.match((await fx.ok(["up"])).stdout, /already running/);
       assert.deepEqual(colours(), withOwnStatusBar("feat/one"));
-      const last = fx.fake.calls().findLast((c) => c.args[0] === "exec");
+      const calls = fx.fake.calls().filter((c) => c.args[0] === "exec");
+      const last = calls.findLast((c) => c.args.includes("feat/one"));
       assert.equal(last?.tool, "docker");
       assert.deepEqual(last.args.slice(0, 9), [
         "exec",
@@ -391,7 +392,8 @@ describe("weka up and down", { concurrency: 4 }, () => {
         "feat/one",
       ]);
       // On Windows, a docker.cmd can't take line breaks. The script is on stdin.
-      assert.ok(last.args.every((arg) => !arg.includes("\n")));
+      const all = calls.flatMap((call) => call.args);
+      assert.ok(all.every((arg) => !arg.includes("\n")));
     }
 
     // Even another colour is no reason to recreate the container.

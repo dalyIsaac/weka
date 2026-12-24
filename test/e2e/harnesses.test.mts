@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { harnessVolume } from "../../src/harness-files.mts";
@@ -169,16 +169,21 @@ describe("harnesses", () => {
 
     const copied = join(fx.fake.dataDir, "copied", "0");
     const names = readdirSync(copied).toSorted();
-    assert.deepEqual(names, ["0", "5", "6"]);
+    assert.deepEqual(names, ["0", "6", "7"]);
     const json = (name: string): unknown =>
       JSON.parse(readText(join(copied, name)));
     assert.deepEqual(json("0"), { model: "m" });
-    assert.deepEqual(json("5"), {
+    assert.deepEqual(json("6"), {
       numStartups: 5,
+      projects: {
+        [`/workspaces/${basename(fx.worktree)}`]: {
+          hasTrustDialogAccepted: true,
+        },
+      },
       mcpServers: { mine: { command: "x" } },
       hasCompletedOnboarding: true,
     });
-    assert.equal(readText(join(copied, "6", "a", "b")), "tool settings");
+    assert.equal(readText(join(copied, "7", "a", "b")), "tool settings");
 
     const generated = readText(
       join(fx.worktree, ".devcontainer", "devcontainer.json"),
@@ -217,6 +222,13 @@ describe("harnesses", () => {
     // Someone logged in inside a container.
     const saved = { CLAUDE_CODE_OAUTH_TOKEN: "" };
     assert.doesNotMatch(fx.weka(["claude"], saved).stderr, hint);
+    // The user's settings make it use Amazon Bedrock.
+    writeText(
+      join(fx.home, ".claude", "settings.json"),
+      '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}',
+    );
+    assert.doesNotMatch(fx.weka(["up"], none).stderr, hint);
+    assert.doesNotMatch(fx.weka(["claude"], none).stderr, hint);
   });
 
   it("only cause a warning when they can't be set up", () => {

@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { addClaim, otherClaimant, readClaims } from "./claims.mts";
 import { installClisScript } from "./cli-commands.mts";
-import { worktreeColour, type Colour } from "./colour.mts";
+import { worktreeColour } from "./colour.mts";
 import {
   FIXED_TIMES_OUTPUT,
   composeArgs,
@@ -54,6 +54,7 @@ import {
   type PodmanOptions,
   type PortMapping,
 } from "./devcontainer-config.mts";
+import type { InContainer } from "./container-links.mts";
 import {
   containerHostValues,
   declaredVariables,
@@ -88,6 +89,12 @@ import {
 } from "./prerequisites.mts";
 import { recordedName } from "./recorded-name.mts";
 import { installSchema } from "./schema.mts";
+import {
+  createHistoryFolder,
+  historyBlock,
+  historyFolder,
+  setUpHistory,
+} from "./history.mts";
 import { setUpTerminalsCommand } from "./title-bar.mts";
 import { substituteVariables, type LocalVariables } from "./variables.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
@@ -591,35 +598,46 @@ const upResultSchema = z.object({
   remoteUser: z.string().default("root"),
 });
 
-/** Sets up the harnesses in the container that `devcontainer up` started. `output` is what it printed. */
-function prepareHarnesses(
+/** The container that `devcontainer up` started, and its user, from what it printed. */
+function startedContainer(
   output: string,
-  options: Omit<SetUp, "id" | "user">,
-): void {
-  const { signedIn, cwd, warn } = options;
-  let started: z.infer<typeof upResultSchema>;
+  cwd: string,
+): InContainer | undefined {
   try {
-    started = upResultSchema.parse(
+    const { containerId, remoteUser } = upResultSchema.parse(
       JSON.parse(output.trim().split(/\r?\n/).at(-1) ?? ""),
     );
+    return { id: containerId, user: remoteUser, cwd };
   } catch {
-    warn(
-      "devcontainer up didn't say which container it started, so the harnesses weren't set up",
-    );
-    return;
+    return undefined;
   }
-  const setUp = {
-    ...options,
-    id: started.containerId,
-    user: started.remoteUser,
-  };
+}
+
+/** Sets up shell history, and gives what goes in the shells' startup files for it. */
+function prepareHistory(
+  container: InContainer,
+  warn: (text: string) => void,
+): string | undefined {
+  try {
+    return historyBlock(setUpHistory(container));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    warn(
+      `couldn't set up shared shell history, so it is lost with the container: ${reason}`,
+    );
+    return undefined;
+  }
+}
+
+/** Sets up the harnesses in the container, and says how to sign Claude Code in when nothing does. */
+function prepareHarnesses(setUp: SetUp): void {
   setUpHarnesses(setUp);
   if (
-    !signedIn &&
-    !hasSavedLogin(setUp.id, cwd) &&
+    !setUp.signedIn &&
+    !hasSavedLogin(setUp.id, setUp.cwd) &&
     hasProgram(setUp, "claude")
   ) {
-    warn(TOKEN_HINT);
+    setUp.warn(TOKEN_HINT);
   }
 }
 
@@ -662,14 +680,12 @@ function warnMissingClis(
 }
 
 /**
- * Makes VS Code's terminals in the target's container show `title`, and runs
- * the script `installClis` there. Failures only warn.
+ * Runs setUpTerminalsCommand in the target's container, after the script that
+ * installs the custom CLIs. Failures only warn.
  */
-function setUpContainer(
+function setUpTerminals(
   target: Target,
-  title: string,
-  colour: Colour,
-  installClis: string,
+  command: ReturnType<typeof setUpTerminalsCommand>,
   warn: (text: string) => void,
 ): void {
   const what =
@@ -677,11 +693,9 @@ function setUpContainer(
   try {
     const container = ownContainer(target);
     if (container === undefined) throw new Error("the container is gone");
-    // In one go, because each `docker exec` takes a while.
-    const { command, input } = setUpTerminalsCommand(title, colour);
     const stdout = runAsRoot(
       container.id,
-      { command, input: `${installClis}${input}` },
+      command,
       target.entry.path,
       SET_UP_TIMEOUT_MS,
     );
@@ -690,6 +704,46 @@ function setUpContainer(
     }
   } catch (error) {
     warn(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * Sets up terminals, custom CLIs, shell history and harnesses in the container that
+ * `devcontainer up` started. `output` is what it printed. Failures only warn.
+ */
+function setUpContainer(
+  target: Target,
+  output: string,
+  options: Omit<SetUp, keyof InContainer> & {
+    title: string;
+    /** The script that installs the custom CLIs. */
+    installClis: string;
+  },
+): void {
+  const { title, installClis, warn } = options;
+  const started = startedContainer(output, target.entry.path);
+  if (started === undefined) {
+    warn(
+      "devcontainer up didn't say which container it started, so shell history and the harnesses weren't set up",
+    );
+  }
+  const history = started && prepareHistory(started, warn);
+  const { command, input } = setUpTerminalsCommand(
+    title,
+    worktreeColour(title),
+    { history },
+  );
+  // In one go, because each `docker exec` takes a while.
+  setUpTerminals(target, { command, input: `${installClis}${input}` }, warn);
+  if (started) prepareHarnesses({ ...started, ...options });
+}
+
+/** Docker's mount syntax can't have a comma in a path. */
+function refuseCommas(path: string, advice: string): void {
+  if (path.includes(",")) {
+    throw new Error(
+      `${path} has a comma in it, which Docker's mount syntax can't express. ${advice}`,
+    );
   }
 }
 
@@ -726,11 +780,10 @@ export async function up(
     "--git-common-dir",
   ]);
   const gitDir = gitPath(worktree, ["--absolute-git-dir"]);
-  const comma = [worktree, gitCommonDir, gitDir].find((p) => p.includes(","));
-  if (comma !== undefined) {
-    throw new Error(
-      `${comma} has a comma in it, which Docker's mount syntax can't express. Move the worktree or the clone.`,
-    );
+  const history = historyFolder(key.repo);
+  refuseCommas(history, "Set WEKA_STATE_DIR to another folder.");
+  for (const path of [worktree, gitCommonDir, gitDir]) {
+    refuseCommas(path, "Move the worktree or the clone.");
   }
 
   requireTools(["docker"]);
@@ -738,7 +791,6 @@ export async function up(
   // Before anything gets the name, so that weka rm always finds it.
   addClaim(gitDir, worktree, key.worktree);
   const title = recordedName(entry);
-  const colour = worktreeColour(title);
   const project = composeProjectName(key.repo, key.worktree);
   const declared = declaredVariables(config.env, process.env);
   warnUnset(declared, warn);
@@ -789,6 +841,7 @@ export async function up(
     ports,
     remoteEnv: harnessEnv(harnesses, devcontainer, declared),
     harnessVolume: harnessVolume(key.repo),
+    historyFolder: history,
     podman,
   };
   const entries = envEntries(declared);
@@ -837,7 +890,12 @@ export async function up(
   const decision = decideUp(current, label, rebuild);
   writeGenerated(
     worktree,
-    generateDevcontainer({ ...input, env: entries, configHash: label, colour }),
+    generateDevcontainer({
+      ...input,
+      env: entries,
+      configHash: label,
+      colour: worktreeColour(title),
+    }),
   );
 
   if (decision.action === "recreate" && all.some((c) => c.running)) {
@@ -885,6 +943,7 @@ export async function up(
     }
   }
   createHarnessVolume(key.repo, worktree);
+  createHistoryFolder(history);
   const makes = decision.action === "create" || decision.action === "recreate";
   if (makes) writeFileSync(setupMarker, "");
   // Also for a running container: it is quick, and makes sure it is ready.
@@ -904,12 +963,12 @@ export async function up(
   const clis = config.cli ?? {};
   warnMissingClis(clis, root, warn);
   const folder = String(generated.devcontainer["workspaceFolder"]);
-  setUpContainer(target, title, colour, installClisScript(clis, folder), warn);
-  prepareHarnesses(result.stdout, {
+  setUpContainer(target, result.stdout, {
+    title,
+    installClis: installClisScript(clis, folder),
     harnesses,
     signedIn: isSignedIn(harnesses, devcontainer, declared, env),
     folder,
-    cwd: worktree,
     warn,
   });
 

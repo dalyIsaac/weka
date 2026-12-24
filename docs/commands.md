@@ -271,6 +271,32 @@ The container must be running.
 `weka shell` starts the user's login shell in the workspace folder, and falls back to `bash`, then `sh`.
 In a terminal, it first prints the worktree's [name in its colour](#colours-and-title), or without colour when `NO_COLOR` is set.
 
+### Shell history
+
+bash, zsh and fish keep their history in a folder on your machine, so it outlives the container.
+All of a repository's worktrees share it, in `weka shell` and in VS Code's terminals.
+Other repositories have their own.
+
+zsh and fish save each command when it starts, and bash when it ends, so they survive when Weka recreates the container.
+Another worktree's commands show up in the shells that you open after that, or at once in zsh with `share_history`.
+
+The folder is `history/<repository>-<hash>` in Weka's state folder:
+
+| System          | State folder                                          |
+| --------------- | ----------------------------------------------------- |
+| Linux and macOS | `$XDG_STATE_HOME/weka`, or else `~/.local/state/weka` |
+| Windows         | `%LOCALAPPDATA%\weka`                                 |
+
+`WEKA_STATE_DIR` sets another state folder.
+`weka rm` and `weka prune` keep the history.
+To clear it, delete the files in the repository's folder.
+
+- Any code in the container can read and change the history of all the repository's worktrees, so don't type secrets into commands.
+- Only the dev container's user shares it, not `root` in a `sudo` shell.
+- A `HISTFILE` outside the home folder, such as one from `containerEnv`, is left alone. In bash, so is any `HISTFILE` that your own startup files set.
+- bash needs a system-wide startup file in the image, which most have. `weka up` warns when there is none.
+- `weka up` also warns when the container's user can't write to the folder. That user then has a history that is lost with the container.
+
 ## `weka exec [<branch or name>] -- <command>`
 
 The container must be running.

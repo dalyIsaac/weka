@@ -39,8 +39,9 @@ const TITLE_DIR = "/etc/weka";
  * because VS Code also starts an interactive shell to read its environment, and
  * passes that on to every terminal: the guard would be in it.
  */
-const rcBlock = (dir: string): string => `${BEGIN}
-# 'weka up' replaces any changes in this block. It shows the worktree's name in VS Code's terminals.
+const rcBlock = (dir: string, history: string): string => `${BEGIN}
+# 'weka up' replaces any changes in this block. It shows the worktree's name in VS Code's terminals,
+# and keeps the shell's history in a folder that the repository's worktrees share.
 if [ -t 1 ] && [ "\${TERM_PROGRAM:-}" = vscode ] && [ -z "\${WEKA_TITLE_SHOWN:-}" ]; then
   case $- in
     *i*)
@@ -53,6 +54,7 @@ if [ -t 1 ] && [ "\${TERM_PROGRAM:-}" = vscode ] && [ -z "\${WEKA_TITLE_SHOWN:-}
       ;;
   esac
 fi
+${history}
 ${END}`;
 
 /** The same for fish, as a file of its own. */
@@ -82,20 +84,20 @@ const quote = (text: string): string =>
  * back when writing fails. Commands that a small image can lack, such as cmp
  * and awk, aren't used.
  */
-const setUpScript = (root: string): string => `LC_ALL=C
+const setUpScript = (root: string, history: string): string => `LC_ALL=C
 export LC_ALL
 umask 022
 trap '' HUP INT TERM
 begin='${BEGIN}'
 end='${END}'
 root=${quote(root)}
-rc=${quote(rcBlock(`${root}${TITLE_DIR}`))}
+rc=${quote(rcBlock(`${root}${TITLE_DIR}`, history))}
 fish=${quote(fishFile(`${root}${TITLE_DIR}`))}
 dir=$root${TITLE_DIR}
 new=$dir/new.$$
 old=$dir/old.$$
 ${PRINT_TITLE}
-cant_write() { printf "can't write %s, so VS Code's terminals may not show the worktree's name\\n" "$1"; }
+cant_write() { printf "can't write %s, so terminals may not show the worktree's name or keep their history\\n" "$1"; }
 trap 'rm -f "$new" "$old"' EXIT
 if ! { mkdir -p "$dir" && printf '' > "$new"; } 2>/dev/null; then cant_write ${TITLE_DIR}; exit 0; fi
 
@@ -132,7 +134,7 @@ add_to_bash() {
   for path in /etc/bash.bashrc /etc/bash/bashrc /etc/bashrc; do
     if [ -e "$root$path" ]; then add_block "$path"; return; fi
   done
-  echo "bash has no system-wide startup file, so VS Code's bash terminals won't show the worktree's name"
+  echo "bash has no system-wide startup file, so VS Code's bash terminals won't show the worktree's name, and bash's history is lost with the container"
 }
 
 { weka_title "$1" "$2" "$3" > "$new" && replace ${TITLE_DIR}/title; } 2>/dev/null || cant_write ${TITLE_DIR}/title
@@ -149,7 +151,8 @@ exit 0
 `;
 
 /**
- * The command that makes VS Code's terminals in a container show the title. It
+ * The command that makes VS Code's terminals in a container show the title, and
+ * adds `history` (see historyBlock) to bash's and zsh's startup files. It
  * needs root and a POSIX sh, which reads the script from stdin: on Windows, a
  * `docker` that is a .cmd file can't take arguments with line breaks. `root`
  * goes before every path, so that weka's own tests don't change the machine's
@@ -158,10 +161,13 @@ exit 0
 export function setUpTerminalsCommand(
   title: string,
   colour: Colour,
-  root = "",
+  {
+    history = ":",
+    root = "",
+  }: { history?: string | undefined; root?: string } = {},
 ): { command: string[]; input: string } {
   return {
     command: ["sh", "-s", "--", ...titleArguments(title, colour)],
-    input: setUpScript(root),
+    input: setUpScript(root, history),
   };
 }

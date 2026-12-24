@@ -4,6 +4,7 @@ import { VSCODE_AREAS, type Colour } from "./colour.mts";
 import { ownedFieldProblems } from "./config.mts";
 import { wekaVariables, type EnvEntries } from "./env.mts";
 import { PERSIST_DIR } from "./harnesses.mts";
+import { HISTORY_DIR } from "./history.mts";
 import { shortHash, slugify } from "./names.mts";
 
 /** The label that marks a container as weka's, with the repository and worktree it belongs to. */
@@ -50,6 +51,8 @@ export interface GenerateInput {
   remoteEnv?: Readonly<Record<string, string>>;
   /** The volume to mount for the harnesses' folders. It must exist already. */
   harnessVolume?: string;
+  /** The folder on the host to mount for shell history. It must exist already. */
+  historyFolder?: string;
   /** The `env` section's variables. They replace those of the section with the same names. */
   env?: EnvEntries;
   /** Set when the engine is Podman on Linux. Only for Compose: the dev container CLI handles the rest itself. */
@@ -276,6 +279,11 @@ function volumeMounts(
     : [mountString(volume, PERSIST_DIR, "volume")];
 }
 
+/** The mount for shell history. For Compose, the dev container CLI adds it to the service. */
+function historyMounts(folder: string | undefined): string[] {
+  return folder === undefined ? [] : [mountString(folder, HISTORY_DIR)];
+}
+
 /** What a Compose service needs with Podman, as the dev container CLI gives other containers. */
 function podmanLines(podman: PodmanOptions | undefined): string[] {
   if (podman === undefined) return [];
@@ -352,6 +360,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     mountString(input.gitCommonDir, gitTarget),
     mountString(gitfile.path, `${folder}/.git`),
     mountString(gitdir.path, `${gitAdminTarget}/gitdir`),
+    ...historyMounts(input.historyFolder),
   ];
 
   const portSpecs = Object.values(input.ports).map(

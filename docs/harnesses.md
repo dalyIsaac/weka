@@ -17,9 +17,19 @@ Don't install them in `postCreateCommand` if they write to a [kept folder](#kept
 
 ## Sign in to Claude Code
 
+The image needs [Claude Code](#install-the-program), whichever way you sign in:
+
+- with a [Claude subscription](#claude-subscription)
+- with [Amazon Bedrock](#amazon-bedrock)
+- with an [API key or another provider](#api-keys-and-other-providers)
+
+### Claude subscription
+
+This needs nothing in `weka.json`.
+
 1. Run `claude setup-token` on your machine.
-   It needs a Claude subscription, and the token lasts for a year.
-2. Set `CLAUDE_CODE_OAUTH_TOKEN` to the token on your machine, for example in your shell's profile.
+   It prints a token, which lasts for a year, and doesn't save it.
+2. [Set](#set-a-variable-on-your-machine) `CLAUDE_CODE_OAUTH_TOKEN` to the token.
 3. Run `weka claude`.
 
 Weka forwards the token to every repository's dev containers.
@@ -31,28 +41,87 @@ The token doesn't support Remote Control or claude.ai connectors.
 You can also log in inside a container instead.
 The login is kept for all the worktrees of that repository.
 
-### Amazon Bedrock and API keys
+### Amazon Bedrock
 
-Weka copies the variables that turn Bedrock on, and choose its region and models, from `env` in your `~/.claude/settings.json`.
+This needs an [Amazon Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html), and an AWS account that can use Anthropic's models.
+Prefer a short-term key, or a long-term key that expires.
+
+1. Turn Bedrock on and set your region in `~/.claude/settings.json` on your machine:
+
+   ```json
+   {
+     "env": {
+       "CLAUDE_CODE_USE_BEDROCK": "1",
+       "AWS_REGION": "us-east-1"
+     }
+   }
+   ```
+
+2. In `weka.json`, forward the key and [allow](network.md) Bedrock's hosts for your region:
+
+   ```jsonc
+   "network": {
+     "allow": [
+       "bedrock.us-east-1.amazonaws.com",
+       "bedrock-runtime.us-east-1.amazonaws.com",
+     ],
+   },
+   "devcontainer": {
+     "remoteEnv": {
+       "AWS_BEARER_TOKEN_BEDROCK": "${localEnv:AWS_BEARER_TOKEN_BEDROCK}",
+     },
+   },
+   ```
+
+3. [Set](#set-a-variable-on-your-machine) `AWS_BEARER_TOKEN_BEDROCK` to the key on your machine.
+4. Run `weka up`, and then `weka claude`.
+
+A new key works the next time you run `weka claude`.
+After a change to `settings.json`, run `weka up` again.
+
+Weka copies the variables that turn Bedrock on, and choose its region and models, from `env` in that file.
 It leaves the others there out, such as keys and endpoint URLs.
 Claude Code uses these instead of variables with the same names in `weka.json`.
 
-Forward your credentials with the `devcontainer` section:
-
-```jsonc
-"devcontainer": {
-  "remoteEnv": {
-    "AWS_BEARER_TOKEN_BEDROCK": "${localEnv:AWS_BEARER_TOKEN_BEDROCK}",
-  },
-},
-```
-
-If `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION` are variables on your machine instead, add them in the same way.
+If `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION` are variables on your machine instead, add them to `remoteEnv` in the same way as the key.
 Weka doesn't copy `~/.aws`, so `AWS_PROFILE` doesn't work in the container.
 
-Prefer Bedrock's short-term keys, or a long-term key that expires.
+#### Choose a model
 
-Also [allow the provider's host](network.md), for example `bedrock-runtime.us-east-1.amazonaws.com`.
+Claude Code chooses a model unless you name one.
+If your account can't use that model, or you want another, add its Bedrock ID to `env` in `~/.claude/settings.json`, and run `weka up`:
+
+```json
+"ANTHROPIC_MODEL": "us.anthropic.claude-sonnet-4-6"
+```
+
+For only one session, use `weka claude -- --model <id>` instead.
+
+[Claude Code's Bedrock guide](https://code.claude.com/docs/en/amazon-bedrock) has the model IDs, the permissions that your AWS account needs, and how to set a model for each of `opus`, `sonnet` and `haiku`.
+
+### API keys and other providers
+
+Forward the provider's variables in `remoteEnv` in the same way, for example `ANTHROPIC_API_KEY`, and [allow the provider's host](network.md).
+Anthropic's own API is allowed already.
+
+### Set a variable on your machine
+
+For the current shell only:
+
+| Shell       | Command                                     |
+| ----------- | ------------------------------------------- |
+| bash or zsh | `export CLAUDE_CODE_OAUTH_TOKEN="<token>"`  |
+| fish        | `set -gx CLAUDE_CODE_OAUTH_TOKEN "<token>"` |
+| PowerShell  | `$env:CLAUDE_CODE_OAUTH_TOKEN = "<token>"`  |
+
+To keep it in bash, zsh or fish, put the command in your shell's profile.
+On Windows, set it for your user, and then open a new terminal:
+
+```powershell
+[Environment]::SetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN", "<token>", "User")
+```
+
+Both keep the value as plain text on your machine.
 
 ## Variables
 
@@ -83,7 +152,7 @@ An entry can also be an object:
 For Claude Code, Weka copies:
 
 - `settings.json`, without `apiKeyHelper` and most of `env`, because they can hold secrets.
-  The [Bedrock settings](#amazon-bedrock-and-api-keys) in `env` are copied.
+  The [Bedrock settings](#amazon-bedrock) in `env` are copied.
 - `CLAUDE.md`, `agents`, `commands`, `skills` and `themes`
 - your own MCP servers from `~/.claude.json`
 

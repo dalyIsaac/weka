@@ -9,6 +9,7 @@ import {
 import { z } from "zod";
 
 import { harnessesSchema } from "./harnesses.mts";
+import { networkSchema } from "./network.mts";
 import { SEMVER_PATTERN, isOlderThan, parseVersion } from "./version.mts";
 
 export const CONFIG_FILE = "weka.json";
@@ -303,6 +304,7 @@ export const configSchema = z.strictObject({
       "Named ports the dev container listens on, as name: container port. weka reserves a different host port for each one per worktree, and sets WEKA_PORT_<NAME> and WEKA_HOST_PORT_<NAME> inside the container.",
     ),
   harnesses: harnessesSchema,
+  network: networkSchema,
   env: z
     .record(
       z

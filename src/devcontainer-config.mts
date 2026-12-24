@@ -57,6 +57,8 @@ export interface GenerateInput {
   historyFolder?: string;
   /** The `env` section's variables. They replace those of the section with the same names. */
   env?: EnvEntries;
+  /** Whether to take away the right to send raw packets, which get around the network rules. */
+  limitNetwork?: boolean;
   /** Set when the engine is Podman on Linux. Only for Compose: the dev container CLI handles the rest itself. */
   podman?: PodmanOptions | undefined;
 }
@@ -286,6 +288,16 @@ function historyMounts(folder: string | undefined): string[] {
   return folder === undefined ? [] : [mountString(folder, HISTORY_DIR)];
 }
 
+function capLines(limitNetwork = false): string[] {
+  return limitNetwork
+    ? ["    cap_drop:", `      - ${yamlString("NET_RAW")}`]
+    : [];
+}
+
+function capArgs(limitNetwork = false): string[] {
+  return limitNetwork ? ["--cap-drop=NET_RAW"] : [];
+}
+
 /** What a Compose service needs with Podman, as the dev container CLI gives other containers. */
 function podmanLines(podman: PodmanOptions | undefined): string[] {
   if (podman === undefined) return [];
@@ -420,6 +432,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
       lines.push("    ports:");
       for (const spec of portSpecs) lines.push(`      - ${yamlString(spec)}`);
     }
+    lines.push(...capLines(input.limitNetwork));
     lines.push("    volumes:");
     const volume = `${input.worktreePath}:${workspaceFolder}:cached`;
     // Compose reads `$` as the start of a variable, and `$$` as a `$`.
@@ -437,6 +450,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     // weka's own --name and labels go after the user's.
     result["runArgs"] = [
       ...asArray(user["runArgs"]),
+      ...capArgs(input.limitNetwork),
       "--name",
       name,
       ...Object.entries(labels).flatMap(([key, value]) => [

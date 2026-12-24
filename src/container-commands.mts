@@ -57,6 +57,7 @@ import {
 import { runScript, type InContainer } from "./container-links.mts";
 import { gitSetUpScript, hostGit } from "./git-settings.mts";
 import { githubEntry, githubHostEnv, hasGithubToken } from "./github.mts";
+import { allowedHosts, limitNetwork, type NetworkLimits } from "./network.mts";
 import { startSigner } from "./signer.mts";
 import {
   containerHostValues,
@@ -683,6 +684,7 @@ function warnUnset(
 
 /** What a command or VS Code gets when it starts in a container. */
 export interface Session {
+  limits: NetworkLimits;
   /** Options for `devcontainer exec`. */
   options: readonly string[];
   /** What to add to the environment of the dev container CLI or VS Code. */
@@ -691,11 +693,16 @@ export interface Session {
 
 export function sessionFor(config: Config, worktree: string): Session {
   const declared = declaredVariables(config.env, process.env);
+  const devcontainer = config.devcontainer ?? {};
   return {
+    limits: {
+      hosts: allowedHosts(config.network, devcontainer),
+      compose: composeFilesOf(devcontainer) !== undefined,
+    },
     options: remoteEnvOptions(declared, "session"),
     env: {
       ...sessionHostEnv(declared),
-      ...githubHostEnv(config.devcontainer ?? {}, declared, worktree),
+      ...githubHostEnv(devcontainer, declared, worktree),
     },
   };
 }
@@ -703,16 +710,21 @@ export function sessionFor(config: Config, worktree: string): Session {
 /** Far longer than it takes, for a container that hangs. */
 const SET_UP_TIMEOUT_MS = 60_000;
 
-/** Says which files of the `cli` section are missing. `root` is the worktree's root on the host. */
-function warnMissingClis(
-  clis: Readonly<Record<string, string>>,
+/**
+ * The script that installs the `cli` section's commands, after saying which
+ * files are missing. `root` is the worktree's root on the host.
+ */
+function clisScript(
+  { cli: clis = {} }: Config,
   root: string,
+  workspaceFolder: string,
   warn: (text: string) => void,
-): void {
+): string {
   for (const [name, path] of Object.entries(clis)) {
     if (existsSync(join(root, path))) continue;
     warn(`${path} doesn't exist, so ${name} won't work in the dev container`);
   }
+  return installClisScript(clis, workspaceFolder);
 }
 
 /**
@@ -776,6 +788,44 @@ function setUpContainer(
     prepareGit(started, options.githubToken, warn);
     prepareHarnesses({ ...started, ...options });
   }
+}
+
+/**
+ * Starts the container, or makes sure that it is ready, limits its network, and
+ * then runs the config's commands in it. Returns what `devcontainer up`
+ * printed. A container whose network can't be limited is stopped.
+ */
+function startContainer(
+  worktree: string,
+  env: NodeJS.ProcessEnv,
+  setupEnv: readonly string[],
+  limits: NetworkLimits,
+  warn: (text: string) => void,
+): string {
+  const folder = ["--workspace-folder", "."];
+  const options = { cwd: worktree, env, output: "progress" } as const;
+  const started = runDevcontainer(
+    ["up", ...folder, ...setupEnv, "--skip-post-create"],
+    options,
+  );
+  if (!started.ok) throw cliError("up", started);
+
+  const id = startedContainer(started.stdout, worktree)?.id;
+  if (id === undefined) {
+    throw new Error("devcontainer up didn't say which container it started");
+  }
+  try {
+    limitNetwork(id, worktree, limits, warn);
+  } catch (error) {
+    stopContainers([id], worktree);
+    throw error;
+  }
+  const commands = runDevcontainer(
+    ["run-user-commands", ...folder, "--container-id", id, ...setupEnv],
+    options,
+  );
+  if (!commands.ok) throw cliError("run-user-commands", commands);
+  return started.stdout;
 }
 
 /** Docker's mount syntax can't have a comma in a path. */
@@ -871,6 +921,7 @@ export async function up(
   }
 
   const harnesses = resolveHarnesses(config.harnesses);
+  const hosts = allowedHosts(config.network, devcontainer);
   const input: GenerateInput = {
     devcontainer,
     repo: key.repo,
@@ -885,6 +936,7 @@ export async function up(
     },
     harnessVolume: harnessVolume(key.repo),
     historyFolder: history,
+    limitNetwork: hosts !== undefined,
     podman,
   };
   const entries = envEntries(declared);
@@ -985,31 +1037,33 @@ export async function up(
       );
     }
   }
+  const compose = userComposeFiles !== undefined;
   createHarnessVolume(key.repo, worktree);
   createHistoryFolder(history);
   const makes = decision.action === "create" || decision.action === "recreate";
   if (makes) writeFileSync(setupMarker, "");
   const github = githubHostEnv(devcontainer, declared, worktree);
-  // Also for a running container: it is quick, and makes sure it is ready.
-  const result = runDevcontainer(
-    ["up", "--workspace-folder", ".", ...remoteEnvOptions(declared, "setup")],
-    { cwd: worktree, env: { ...env, ...github }, output: "progress" },
-  );
-  if (!result.ok) {
-    const error = cliError("up", result);
-    if (makes) {
+  let output: string;
+  try {
+    output = startContainer(
+      worktree,
+      { ...env, ...github },
+      remoteEnvOptions(declared, "setup"),
+      { hosts, compose },
+      warn,
+    );
+  } catch (error) {
+    if (makes && error instanceof Error) {
       error.message +=
         "\nThe container may be only partly set up. Fix the problem and run 'weka up' again, which starts it afresh.";
     }
     throw error;
   }
   if (makes) rmSync(setupMarker, { force: true });
-  const clis = config.cli ?? {};
-  warnMissingClis(clis, root, warn);
   const folder = String(generated.devcontainer["workspaceFolder"]);
-  setUpContainer(target, result.stdout, {
+  setUpContainer(target, output, {
     title,
-    installClis: installClisScript(clis, folder),
+    installClis: clisScript(config, root, folder, warn),
     harnesses,
     signedIn: isSignedIn(harnesses, devcontainer, declared, env),
     githubToken: hasGithubToken(devcontainer, declared, github),

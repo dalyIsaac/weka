@@ -599,6 +599,28 @@ const BAD_DEFAULT_BRANCHES: unknown[] = [
   null,
 ];
 
+/** Values of the network section, right and wrong. */
+const EDGE_NETWORKS: readonly unknown[] = [
+  false,
+  true,
+  {},
+  { defaults: false },
+  { defaults: "no" },
+  { allow: "pypi.org" },
+  ...["pypi.org", "localhost", "10.0.0.0/8", "1.2.3.4"].map((host) => ({
+    allow: [host],
+  })),
+  ...[
+    "*.org",
+    "10.0.0.0/33",
+    "1.2.3.400",
+    "https://a.org",
+    "A.org",
+    "a:1",
+    "",
+  ].map((host) => ({ allow: [host] })),
+];
+
 /**
  * Applies one structure-aware edit to a valid config, so the result is often
  * still valid and often just barely invalid. Returns a new object.
@@ -608,7 +630,7 @@ function drawConfigEdit(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...config };
-  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 11 }));
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 12 }));
   switch (kind) {
     case 0: {
       const key = tc.draw(gs.sampledFrom([...TOP_LEVEL_KEYS]));
@@ -668,6 +690,10 @@ function drawConfigEdit(
       return copy;
     }
     case 10: {
+      copy["network"] = tc.draw(gs.sampledFrom(EDGE_NETWORKS));
+      return copy;
+    }
+    case 11: {
       copy["cli"] = tc.draw(gs.sampledFrom(EDITED_CLIS));
       return copy;
     }

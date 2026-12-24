@@ -60,6 +60,8 @@ After you change `package-lock.json` while it is running, run `npm ci` in it you
 `node_modules` is a volume, so the container's packages stay apart from your machine's.
 `weka rm` deletes it, together with the images and containers of the inner Docker engine.
 The container is privileged, which running a Docker engine inside it requires.
+It can connect to any host, because `weka.json` turns the [network allowlist](docs/network.md) off.
+Code in a privileged container could turn the allowlist off itself.
 
 ## Development
 
@@ -247,7 +249,7 @@ Tests must run `docker` through `src/exec.mts`.
 Every end-to-end test gets a temporary `WEKA_STATE_DIR`, so your own port registry is never touched.
 
 Real-container tests are in `test/containers/`.
-They run `weka up`, `down`, `rm`, `exec`, `shell`, harnesses and commit signing against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
+They run `weka up`, `down`, `rm`, `exec`, `shell`, harnesses, commit signing and the network allowlist against the real `docker` and `devcontainer`, with an image, a Dockerfile and a Compose config.
 One also runs a [custom CLI](docs/custom-clis.md) in its container, and needs the npm registry to install weka there.
 They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing engine fails them.

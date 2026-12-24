@@ -66,6 +66,7 @@ For SSH, that is also `gpg.ssh.allowedSignersFile`.
 
 - Your signing key and SSH keys stay on your machine.
 - The GitHub token isn't in the generated files, or in what `docker inspect` shows.
+- The container can only send the token to [allowed hosts](network.md), but that includes GitHub.
 - Weka signs only commits and tags, so a signature can't be used to log in somewhere.
 
 What isn't protected:

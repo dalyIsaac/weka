@@ -40,18 +40,19 @@ Weka looks for it in the current folder, then in each parent folder up to the re
 
 ## Keys
 
-| Key               | Required | Type             | Meaning                                                                                                          |
-| ----------------- | -------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `$schema`         | No       | string           | The [JSON Schema](#json-schema), for editors                                                                     |
-| `minimumVersion`  | Yes      | semver (`x.y.z`) | The [oldest Weka](#minimum-version) that may run here                                                            |
-| `worktreesFolder` | No       | string           | The folder for worktrees, relative to the repository root. Defaults to `<repo-name>.worktrees/` beside the clone |
-| `defaultBranch`   | No       | string           | The [branch](#default-branch) that new worktrees start from                                                      |
-| `ports`           | No       | object           | The [ports](#ports) that the dev container listens on                                                            |
-| `env`             | No       | object           | The [environment variables](#env) of the dev container                                                           |
-| `cli`             | No       | object           | Your own [commands](#cli) for the dev container                                                                  |
-| `updateCheck`     | No       | object           | How often Weka [checks the primary clone](#update-check) for updates                                             |
-| `harnesses`       | No       | object           | The [coding agents](#harnesses) that `weka <name>` runs                                                          |
-| `devcontainer`    | No       | object           | The [dev container](#devcontainer) of each worktree                                                              |
+| Key               | Required | Type              | Meaning                                                                                                          |
+| ----------------- | -------- | ----------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `$schema`         | No       | string            | The [JSON Schema](#json-schema), for editors                                                                     |
+| `minimumVersion`  | Yes      | semver (`x.y.z`)  | The [oldest Weka](#minimum-version) that may run here                                                            |
+| `worktreesFolder` | No       | string            | The folder for worktrees, relative to the repository root. Defaults to `<repo-name>.worktrees/` beside the clone |
+| `defaultBranch`   | No       | string            | The [branch](#default-branch) that new worktrees start from                                                      |
+| `ports`           | No       | object            | The [ports](#ports) that the dev container listens on                                                            |
+| `env`             | No       | object            | The [environment variables](#env) of the dev container                                                           |
+| `cli`             | No       | object            | Your own [commands](#cli) for the dev container                                                                  |
+| `network`         | No       | object or `false` | The hosts that the dev container can [connect to](#network)                                                      |
+| `updateCheck`     | No       | object            | How often Weka [checks the primary clone](#update-check) for updates                                             |
+| `harnesses`       | No       | object            | The [coding agents](#harnesses) that `weka <name>` runs                                                          |
+| `devcontainer`    | No       | object            | The [dev container](#devcontainer) of each worktree                                                              |
 
 ### Minimum version
 
@@ -241,6 +242,23 @@ Set `claude` to change it: a key that you leave out keeps its default.
 `weka up` also rejects a Compose service that declares `ports`.
 
 `initializeCommand` runs [twice](commands.md#initializecommand) on each `weka up`.
+
+### network
+
+`network` says which hosts the dev container can [connect to](network.md):
+
+```jsonc
+"network": {
+  "allow": ["pypi.org", "files.pythonhosted.org"],
+},
+```
+
+| Key        | Meaning                                                                                 |
+| ---------- | --------------------------------------------------------------------------------------- |
+| `allow`    | Hosts to allow: names, or IPv4 addresses or ranges such as `10.0.0.0/8`                 |
+| `defaults` | Whether to also allow the [default hosts](network.md#default-hosts). Defaults to `true` |
+
+`"network": false` turns the allowlist off.
 
 ## Generated dev container config
 

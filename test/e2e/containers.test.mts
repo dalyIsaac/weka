@@ -160,7 +160,8 @@ function fixture() {
       .slice(from)
       .filter((call) => call.tool === "devcontainer")
       .map((call) => call.args[0]!)
-      .filter((command) => command !== "--version");
+      // The second always follows `up`, and one test of its own checks it.
+      .filter((name) => !["--version", "run-user-commands"].includes(name));
 
   return {
     dir,
@@ -624,6 +625,80 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.notEqual(fixed, second);
     assert.match((await fx.ok(["up"])).stdout, /already running/);
     assert.equal(fx.container().id, fixed);
+  });
+
+  it("limits the network before the config's commands run, unless weka.json says not to", async () => {
+    const fx = fixture();
+    /** The scripts that weka ran with the right to change the network, and the CLI's commands. */
+    const steps = (from: number): string[] =>
+      fx.fake
+        .calls()
+        .slice(from)
+        .flatMap(({ tool, args }) =>
+          tool === "devcontainer"
+            ? [args[0]!]
+            : args.includes("--privileged")
+              ? [args.slice(args.indexOf("sh") + 1).join(" ")]
+              : [],
+        );
+    fx.config({ ...CONFIG, network: { allow: ["pypi.org"] } });
+    await fx.ok(["up"]);
+    const [up, rules = "", commands] = steps(0);
+    assert.deepEqual([up, commands], ["up", "run-user-commands"]);
+    assert.match(
+      rules,
+      /^-s -- github\.com .*registry\.npmjs\.org .* pypi\.org$/,
+    );
+    assert.match(readText(generatedPath(fx.worktree)), /--cap-drop=NET_RAW/);
+
+    let from = fx.fake.calls().length;
+    await fx.ok(["exec", "--", "true"]);
+    assert.match(steps(from)[0]!, /^-c .*iptables -w -C/);
+
+    fx.config({ ...CONFIG, network: false });
+    from = fx.fake.calls().length;
+    await fx.ok(["up", "--yes"]);
+    assert.deepEqual(steps(from), ["up", "-s", "run-user-commands"]);
+    assert.doesNotMatch(readText(generatedPath(fx.worktree)), /NET_RAW/);
+  });
+
+  it("warns about unknown hosts in weka.json, but not about default ones", async () => {
+    const fx = fixture();
+    const unknown = async (hosts: string): Promise<string> => {
+      const fake = { WEKA_FAKE_UNKNOWN_HOSTS: hosts };
+      return (await fx.ok(["up"], { fake })).stderr;
+    };
+    fx.config({ ...CONFIG, network: { allow: ["a.test", "b.test"] } });
+    assert.match(
+      await unknown("github.com\nb.test"),
+      /warning: couldn't look up these allowed hosts, .* to them: b\.test\n/,
+    );
+    assert.doesNotMatch(await unknown("github.com"), /look up/);
+    fx.config({ ...CONFIG, network: { allow: ["a.test"], defaults: false } });
+    assert.match(
+      await unknown("a.test"),
+      /couldn't look up any of the allowed/,
+    );
+  });
+
+  it("stops a container whose network it can't limit, and runs nothing in it", async () => {
+    const fx = fixture();
+    fx.config(CONFIG);
+    const fake = { WEKA_FAKE_NO_IPTABLES: "1" };
+    const failed = await fx.weka(["up"], { fake });
+    assert.equal(failed.status, 1);
+    assert.match(
+      failed.stderr,
+      /couldn't limit the dev container's network: no/,
+    );
+    assert.equal(fx.container().running, false);
+    const ran = fx.fake.calls().map(({ args }) => args[0]);
+    assert.equal(ran.includes("run-user-commands"), false);
+
+    await fx.ok(["up", "--yes"]);
+    const refused = await fx.weka(["exec", "--", "true"], { fake });
+    assert.equal(refused.status, 1);
+    assert.equal(fx.cliCalls().includes("exec"), false);
   });
 
   it("moves only a taken port, and only for a container that isn't running", async () => {

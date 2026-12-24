@@ -46,7 +46,18 @@ The login is kept for all the worktrees of that repository.
 This needs an [Amazon Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html), and an AWS account that can use Anthropic's models.
 Prefer a short-term key, or a long-term key that expires.
 
-1. In `weka.json`, forward the variables and [allow](network.md) Bedrock's hosts for your region:
+1. Turn Bedrock on and set your region in `~/.claude/settings.json` on your machine:
+
+   ```json
+   {
+     "env": {
+       "CLAUDE_CODE_USE_BEDROCK": "1",
+       "AWS_REGION": "us-east-1"
+     }
+   }
+   ```
+
+2. In `weka.json`, forward the key and [allow](network.md) Bedrock's hosts for your region:
 
    ```jsonc
    "network": {
@@ -57,36 +68,33 @@ Prefer a short-term key, or a long-term key that expires.
    },
    "devcontainer": {
      "remoteEnv": {
-       "CLAUDE_CODE_USE_BEDROCK": "${localEnv:CLAUDE_CODE_USE_BEDROCK}",
-       "AWS_REGION": "${localEnv:AWS_REGION}",
        "AWS_BEARER_TOKEN_BEDROCK": "${localEnv:AWS_BEARER_TOKEN_BEDROCK}",
      },
    },
    ```
 
-2. [Set](#set-a-variable-on-your-machine) the variables on your machine:
-
-   | Variable                   | Value                            |
-   | -------------------------- | -------------------------------- |
-   | `CLAUDE_CODE_USE_BEDROCK`  | `1`                              |
-   | `AWS_REGION`               | Your region, such as `us-east-1` |
-   | `AWS_BEARER_TOKEN_BEDROCK` | Your Amazon Bedrock API key      |
-
-3. Run `weka up`, and then `weka claude`.
+3. [Set](#set-a-variable-on-your-machine) `AWS_BEARER_TOKEN_BEDROCK` to the key on your machine.
+4. Run `weka up`, and then `weka claude`.
 
 A new key works the next time you run `weka claude`.
-Someone who doesn't set these variables can still use a Claude subscription in the same repository.
+After a change to `settings.json`, run `weka up` again.
+
+Weka copies the variables that turn Bedrock on, and choose its region and models, from `env` in that file.
+It leaves the others there out, such as keys and endpoint URLs.
+Claude Code uses these instead of variables with the same names in `weka.json`.
+
+If `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION` are variables on your machine instead, add them to `remoteEnv` in the same way as the key.
+Weka doesn't copy `~/.aws`, so `AWS_PROFILE` doesn't work in the container.
 
 #### Choose a model
 
 Claude Code chooses a model unless you name one.
-If your account can't use that model, or you want another, add its Bedrock ID to `remoteEnv`:
+If your account can't use that model, or you want another, add its Bedrock ID to `env` in `~/.claude/settings.json`, and run `weka up`:
 
-```jsonc
-"ANTHROPIC_MODEL": "us.anthropic.claude-sonnet-4-6",
+```json
+"ANTHROPIC_MODEL": "us.anthropic.claude-sonnet-4-6"
 ```
 
-This applies to everyone who uses the repository, and a Bedrock ID doesn't work with a Claude subscription.
 For only one session, use `weka claude -- --model <id>` instead.
 
 [Claude Code's Bedrock guide](https://code.claude.com/docs/en/amazon-bedrock) has the model IDs, the permissions that your AWS account needs, and how to set a model for each of `opus`, `sonnet` and `haiku`.
@@ -143,8 +151,9 @@ An entry can also be an object:
 
 For Claude Code, Weka copies:
 
-- `settings.json`, without `env` and `apiKeyHelper`, because they can hold secrets
-- `CLAUDE.md`, `agents`, `commands` and `skills`
+- `settings.json`, without `apiKeyHelper` and most of `env`, because they can hold secrets.
+  The [Bedrock settings](#amazon-bedrock) in `env` are copied.
+- `CLAUDE.md`, `agents`, `commands`, `skills` and `themes`
 - your own MCP servers from `~/.claude.json`
 
 Weka skips an MCP server when a value in its `env` or `headers` has no `${VARIABLE}` in it, because the value may be a secret.
@@ -152,6 +161,9 @@ It doesn't look for secrets in a server's URL or arguments.
 
 A hook, status line or MCP server that runs a program from your machine only works if the container has it too.
 Claude Code installs the plugins that `settings.json` enables when it starts.
+
+Weka also marks the worktree's folder in the container as trusted, so Claude Code doesn't ask.
+The repository's own Claude Code settings and MCP servers then apply straight away.
 
 ## Kept folders
 

@@ -24,8 +24,10 @@ import {
 import { LABEL_REPO } from "./devcontainer-config.mts";
 import { exec } from "./exec.mts";
 import {
+  CLAUDE_SETTINGS,
   CLAUDE_STATE,
   PERSIST_DIR,
+  claudeIsSignedIn,
   type CopyEntry,
   type Harness,
 } from "./harnesses.mts";
@@ -99,6 +101,14 @@ function parseObject(text: string): Json | undefined {
     : undefined;
 }
 
+/** The variables of a settings file's `env` whose names match `keep`. */
+function keptEnv(host: Json, keep: RegExp): Json {
+  const env = Object.fromEntries(
+    Object.entries(Object(host["env"])).filter(([name]) => keep.test(name)),
+  );
+  return Object.keys(env).length > 0 ? { env } : {};
+}
+
 /**
  * The container's new JSON file: the keys that `entry` picks from the host's
  * file, with `only` on top of what else the container's file has.
@@ -112,7 +122,39 @@ export function mergeJson(entry: CopyEntry, host: Json, container: Json): Json {
     only === undefined
       ? []
       : Object.entries(container).filter(([key]) => !only.includes(key));
-  return Object.fromEntries([...kept, ...picked]);
+  return {
+    ...Object.fromEntries([...kept, ...picked]),
+    ...(entry.keepEnv === undefined ? {} : keptEnv(host, entry.keepEnv)),
+  };
+}
+
+/** Whether the Claude Code settings that weka copies turn Amazon Bedrock on. */
+function settingsUseBedrock(
+  harnesses: ReadonlyMap<string, Harness>,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const entry = harnesses
+    .get("claude")
+    ?.copy.find(({ to }) => to === CLAUDE_SETTINGS);
+  if (entry === undefined) return false;
+  try {
+    const host = parseObject(readFileSync(hostPath(entry.from, env), "utf8"));
+    const copied = Object(mergeJson(entry, host ?? {}, {})["env"]);
+    return ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE"].some((name) =>
+      /^(1|true|yes|on)$/i.test(String(copied[name])),
+    );
+  } catch {
+    // Missing or unreadable. Copying it warns if there is a problem.
+    return false;
+  }
+}
+
+/** Whether the container's environment or the copied settings sign Claude Code in. */
+export function isSignedIn(
+  ...args: Parameters<typeof claudeIsSignedIn>
+): boolean {
+  const [harnesses, , , env] = args;
+  return claudeIsSignedIn(...args) || settingsUseBedrock(harnesses, env);
 }
 
 const REFERENCE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/;
@@ -146,17 +188,35 @@ export function withoutSecretServers(state: Json): {
   };
 }
 
+/**
+ * Claude Code's state once someone trusts `folder`. `weka up` has already run
+ * the repository's own commands, so its question protects nothing.
+ */
+export function withTrust(state: Json, folder: string): Json {
+  const projects: Json = { ...Object(state["projects"]) };
+  const project: Json = { ...Object(projects[folder]) };
+  return {
+    ...state,
+    projects: {
+      ...projects,
+      [folder]: { ...project, hasTrustDialogAccepted: true },
+    },
+  };
+}
+
 interface StageOptions {
   /** The host's environment. */
   env: NodeJS.ProcessEnv;
   /** Reads a file in the container. Empty when it is missing. */
   read: (path: string) => string;
   signedIn: boolean;
+  /** The worktree's folder in the container. */
+  folder: string;
   warn: Warn;
 }
 
 function stageJson(entry: CopyEntry, to: string, options: StageOptions): void {
-  const { env, read, signedIn, warn } = options;
+  const { env, read, signedIn, folder, warn } = options;
   const from = hostPath(entry.from, env);
   const exists = statSync(from, { throwIfNoEntry: false })?.isFile() ?? false;
   const host = exists ? parseObject(readFileSync(from, "utf8")) : {};
@@ -174,7 +234,8 @@ function stageJson(entry: CopyEntry, to: string, options: StageOptions): void {
       );
     }
     // Else Claude Code asks for a login on its first run, even with a token.
-    merged = signedIn ? { ...state, hasCompletedOnboarding: true } : state;
+    const trusted = withTrust(state, folder);
+    merged = signedIn ? { ...trusted, hasCompletedOnboarding: true } : trusted;
   }
   // Without the host's file, there is nothing to replace the container's with.
   if (host === undefined && entry.only === undefined) return;
@@ -237,6 +298,8 @@ export interface SetUp extends InContainer {
   harnesses: ReadonlyMap<string, Harness>;
   /** Whether the environment signs Claude Code in. */
   signedIn: boolean;
+  /** The worktree's folder in the container. */
+  folder: string;
   warn: Warn;
 }
 
@@ -245,7 +308,7 @@ function copyIn(
   entries: readonly CopyEntry[],
   owner: string,
 ) {
-  const { id, user, signedIn, cwd, warn } = setUp;
+  const { id, user, signedIn, folder, cwd, warn } = setUp;
   const local = mkdtempSync(join(tmpdir(), "weka-harness-"));
   const stage = `${PERSIST_DIR}/.weka-${randomBytes(6).toString("hex")}`;
   try {
@@ -253,6 +316,7 @@ function copyIn(
       env: process.env,
       read: (path) => runScript(setUp, user, READ, [relative(path)]),
       signedIn,
+      folder,
       warn,
     });
     const copied = exec("docker", ["cp", local, `${id}:${stage}`], { cwd });
@@ -299,10 +363,11 @@ export function setUpHarnesses(setUp: SetUp): void {
  * before there was a token. A problem only warns.
  */
 export function skipClaudeLogin(
-  { id, cwd }: Pick<SetUp, "id" | "cwd">,
+  container: Pick<SetUp, "id" | "cwd" | "folder">,
   claude: Harness,
   warn: Warn,
 ): void {
+  const { id, cwd, folder } = container;
   const entries = claude.copy.filter((entry) => entry.to === CLAUDE_STATE);
   if (entries.length === 0) return;
   try {
@@ -312,7 +377,7 @@ export function skipClaudeLogin(
     const setUp = { id, cwd, user: owner };
     const state = runScript(setUp, owner, READ, [relative(CLAUDE_STATE)]);
     if (parseObject(state)?.["hasCompletedOnboarding"] === true) return;
-    copyIn({ ...setUp, signedIn: true, warn }, entries, owner);
+    copyIn({ ...setUp, folder, signedIn: true, warn }, entries, owner);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     warn(

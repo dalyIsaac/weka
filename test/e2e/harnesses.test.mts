@@ -247,6 +247,40 @@ describe("harnesses", () => {
     assert.doesNotMatch(fx.weka(["claude"], none).stderr, hint);
   });
 
+  it("skip Claude Code's login screen with a token that was set after weka up", () => {
+    const fx = fixture();
+    const copied = join(fx.fake.dataDir, "copied");
+    const none = { CLAUDE_CODE_OAUTH_TOKEN: "", WEKA_FAKE_NO_LOGIN: "1" };
+    assert.equal(fx.weka(["up"], none).status, 0);
+    assert.deepEqual(readdirSync(copied), ["0"]);
+
+    const state = '{"numStartups":5}';
+    const late = fx.weka(["claude"], { WEKA_FAKE_HARNESS_FILE: state });
+    assert.deepEqual(late, { status: 0, stdout: "", stderr: "" });
+    // Nothing else is copied, because Claude Code may be running already.
+    assert.deepEqual(readdirSync(join(copied, "1")), ["0"]);
+    assert.deepEqual(JSON.parse(readText(join(copied, "1", "0"))), {
+      numStartups: 5,
+      projects: { "/workspaces/feat-one": { hasTrustDialogAccepted: true } },
+      hasCompletedOnboarding: true,
+    });
+
+    const done = '{"hasCompletedOnboarding":true}';
+    fx.weka(["claude"], { WEKA_FAKE_HARNESS_FILE: done });
+    fx.weka(["claude"], none);
+    // Only weka up copies these, so they don't sign in this container yet.
+    writeText(
+      join(fx.home, ".claude", "settings.json"),
+      '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}',
+    );
+    assert.equal(fx.weka(["claude"], none).stderr, "");
+    assert.equal(readdirSync(copied).length, 2);
+
+    const failed = fx.weka(["claude"], { WEKA_FAKE_FAIL: "docker:cp" });
+    assert.equal(failed.status, 0);
+    assert.match(failed.stderr, /warning: couldn't set Claude Code up/);
+  });
+
   it("only cause a warning when they can't be set up", () => {
     const fx = fixture();
     const result = fx.weka(["up"], { WEKA_FAKE_FAIL: "docker:cp" });

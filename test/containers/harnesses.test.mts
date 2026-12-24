@@ -177,8 +177,30 @@ describe(
       if (dir !== undefined) removeDir(dir);
     });
 
-    it("start the container, and get the token, settings and arguments", () => {
+    it("skip Claude Code's login screen with a token that was set after weka up", () => {
       const one = addWorktree("one", { image: IMAGE });
+      ok(one, ["up"]);
+      const state = "~/.claude/.claude.json";
+      assert.doesNotMatch(inside(one, `cat ${state}`), /hasCompleted/);
+      const [line, ...rest] = ok(one, ["claude"], {
+        CLAUDE_CODE_OAUTH_TOKEN: "late",
+      }).split("\n");
+      assert.equal(line, "token=late");
+      assert.deepEqual(JSON.parse(rest.join("\n")), {
+        mcpServers: { docs: { type: "http", url: "https://example.com" } },
+        projects: {
+          [`/workspaces/${basename(one)}`]: { hasTrustDialogAccepted: true },
+        },
+        hasCompletedOnboarding: true,
+      });
+      assert.equal(inside(one, `stat -c %U:%a ${state}`), "vscode:600\n");
+      // The next test starts it again, without this.
+      inside(one, `rm ${state}`);
+      ok(one, ["down"]);
+    });
+
+    it("start the container, and get the token, settings and arguments", () => {
+      const one = join(`${clone}.worktrees`, `one-${id}`);
       const token = { CLAUDE_CODE_OAUTH_TOKEN: "token-1" };
       const first = weka(one, ["claude"], token);
       assert.equal(first.status, 0, first.stderr);

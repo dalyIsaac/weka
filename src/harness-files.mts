@@ -283,6 +283,9 @@ for path; do
   fi
 done`;
 
+/** Prints a file in the user's home folder. Nothing when it is missing. */
+const READ = 'cat "$HOME/$1" 2>/dev/null || true';
+
 /** Gives the volume to the user. Docker makes it as root. */
 const OWN = `if [ "$(stat -c %u "$2")" != "\${1%%:*}" ]; then chown -R "$1" "$2"; fi`;
 
@@ -300,17 +303,18 @@ export interface SetUp extends InContainer {
   warn: Warn;
 }
 
-function copyIn(setUp: SetUp, entries: readonly CopyEntry[], owner: string) {
+function copyIn(
+  setUp: Omit<SetUp, "harnesses">,
+  entries: readonly CopyEntry[],
+  owner: string,
+) {
   const { id, user, signedIn, folder, cwd, warn } = setUp;
   const local = mkdtempSync(join(tmpdir(), "weka-harness-"));
   const stage = `${PERSIST_DIR}/.weka-${randomBytes(6).toString("hex")}`;
   try {
     stageCopies(entries, local, {
       env: process.env,
-      read: (path) =>
-        runScript(setUp, user, 'cat "$HOME/$1" 2>/dev/null || true', [
-          relative(path),
-        ]),
+      read: (path) => runScript(setUp, user, READ, [relative(path)]),
       signedIn,
       folder,
       warn,
@@ -352,6 +356,34 @@ export function setUpHarnesses(setUp: SetUp): void {
       attempt("copy your settings", () => copyIn(setUp, entries, owner));
     }
   });
+}
+
+/**
+ * Makes Claude Code skip its login screen in a container that was set up
+ * before there was a token. A problem only warns.
+ */
+export function skipClaudeLogin(
+  container: Pick<SetUp, "id" | "cwd" | "folder">,
+  claude: Harness,
+  warn: Warn,
+): void {
+  const { id, cwd, folder } = container;
+  const entries = claude.copy.filter((entry) => entry.to === CLAUDE_STATE);
+  if (entries.length === 0) return;
+  try {
+    const root = { id, cwd, user: "0" };
+    // The container's user, whom setUpHarnesses gave the volume to.
+    const owner = runScript(root, "0", 'stat -c %u:%g "$1"', [PERSIST_DIR]);
+    const setUp = { id, cwd, user: owner };
+    const state = runScript(setUp, owner, READ, [relative(CLAUDE_STATE)]);
+    if (parseObject(state)?.["hasCompletedOnboarding"] === true) return;
+    copyIn({ ...setUp, folder, signedIn: true, warn }, entries, owner);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    warn(
+      `couldn't set Claude Code up to use your login: ${reason}. Run 'weka up' to try again.`,
+    );
+  }
 }
 
 /** Whether someone logged in to Claude Code in one of the repository's containers. */

@@ -20,14 +20,24 @@ import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
 import { declaredVariables, terminalEnv } from "./env.mts";
 import { exec } from "./exec.mts";
-import { TOKEN_HINT, hasSavedLogin, isSignedIn } from "./harness-files.mts";
-import { resolveHarnesses } from "./harnesses.mts";
+import {
+  TOKEN_HINT,
+  hasSavedLogin,
+  isSignedIn,
+  skipClaudeLogin,
+} from "./harness-files.mts";
+import {
+  claudeIsSignedIn,
+  resolveHarnesses,
+  type Harness,
+} from "./harnesses.mts";
 import { defaultRunner } from "./prerequisites.mts";
 import { recordedName } from "./recorded-name.mts";
 import { keepNetworkLimited } from "./network.mts";
 import { startSigner } from "./signer.mts";
 import { SHOW_TITLE, titleArguments } from "./title-bar.mts";
 
+import type { Config } from "./config.mts";
 import type { Context, Parsed, RunResult } from "./commands.mts";
 
 /**
@@ -228,6 +238,29 @@ function warnNow(text: string): void {
   process.stderr.write(`warning: ${text}\n`);
 }
 
+/** Gets Claude Code signed in in a running container, or says how to when nothing does. */
+function signClaudeIn(
+  { id }: Container,
+  cwd: string,
+  config: Config,
+  harnesses: ReadonlyMap<string, Harness>,
+): void {
+  const signIn = [
+    harnesses,
+    config.devcontainer ?? {},
+    declaredVariables(config.env, process.env),
+    process.env,
+  ] as const;
+  const claude = harnesses.get("claude");
+  // Not for the host's Claude Code settings: only weka up copies those.
+  if (claude && claudeIsSignedIn(...signIn)) {
+    const folder = workspaceFolder(cwd);
+    skipClaudeLogin({ id, cwd, folder }, claude, warnNow);
+  } else if (!isSignedIn(...signIn) && !hasSavedLogin(id, cwd)) {
+    warnNow(TOKEN_HINT);
+  }
+}
+
 /** Runs a harness from the target's own weka.json, starting the container if needed. */
 export async function runHarness(
   name: string,
@@ -238,7 +271,6 @@ export async function runHarness(
     const target = openTarget(context, parsed);
     const { file, config } = loadTarget(target.entry, context);
     const harnesses = resolveHarnesses(config.harnesses);
-    const declared = declaredVariables(config.env, process.env);
     const harness = harnesses.get(name);
     if (harness === undefined) {
       throw new Error(`${file} has no harness called '${name}'`);
@@ -254,19 +286,9 @@ export async function runHarness(
       process.stderr.write(started);
     } else {
       startSigner(container.id, target.entry.path, "keep");
-    }
-    if (
-      started === undefined &&
-      name === "claude" &&
-      !isSignedIn(
-        harnesses,
-        config.devcontainer ?? {},
-        declared,
-        process.env,
-      ) &&
-      !hasSavedLogin(container.id, target.entry.path)
-    ) {
-      warnNow(TOKEN_HINT);
+      if (name === "claude") {
+        signClaudeIn(container, target.entry.path, config, harnesses);
+      }
     }
     const program = harness.command[0] ?? name;
     const missing = `weka ${name}: '${program}' isn't in the dev container. Install it in the image that ${file} uses, then run 'weka up'.`;

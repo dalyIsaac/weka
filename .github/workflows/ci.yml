@@ -1,9 +1,13 @@
 name: CI
 
+# Changes to only Claude Code's rules and settings can't affect these jobs. The
+# Lint workflow checks their format.
 on:
   pull_request:
+    paths-ignore: [".claude/**"]
   push:
     branches: [main]
+    paths-ignore: [".claude/**"]
 
 # A new push to a pull request cancels its older run. Each run on main has a
 # group of its own, so it always finishes.
@@ -15,21 +19,6 @@ permissions:
   contents: read
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: lts/*
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run schema:check
-      - run: npm run pins:check
-      - run: npm run fallow
-
   test:
     name: test (node ${{ matrix.node }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}

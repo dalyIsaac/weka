@@ -6,22 +6,17 @@
  *
  * The folder stays after the CLI ends: the CLI looks there for the Compose
  * files of a container that it made before, and for features it has downloaded.
+ * `weka rm` and `weka prune` remove it with the worktree.
  *
  * It isn't done with TMPDIR, which initializeCommand and `${localEnv:TMPDIR}`
  * would see too.
  */
 import { mkdirSync } from "node:fs";
 import os from "node:os";
-import { join } from "node:path";
 
-import { shortHash } from "./names.mts";
+import { cliTempFolder } from "./paths.mts";
 
-// With the user, because another one can't write to this one's folder.
-const user = process.getuid?.() ?? "";
-const folder = join(
-  os.tmpdir(),
-  `weka-devcontainer-${user}-${shortHash(process.cwd())}`,
-);
+const folder = cliTempFolder(process.cwd());
 // Only for this user, because the CLI's Compose files hold variables' values.
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 os.tmpdir = () => folder;

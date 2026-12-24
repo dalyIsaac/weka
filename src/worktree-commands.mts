@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { basename } from "node:path";
 
 import { containerStates, type ContainerState } from "./container-state.mts";
@@ -7,7 +7,7 @@ import { loadConfig } from "./config.mts";
 import { fetchPrune, listWorktrees } from "./git.mts";
 import { resolveHarnesses } from "./harnesses.mts";
 import { askWhatElse, askYesNo, type Extra } from "./confirm.mts";
-import { canonicalPath } from "./paths.mts";
+import { canonicalPath, cliTempFolder } from "./paths.mts";
 import { heldPorts, releasePorts } from "./ports.mts";
 import { recordedName } from "./recorded-name.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
@@ -273,6 +273,16 @@ async function release(
     return "";
   } catch (error) {
     return `warning: couldn't release the ports of ${entry.label}: ${errorMessage(error)}\n`;
+  }
+}
+
+/** Removes the dev container CLI's temporary folder. Returns a warning line when that fails, else nothing. */
+function removeCliTemp(folder: string): string {
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+    return "";
+  } catch (error) {
+    return `warning: couldn't remove the temporary folder ${folder}: ${errorMessage(error)}\n`;
   }
 }
 
@@ -584,13 +594,18 @@ async function removeOne(
     return { status: "failed", error: docker.error };
   }
   const gone = resourceLines(docker.removed, "  ", true);
+  // Its name comes from the worktree's real path, so before that is gone.
+  const cliTemp = cliTempFolder(entry.path);
   const removed = removeEntry(repo.primary, entry, options);
   const error = removed.error ?? "unknown error";
   if (!removed.worktreeRemoved) {
     return { status: "kept", error, gone, warning: docker.warning };
   }
   const warning =
-    docker.warning + (await release(repoPath, entry, latest.names));
+    docker.warning +
+    (await release(repoPath, entry, latest.names)) +
+    // A container that is left behind may still need its Compose files.
+    (docker.removed === undefined ? "" : removeCliTemp(cliTemp));
   return removed.ok
     ? { status: "removed", gone, warning }
     : { status: "partly", error, warning };

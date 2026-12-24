@@ -1,7 +1,7 @@
 /** What `weka new`, `ls`, `rm` and `prune` do with dev containers. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -369,6 +369,28 @@ describe("weka rm with a dev container", () => {
     );
     // Not a Compose container, so its anonymous volumes aren't touched.
     assert.ok(changes(fx.fake).every((c) => !c.includes("-v")));
+  });
+
+  it("removes the dev container CLI's temporary folder, unless a container is left", () => {
+    const fx = fixture();
+    const temp = join(fx.dir, "tmp");
+    mkdirSync(temp);
+    const env = { TMPDIR: temp, TEMP: temp, TMP: temp };
+    const run = (args: string[], fake: Record<string, string> = {}): void => {
+      const result = fx.weka(args, { fake: { ...env, ...fake } });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    const folders = (): string[] =>
+      readdirSync(temp).filter((name) => name.startsWith("weka-devcontainer-"));
+
+    for (const name of ["a", "b", "c"]) run(["new", name]);
+    assert.equal(folders().length, 3);
+    run(["rm", "a", "--yes"]);
+    assert.equal(folders().length, 2);
+    run(["rm", "b", "--yes", "--force"], DOWN);
+    assert.equal(folders().length, 2, "b's container is left behind");
+    run(["prune", "--all", "--yes"]);
+    assert.equal(folders().length, 1);
   });
 
   it("deletes the project's own volumes and network, and keeps shared ones", () => {

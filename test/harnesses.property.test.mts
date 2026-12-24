@@ -26,6 +26,7 @@ import {
 import {
   RESERVED_NAMES,
   claudeIsSignedIn,
+  claudeTokenEnv,
   harnessEnv,
   resolveHarnesses,
 } from "../src/harnesses.mts";
@@ -115,6 +116,7 @@ describe("forwarded variables", () => {
           harnesses,
           section,
           declared,
+          {},
         );
         assert.deepEqual(
           env,
@@ -127,6 +129,40 @@ describe("forwarded variables", () => {
       },
       { testCases: 200 },
     );
+  });
+
+  it("take Claude's token from weka's own variable first", () => {
+    const harnesses = resolved({});
+    const own = { WEKA_CLAUDE_CODE_OAUTH_TOKEN: "weka" };
+    const plain = { CLAUDE_CODE_OAUTH_TOKEN: "plain" };
+    const both = (token: string) => ({
+      WEKA_CLAUDE_CODE_OAUTH_TOKEN: token,
+      CLAUDE_CODE_OAUTH_TOKEN: token,
+    });
+    const cases: [NodeJS.ProcessEnv, string, object][] = [
+      [{}, "CLAUDE_CODE_OAUTH_TOKEN", {}],
+      [plain, "CLAUDE_CODE_OAUTH_TOKEN", both("plain")],
+      [own, "WEKA_CLAUDE_CODE_OAUTH_TOKEN", both("weka")],
+      [{ ...plain, ...own }, "WEKA_CLAUDE_CODE_OAUTH_TOKEN", both("weka")],
+      [
+        { ...plain, WEKA_CLAUDE_CODE_OAUTH_TOKEN: "" },
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        both("plain"),
+      ],
+    ];
+    for (const [host, name, execEnv] of cases) {
+      const env = harnessEnv(harnesses, {}, [], host);
+      assert.equal(env["CLAUDE_CODE_OAUTH_TOKEN"], `\${localEnv:${name}}`);
+      assert.deepEqual(claudeTokenEnv(harnesses, {}, [], host), execEnv);
+    }
+
+    // Not when weka.json sets the token itself, or doesn't forward it.
+    const section = { remoteEnv: plain };
+    assert.deepEqual(claudeTokenEnv(harnesses, section, [], own), {});
+    const declared = declaredVariables(ownToken("session"), {});
+    assert.deepEqual(claudeTokenEnv(harnesses, {}, declared, own), {});
+    const none = resolved({ claude: { env: [] } });
+    assert.deepEqual(claudeTokenEnv(none, {}, [], own), {});
   });
 
   it("sign Claude Code in when one of its variables isn't empty", () => {
@@ -145,6 +181,7 @@ describe("forwarded variables", () => {
     assert.equal(signedIn({}, {}), false);
     assert.equal(signedIn({}, { CLAUDE_CODE_OAUTH_TOKEN: "" }), false);
     assert.equal(signedIn({}, { CLAUDE_CODE_OAUTH_TOKEN: "x" }), true);
+    assert.equal(signedIn({}, { WEKA_CLAUDE_CODE_OAUTH_TOKEN: "x" }), true);
     // Not forwarded, so the container doesn't get it.
     assert.equal(signedIn({}, { ANTHROPIC_API_KEY: "x" }), false);
     const bedrock = {

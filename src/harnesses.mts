@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { substituteVariables } from "./variables.mts";
+import { envVariable, substituteVariables } from "./variables.mts";
 
 import type { DeclaredVariable } from "./env.mts";
 
@@ -167,9 +167,17 @@ const BEDROCK_SETTINGS = new RegExp(
   ].join("|")})$`,
 );
 
+const CLAUDE_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
+
+/**
+ * The host variable that weka prefers for CLAUDE_TOKEN. Claude Code on the host
+ * doesn't read it, so it keeps its own login there.
+ */
+export const HOST_CLAUDE_TOKEN = `WEKA_${CLAUDE_TOKEN}`;
+
 const CLAUDE: Harness = {
   command: ["claude"],
-  env: ["CLAUDE_CODE_OAUTH_TOKEN"],
+  env: [CLAUDE_TOKEN],
   copy: [
     // Both can hold credentials.
     {
@@ -223,16 +231,21 @@ function entriesOf(section: Section, key: string): Record<string, unknown> {
 /**
  * The remoteEnv entries that the harnesses need, without those that the
  * devcontainer section or the `env` section (`declared`) sets itself. They only
- * name the variables, so no value is written to a file.
+ * name the variables, so no value is written to a file. `hostEnv` decides which
+ * host variable Claude's token comes from.
  */
 export function harnessEnv(
   harnesses: ReadonlyMap<string, Harness>,
   devcontainer: Section,
   declared: readonly DeclaredVariable[],
+  hostEnv: NodeJS.ProcessEnv,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const { env: names } of harnesses.values()) {
     for (const name of names) env[name] = `\${localEnv:${name}}`;
+  }
+  if (CLAUDE_TOKEN in env && envVariable(hostEnv, HOST_CLAUDE_TOKEN)) {
+    env[CLAUDE_TOKEN] = `\${localEnv:${HOST_CLAUDE_TOKEN}}`;
   }
   if (harnesses.get("claude")?.persist.includes(CLAUDE_DIR)) {
     // Without it, .claude.json is outside the folder, and lost with the container.
@@ -248,9 +261,29 @@ export function harnessEnv(
   );
 }
 
+/**
+ * What `devcontainer exec` needs in its environment for Claude's token. The
+ * generated devcontainer.json names the host variable that was set at the last
+ * `weka up`, so both get the token. Not for VS Code: Claude Code's extension on
+ * the host would use it.
+ */
+export function claudeTokenEnv(
+  harnesses: ReadonlyMap<string, Harness>,
+  devcontainer: Section,
+  declared: readonly DeclaredVariable[],
+  hostEnv: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const forwarded = harnessEnv(harnesses, devcontainer, declared, hostEnv);
+  if (!(CLAUDE_TOKEN in forwarded)) return {};
+  const token =
+    envVariable(hostEnv, HOST_CLAUDE_TOKEN) ||
+    envVariable(hostEnv, CLAUDE_TOKEN);
+  return token ? { [HOST_CLAUDE_TOKEN]: token, [CLAUDE_TOKEN]: token } : {};
+}
+
 /** Any of these signs Claude Code in, or makes it use another provider. */
 const CLAUDE_AUTH = [
-  "CLAUDE_CODE_OAUTH_TOKEN",
+  CLAUDE_TOKEN,
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "CLAUDE_CODE_USE_BEDROCK",
@@ -267,7 +300,7 @@ export function claudeIsSignedIn(
 ): boolean {
   const env: Record<string, unknown> = {
     ...entriesOf(devcontainer, "containerEnv"),
-    ...harnessEnv(harnesses, devcontainer, declared),
+    ...harnessEnv(harnesses, devcontainer, declared, hostEnv),
     ...entriesOf(devcontainer, "remoteEnv"),
   };
   return CLAUDE_AUTH.some((name) => {

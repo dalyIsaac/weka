@@ -89,6 +89,7 @@ describe(
             process.env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config"),
           CLAUDE_CONFIG_DIR: "",
           CLAUDE_CODE_OAUTH_TOKEN: "",
+          WEKA_CLAUDE_CODE_OAUTH_TOKEN: "",
           WEKA_STATE_DIR: join(dir, "state"),
           ...env,
         },
@@ -219,8 +220,10 @@ describe(
       const next = { CLAUDE_CODE_OAUTH_TOKEN: "token-2" };
       const print = ["exec", "--", "printenv", "CLAUDE_CODE_OAUTH_TOKEN"];
       assert.equal(ok(one, print, next), "token-2\n");
+      const own = { WEKA_CLAUDE_CODE_OAUTH_TOKEN: "token-3" };
+      assert.equal(ok(one, print, own), "token-3\n");
       const container = docker("ps", "-q", "--filter", `label=${repoLabel}`);
-      assert.doesNotMatch(docker("inspect", container), /token-[12]/);
+      assert.doesNotMatch(docker("inspect", container), /token-[123]/);
 
       const other = weka(one, ["other", "--", "a b", "--help"], {
         OTHER_KEY: "key",

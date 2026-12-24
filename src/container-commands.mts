@@ -83,7 +83,7 @@ import {
   setUpHarnesses,
   type SetUp,
 } from "./harness-files.mts";
-import { harnessEnv, resolveHarnesses } from "./harnesses.mts";
+import { claudeTokenEnv, harnessEnv, resolveHarnesses } from "./harnesses.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, reservePorts, type WorktreeKey } from "./ports.mts";
 import {
@@ -711,6 +711,8 @@ export interface Session {
   options: readonly string[];
   /** What to add to the environment of the dev container CLI or VS Code. */
   env: Readonly<Record<string, string>>;
+  /** What to add to the environment of `devcontainer exec`, but not of VS Code. */
+  execEnv: Readonly<Record<string, string>>;
 }
 
 export function sessionFor(config: Config, worktree: string): Session {
@@ -726,6 +728,12 @@ export function sessionFor(config: Config, worktree: string): Session {
       ...sessionHostEnv(declared),
       ...githubHostEnv(devcontainer, declared, worktree),
     },
+    execEnv: claudeTokenEnv(
+      resolveHarnesses(config.harnesses),
+      devcontainer,
+      declared,
+      process.env,
+    ),
   };
 }
 
@@ -1088,20 +1096,22 @@ export async function up(
     gitCommonDir,
     gitDir,
     ports,
-    remoteEnv: {
-      ...harnessEnv(harnesses, devcontainer, declared),
-      ...githubEntry(devcontainer, declared),
-    },
     harnessVolume: harnessVolume(key.repo),
     historyFolder: history,
     limitNetwork: hosts !== undefined,
     podman,
   };
+  const remoteEnv = (hostEnv: NodeJS.ProcessEnv): Record<string, string> => ({
+    ...harnessEnv(harnesses, devcontainer, declared, hostEnv),
+    ...githubEntry(devcontainer, declared),
+  });
   const entries = envEntries(declared);
-  // Without the session variables and the colour, here and so in the label and
-  // the images, because neither is a reason to recreate a container.
+  // Without the session variables, the colour and the choice of host variable
+  // for Claude's token, here and so in the label and the images, because none
+  // is a reason to recreate a container.
   const generated = generateDevcontainer({
     ...input,
+    remoteEnv: remoteEnv({}),
     env: { ...entries, remoteEnv: {} },
   });
   writeGenerated(worktree, generated);
@@ -1134,6 +1144,7 @@ export async function up(
     worktree,
     generateDevcontainer({
       ...input,
+      remoteEnv: remoteEnv(process.env),
       env: entries,
       configHash: label,
       colour: worktreeColour(title),

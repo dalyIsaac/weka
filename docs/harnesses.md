@@ -29,13 +29,18 @@ This needs nothing in `weka.json`.
 
 1. Run `claude setup-token` on your machine.
    It prints a token, which lasts for a year, and doesn't save it.
-2. [Set](#set-a-variable-on-your-machine) `CLAUDE_CODE_OAUTH_TOKEN` to the token.
+2. [Set](#set-a-variable-on-your-machine) `WEKA_CLAUDE_CODE_OAUTH_TOKEN` to the token.
 3. Run `weka claude`.
 
-Weka forwards the token to every repository's dev containers.
+Weka forwards the token to every repository's dev containers, as `CLAUDE_CODE_OAUTH_TOKEN`.
+Claude Code on your machine, including its VS Code extension, doesn't read the `WEKA_` variable, so it keeps its own login.
+Weka also forwards `CLAUDE_CODE_OAUTH_TOKEN` from your machine when the `WEKA_` variable is empty or isn't set, but Claude Code on your machine uses that one too.
+
 A new token works the next time you run a Weka command, without recreating the container.
 If you set your first token while the container was running, `weka claude` also turns off Claude Code's login screen.
 To run `claude` yourself instead, for example in `weka shell` or VS Code, run `weka up` first.
+Also run it after you switch from one variable to the other, so that VS Code uses the new one.
+It doesn't recreate the container.
 The token doesn't support Remote Control or claude.ai connectors.
 
 You can also log in inside a container instead.
@@ -108,17 +113,17 @@ Anthropic's own API is allowed already.
 
 For the current shell only:
 
-| Shell       | Command                                     |
-| ----------- | ------------------------------------------- |
-| bash or zsh | `export CLAUDE_CODE_OAUTH_TOKEN="<token>"`  |
-| fish        | `set -gx CLAUDE_CODE_OAUTH_TOKEN "<token>"` |
-| PowerShell  | `$env:CLAUDE_CODE_OAUTH_TOKEN = "<token>"`  |
+| Shell       | Command                                          |
+| ----------- | ------------------------------------------------ |
+| bash or zsh | `export WEKA_CLAUDE_CODE_OAUTH_TOKEN="<token>"`  |
+| fish        | `set -gx WEKA_CLAUDE_CODE_OAUTH_TOKEN "<token>"` |
+| PowerShell  | `$env:WEKA_CLAUDE_CODE_OAUTH_TOKEN = "<token>"`  |
 
 To keep it in bash, zsh or fish, put the command in your shell's profile.
 On Windows, set it for your user, and then open a new terminal:
 
 ```powershell
-[Environment]::SetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN", "<token>", "User")
+[Environment]::SetEnvironmentVariable("WEKA_CLAUDE_CODE_OAUTH_TOKEN", "<token>", "User")
 ```
 
 Both keep the value as plain text on your machine.

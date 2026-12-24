@@ -11,6 +11,7 @@ const CallSchema: z.ZodType<FakeCall> = z.object({
   args: z.array(z.string()),
   cwd: z.string(),
   project: z.string().optional(),
+  claudeToken: z.boolean().optional(),
 });
 
 const ResourceSchema = z.object({ labels: z.record(z.string(), z.string()) });
@@ -53,6 +54,8 @@ export interface FakeCall {
   cwd: string;
   /** COMPOSE_PROJECT_NAME. Only for `code`. */
   project?: string | undefined;
+  /** Whether it got a CLAUDE_CODE_OAUTH_TOKEN. Only for `code`. */
+  claudeToken?: boolean | undefined;
 }
 
 export interface FakeContainer {

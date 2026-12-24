@@ -76,7 +76,8 @@
 // inspect, stop, start and rm exit 1 for a name or id that does not exist.
 //
 // Each invocation is appended to calls.jsonl as {"tool","args","cwd"}, and for
-// `code` also {"project"}: its COMPOSE_PROJECT_NAME.
+// `code` also {"project"}: its COMPOSE_PROJECT_NAME, and {"claudeToken"}:
+// whether it got a CLAUDE_CODE_OAUTH_TOKEN.
 // state.json is {"containers":[...],"images":{<ref>:{"id","layers","config"}},
 // "volumes":{<name>:{"labels"}},"networks":{<name>:{"id","labels"}}}.
 // A container is {"id","name","labels","running","image","ports","config",
@@ -126,7 +127,7 @@ const stateFile = join(dir, "state.json");
 
 appendFileSync(
   callsFile,
-  `${JSON.stringify({ tool, args, cwd: process.cwd(), ...(tool === "code" && { project: process.env.COMPOSE_PROJECT_NAME }) })}\n`,
+  `${JSON.stringify({ tool, args, cwd: process.cwd(), ...(tool === "code" && { project: process.env.COMPOSE_PROJECT_NAME, claudeToken: Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN) }) })}\n`,
 );
 
 const PODMAN = process.env.WEKA_FAKE_PODMAN === "1";

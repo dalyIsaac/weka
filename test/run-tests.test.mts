@@ -1,0 +1,122 @@
+/** scripts/run-tests.mts, with a stub test, in a temporary folder of its own. */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { REPO_ROOT } from "./e2e/helpers.mts";
+import { withTempDirAsync } from "./support/temp.mts";
+
+const RUNNER = join(REPO_ROOT, "scripts", "run-tests.mts");
+
+/** Leaves a folder behind, then passes, fails or hangs. */
+const STUB = `
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+it("stub", async () => {
+  const left = mkdtempSync(join(tmpdir(), "weka-test-"));
+  writeFileSync(process.env.STUB_LOG, left);
+  if (process.env.STUB === "fail") throw new Error("stub");
+  if (process.env.STUB === "hang") await new Promise((r) => setTimeout(r, 60_000));
+});
+`;
+
+/** Runs `fn` with an empty temporary folder, and what starts the runner in it. */
+function withRunner(
+  fn: (
+    temp: string,
+    log: string,
+    start: (stub: string) => [string, string[], { env: NodeJS.ProcessEnv }],
+  ) => Promise<void>,
+): Promise<void> {
+  return withTempDirAsync(async (root) => {
+    const temp = join(root, "tmp");
+    mkdirSync(temp);
+    const file = join(root, "stub.test.mjs");
+    writeFileSync(file, STUB);
+    const log = join(root, "log");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      TMPDIR: temp,
+      TEMP: temp,
+      TMP: temp,
+    };
+    // Set by the test runner that runs this file.
+    delete env["NODE_TEST_CONTEXT"];
+    await fn(temp, log, (stub) => [
+      process.execPath,
+      [RUNNER, file],
+      { env: { ...env, STUB: stub, STUB_LOG: log } },
+    ]);
+  });
+}
+
+/** An id that no process has any more. */
+function endedPid(): number {
+  return spawnSync(process.execPath, ["-e", ""]).pid;
+}
+
+describe("run-tests", () => {
+  it("removes what the tests leave behind, and keeps their exit code", () =>
+    withRunner(async (temp, log, start) => {
+      for (const [stub, status] of [
+        ["pass", 0],
+        ["fail", 1],
+      ] as const) {
+        assert.equal(spawnSync(...start(stub)).status, status);
+        const left = readFileSync(log, "utf8");
+        assert.ok(left.startsWith(join(temp, "weka-run-")), left);
+        assert.deepEqual(readdirSync(temp), []);
+      }
+    }));
+
+  it("removes the folders of runs that were killed, and nothing else", () =>
+    withRunner(async (temp, _log, start) => {
+      const kept = [
+        `weka-run-${process.pid}-abcdef`,
+        "weka-run-notes",
+        "weka-test-abcdef",
+      ];
+      const killed = `weka-run-${endedPid()}-abcdef`;
+      for (const name of [...kept, killed]) {
+        mkdirSync(join(temp, name, "clone", ".git"), { recursive: true });
+      }
+      assert.equal(spawnSync(...start("pass")).status, 0);
+      assert.deepEqual(readdirSync(temp).toSorted(), kept.toSorted());
+    }));
+
+  it(
+    "removes its folder when it is stopped",
+    {
+      skip:
+        process.platform === "win32"
+          ? "Windows ends the runner without a signal to handle"
+          : false,
+    },
+    () =>
+      withRunner(async (temp, log, start) => {
+        const [command, args, options] = start("hang");
+        const child = spawn(command, args, { ...options, stdio: "ignore" });
+        const exited = once(child, "exit");
+        while (!existsSync(log) && child.exitCode === null) {
+          // oxlint-disable-next-line no-await-in-loop
+          await sleep(50);
+        }
+        child.kill("SIGINT");
+        const [code] = await exited;
+        assert.notEqual(code, 0);
+        assert.deepEqual(readdirSync(temp), []);
+      }),
+  );
+});

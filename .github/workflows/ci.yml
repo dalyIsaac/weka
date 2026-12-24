@@ -154,21 +154,23 @@ jobs:
           if (Get-Command docker -ErrorAction Ignore) { throw "docker is still on PATH" }
           exit 0
       - name: Install Podman
-        shell: bash
+        shell: pwsh
         run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL -o podman.zip \
-            https://github.com/podman-container-tools/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip
-          echo "c085a4860cadf8957aaee0b4693ea98117a908ce960aeb2a74d1570eba76aa88  podman.zip" | sha256sum --check
-          unzip -q podman.zip -d podman
-          exe="$(find "$PWD/podman" -name podman.exe | head -1)"
-          test -n "$exe"
-          cygpath -w "$(dirname "$exe")" >> "$GITHUB_PATH"
+          $url = "https://github.com/podman-container-tools/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip"
+          $zip = "$env:RUNNER_TEMP/podman.zip"
+          Invoke-WebRequest $url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne "c085a4860cadf8957aaee0b4693ea98117a908ce960aeb2a74d1570eba76aa88") { throw "podman.zip has the hash $hash" }
+          Expand-Archive $zip "$env:RUNNER_TEMP/podman"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP/podman" -Recurse -Filter podman.exe | Select-Object -First 1
+          if (-not $exe) { throw "podman.exe isn't in the archive" }
+          $exe.DirectoryName >> $env:GITHUB_PATH
       - name: Start a Podman machine
         shell: pwsh
         run: |
           wsl --version
           podman machine init --now
+          if ($LASTEXITCODE -ne 0) { throw "podman machine init failed" }
           podman info
       - name: Run weka without docker, then with a docker.bat
         shell: bash

@@ -82,6 +82,7 @@ function fixture(harnesses: unknown = {}) {
           USERPROFILE: home,
           CLAUDE_CONFIG_DIR: "",
           CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
+          WEKA_CLAUDE_CODE_OAUTH_TOKEN: "",
         },
         env,
       ),
@@ -279,6 +280,45 @@ describe("harnesses", () => {
     const failed = fx.weka(["claude"], { WEKA_FAKE_FAIL: "docker:cp" });
     assert.equal(failed.status, 0);
     assert.match(failed.stderr, /warning: couldn't set Claude Code up/);
+  });
+
+  it("get Claude's token from weka's own variable, which VS Code doesn't get as Claude Code's", () => {
+    const fx = fixture();
+    const inside = {
+      WEKA_FAKE_EXEC: '{"inside":"CLAUDE_CODE_OAUTH_TOKEN"}',
+      WEKA_FAKE_NO_LOGIN: "1",
+    };
+    const plain = { ...inside, CLAUDE_CODE_OAUTH_TOKEN: "secret-plain" };
+    const own = {
+      ...inside,
+      CLAUDE_CODE_OAUTH_TOKEN: "",
+      WEKA_CLAUDE_CODE_OAUTH_TOKEN: "secret-own",
+    };
+    const both = { ...own, CLAUDE_CODE_OAUTH_TOKEN: "secret-plain" };
+    const print = ["exec", "--", "printenv", "CLAUDE_CODE_OAUTH_TOKEN"];
+    const file = join(fx.worktree, ".devcontainer", "devcontainer.json");
+
+    // Either one works straight away, whichever was set at the last weka up.
+    for (const atUp of [plain, own]) {
+      const up = fx.weka(["up"], atUp);
+      assert.equal(up.status, 0, up.stderr);
+      assert.doesNotMatch(up.stderr, /isn't signed in/);
+      assert.equal(fx.weka(print, plain).stdout, "secret-plain");
+      assert.equal(fx.weka(print, own).stdout, "secret-own");
+      assert.equal(fx.weka(print, both).stdout, "secret-own");
+    }
+    // Switching didn't recreate the container.
+    assert.match(fx.weka(["up"], own).stdout, /is already running/);
+    assert.match(
+      readText(file),
+      /"CLAUDE_CODE_OAUTH_TOKEN": "\$\{localEnv:WEKA_CLAUDE_CODE_OAUTH_TOKEN\}"/,
+    );
+
+    assert.equal(fx.weka(["code"], own).status, 0);
+    const opened = fx.fake.calls().findLast((c) => c.tool === "code");
+    assert.equal(opened?.claudeToken, false);
+    const all = [fx.fake.calls(), readText(file)];
+    assert.doesNotMatch(JSON.stringify(all), /secret/);
   });
 
   it("only cause a warning when they can't be set up", () => {

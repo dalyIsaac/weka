@@ -105,6 +105,7 @@ function runIn(
       env: {
         ...projectEnv(composeProjectName(key.repo, key.worktree)),
         ...session.env,
+        ...session.execEnv,
       },
       output: "inherit",
     },

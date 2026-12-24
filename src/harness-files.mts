@@ -26,6 +26,7 @@ import { exec } from "./exec.mts";
 import {
   CLAUDE_SETTINGS,
   CLAUDE_STATE,
+  HOST_CLAUDE_TOKEN,
   PERSIST_DIR,
   claudeIsSignedIn,
   type CopyEntry,
@@ -39,8 +40,7 @@ type Warn = (text: string) => void;
 /** Claude Code's login. Never copied, wherever it is. */
 const CREDENTIALS_FILE = ".credentials.json";
 
-export const TOKEN_HINT =
-  "Claude Code isn't signed in. Run 'claude setup-token' on your machine, set CLAUDE_CODE_OAUTH_TOKEN there to the token it prints, and run weka again.";
+export const TOKEN_HINT = `Claude Code isn't signed in. Run 'claude setup-token' on your machine, set ${HOST_CLAUDE_TOKEN} there to the token it prints, and run weka again.`;
 
 /** The volume that keeps the harnesses' folders for all of a repository's worktrees. */
 export function harnessVolume(repo: string): string {

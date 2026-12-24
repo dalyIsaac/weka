@@ -214,6 +214,7 @@ If the container, or another service of its Compose project, is running, `weka u
 ### Ports
 
 Each port in [`ports`](weka-json.md#ports) gets a host port that stays the same for the worktree.
+It is published on your machine's `127.0.0.1` only, so `http://localhost:<host port>` works in your browser, and other machines on your network can't connect to it.
 If another program takes it while the container is stopped, Weka picks a new one, recreates the container and warns you.
 
 ### Colours and title

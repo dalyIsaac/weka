@@ -411,8 +411,9 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     ...historyMounts(input.historyFolder),
   ];
 
+  // Without an address, Docker listens on every network interface of the host.
   const portSpecs = Object.values(input.ports).map(
-    (mapping) => `${mapping.host}:${mapping.container}`,
+    (mapping) => `127.0.0.1:${mapping.host}:${mapping.container}`,
   );
 
   const userEnv = asRecord(user["containerEnv"]);

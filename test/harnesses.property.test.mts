@@ -85,6 +85,12 @@ function ownToken(lifetime: "session" | "setup"): Config["env"] {
   return { CLAUDE_CODE_OAUTH_TOKEN: { fromHost: "MY_TOKEN", lifetime } };
 }
 
+/** The host's token, under both of its names. */
+const both = (token: string) => ({
+  WEKA_CLAUDE_CODE_OAUTH_TOKEN: token,
+  CLAUDE_CODE_OAUTH_TOKEN: token,
+});
+
 describe("forwarded variables", () => {
   it("are every harness's, except the config's own, and never hold a value", () => {
     hegel.test(
@@ -135,10 +141,6 @@ describe("forwarded variables", () => {
     const harnesses = resolved({});
     const own = { WEKA_CLAUDE_CODE_OAUTH_TOKEN: "weka" };
     const plain = { CLAUDE_CODE_OAUTH_TOKEN: "plain" };
-    const both = (token: string) => ({
-      WEKA_CLAUDE_CODE_OAUTH_TOKEN: token,
-      CLAUDE_CODE_OAUTH_TOKEN: token,
-    });
     const cases: [NodeJS.ProcessEnv, string, object][] = [
       [{}, "CLAUDE_CODE_OAUTH_TOKEN", {}],
       [plain, "CLAUDE_CODE_OAUTH_TOKEN", both("plain")],

@@ -150,6 +150,20 @@ jobs:
           test "$(docker info --format '{{.Host.Security.Rootless}}')" = true
           docker info
           docker compose version
+      # Temporary: shows why Compose fails.
+      - name: Debug Compose
+        if: matrix.install
+        run: |
+          mkdir "$RUNNER_TEMP/debug" && cd "$RUNNER_TEMP/debug"
+          printf 'services:\n  app:\n    image: mcr.microsoft.com/devcontainers/base:ubuntu\n    command: sleep infinity\n    init: true\n' > compose.yml
+          docker compose up -d || true
+          docker compose down -t 0 || true
+          docker network create debug || true
+          docker --log-level debug run --rm --network debug mcr.microsoft.com/devcontainers/base:ubuntu true || true
+          journalctl --user -u podman.service --no-pager | tail -60
+          sudo dmesg | grep -i -E 'apparmor|denied' | tail -30
+          which nft iptables; ls /etc/apparmor.d | grep -i -E 'pas|podman|crun|netavark'
+          exit 1
       - run: npm run build
       - name: Run the dev container tests
         run: npm run test:containers

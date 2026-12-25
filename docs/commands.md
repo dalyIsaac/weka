@@ -401,7 +401,7 @@ To undo it, remove the block, or fish's file.
 
 Weka works with Podman 4.9 and 5 on Linux.
 CI runs the dev container tests with rootless Podman 4.9.3 and 5.7.0.
-CI also tries `weka up` with Podman 6.2.0 on Windows, but that job can fail without failing CI.
+CI also tries `weka up` with Podman 6 on Windows, but that job can fail without failing CI.
 Podman on macOS isn't tested.
 
 Weka runs `podman` when `docker` isn't on `PATH`.
@@ -409,7 +409,7 @@ With both installed, it runs `docker`.
 
 A config that uses Compose also needs:
 
-- Docker Compose, which `podman compose` runs. CI uses 5.8.1. `podman-compose` isn't supported, so `PODMAN_COMPOSE_PROVIDER` must be the path of `docker-compose` if Podman picks another one.
+- Docker Compose, which `podman compose` runs. CI uses version 5. `podman-compose` isn't supported, so `PODMAN_COMPOSE_PROVIDER` must be the path of `docker-compose` if Podman picks another one.
 - Podman's API service: `systemctl --user enable --now podman.socket`.
 - For a service with a `build`, this in `~/.config/containers/containers.conf`, then `systemctl --user restart podman.service`. Without it, the dev container CLI can't find the image that Compose built.
 

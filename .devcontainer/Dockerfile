@@ -1,4 +1,5 @@
-FROM mcr.microsoft.com/devcontainers/typescript-node:4-24-bookworm
+# An exact version, so that Renovate can update it. See .github/renovate.json5.
+FROM mcr.microsoft.com/devcontainers/typescript-node:4.0.10-24-bookworm
 
 # A Docker engine of its own, for the tests in test/containers, and GitHub CLI.
 # weka doesn't support dev container features, so they are installed here.

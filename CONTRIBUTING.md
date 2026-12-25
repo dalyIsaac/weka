@@ -128,8 +128,17 @@ It also waits until a release is 7 days old.
 Security updates don't wait, and get their own pull requests.
 `@types/node` stays on the major version of the oldest Node.js that Weka supports, so update it by hand when that changes.
 
+[Renovate](https://docs.renovatebot.com) updates what Dependabot can't, with the settings in `.github/renovate.json5`:
+
+- The base image in `.devcontainer/Dockerfile`.
+- Docker Compose and Podman, which `.github/workflows/ci.yml` downloads, with their SHA-256 hashes.
+
+It opens a pull request for each one, once a week, and also waits until a release is 7 days old.
+It keeps the base image on the same versions of Node.js and Debian, so change those by hand.
+To download another tool in `ci.yml`, put its full version in a GitHub release URL, and its hash in double quotes within the next four lines, or Renovate doesn't find it.
+
 CI runs on Dependabot's pull requests with a read-only token and no secrets, so they can't publish.
-Merging one doesn't release Weka either, because the Release workflow only publishes when the version in `package.json` changes.
+Merging one, or one of Renovate's, doesn't release Weka either, because the Release workflow only publishes when the version in `package.json` changes.
 
 ## Dead code and complexity
 

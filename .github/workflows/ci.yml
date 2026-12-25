@@ -136,8 +136,6 @@ jobs:
     name: weka up with Podman (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 20
-    # Not required yet: a Podman machine needs WSL 2 on the runner.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -165,6 +163,14 @@ jobs:
           $exe = Get-ChildItem "$env:RUNNER_TEMP/podman" -Recurse -Filter podman.exe | Select-Object -First 1
           if (-not $exe) { throw "podman.exe isn't in the archive" }
           $exe.DirectoryName >> $env:GITHUB_PATH
+      - name: Install Docker Compose
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP/docker-compose.exe"
+          Invoke-WebRequest "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-windows-x86_64.exe" -OutFile $exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          if ($hash -ne "7a0e8c884521adfb5dbf7c6250f89172cd7f5cb68ce284c401cc3fe1a116f988") { throw "docker-compose.exe has the hash $hash" }
+          "PODMAN_COMPOSE_PROVIDER=$exe" >> $env:GITHUB_ENV
       - name: Start a Podman machine
         shell: pwsh
         run: |
@@ -188,6 +194,62 @@ jobs:
           weka down smoke
           weka up smoke
           weka exec smoke -- git status
+      # The machine's user owns the files on the Windows drive, and git needs to
+      # own the config's lock file (#98).
+      - name: Write as a user other than root
+        shell: bash
+        run: &write |
+          weka() { node "$GITHUB_WORKSPACE/dist/cli.mjs" "$@"; }
+          for kind in image compose; do
+            dir="$RUNNER_TEMP/write-$kind"
+            if [ ! -d "$dir" ]; then
+              mkdir "$dir" && cd "$dir"
+              git init --quiet
+              git config user.name "weka tests"
+              git config user.email weka-tests@example.invalid
+              # A shell in the container can't read a script with CRLF.
+              git config core.autocrlf false
+              # In the git directory, because the container has that too.
+              git init --quiet --bare .git/origin.git
+              image=mcr.microsoft.com/devcontainers/base:ubuntu
+              if [ "$kind" = image ]; then
+                source='"image": "'$image'", "mounts": ["source=weka-write-home,target=/home/vscode,type=volume"]'
+              else
+                source='"dockerComposeFile": "../compose.yml", "service": "app"'
+                printf '%s\n' "services:" "  app:" "    image: $image" "    command: sleep infinity" \
+                  "    volumes: [home:/home/vscode]" "volumes:" "  home:" > compose.yml
+              fi
+              echo '{ "minimumVersion": "0.1.0", "network": false, "devcontainer": { '"$source"', "remoteUser": "vscode" } }' > weka.json
+              printf '%s\n' "set -ex" "id" 'test "$(id -un)" = vscode' \
+                "git config core.hooksPath .githooks" \
+                "touch written ~/written" \
+                'common=$(git rev-parse --path-format=absolute --git-common-dir)' \
+                'git remote get-url origin || git remote add origin "$common/origin.git"' \
+                "git push -u origin HEAD" > write.sh
+              git add .
+              git commit --quiet -m "Write test"
+            fi
+            cd "$dir"
+            name="write-$ROOT"
+            weka new "$name"
+            weka exec "$name" -- sh write.sh
+            weka rm "$name" --yes --force
+          done
+        env:
+          ROOT: rootless
+      - name: Make the Podman machine rootful
+        shell: pwsh
+        run: |
+          podman machine stop
+          podman machine set --rootful
+          podman machine start
+          $rootless = podman info --format "{{.Host.Security.Rootless}}"
+          if ($rootless -ne "false") { throw "podman still runs without root" }
+      - name: Write as a user other than root, with a rootful machine
+        shell: bash
+        run: *write
+        env:
+          ROOT: rootful
 
   shells:
     name: shell completion tests (ubuntu-latest)

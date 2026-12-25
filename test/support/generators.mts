@@ -371,6 +371,7 @@ export function drawWekaConfig(tc: TestCase): Record<string, unknown> {
   if (tc.draw(gs.booleans())) config["harnesses"] = drawHarnesses(tc);
   if (tc.draw(gs.booleans())) config["env"] = drawEnvSection(tc);
   if (tc.draw(gs.booleans())) config["cli"] = drawCliSection(tc);
+  if (tc.draw(gs.booleans())) config["podman"] = { uid: 1001, gid: 1002 };
   if (tc.draw(gs.booleans())) config["devcontainer"] = drawDevcontainer(tc);
   return config;
 }
@@ -569,6 +570,7 @@ const TOP_LEVEL_KEYS = [
   "ports",
   "env",
   "cli",
+  "podman",
 ] as const;
 
 /** Default branch values weka.json rejects: empty, spaces, git-forbidden characters and shapes. */
@@ -621,6 +623,14 @@ const EDGE_NETWORKS: readonly unknown[] = [
   ].map((host) => ({ allow: [host] })),
 ];
 
+/** Values of the podman section, right and wrong. */
+const EDGE_PODMANS: readonly unknown[] = [
+  {},
+  { gid: 5 },
+  { name: "node" },
+  ...[0, 1, 65535, 65536, 1.5, "1001"].map((uid) => ({ uid })),
+];
+
 /**
  * Applies one structure-aware edit to a valid config, so the result is often
  * still valid and often just barely invalid. Returns a new object.
@@ -630,7 +640,7 @@ function drawConfigEdit(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...config };
-  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 12 }));
+  const kind = tc.draw(gs.integers({ minValue: 0, maxValue: 13 }));
   switch (kind) {
     case 0: {
       const key = tc.draw(gs.sampledFrom([...TOP_LEVEL_KEYS]));
@@ -695,6 +705,10 @@ function drawConfigEdit(
     }
     case 11: {
       copy["cli"] = tc.draw(gs.sampledFrom(EDITED_CLIS));
+      return copy;
+    }
+    case 12: {
+      copy["podman"] = tc.draw(gs.sampledFrom(EDGE_PODMANS));
       return copy;
     }
     default: {

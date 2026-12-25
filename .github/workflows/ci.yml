@@ -118,6 +118,10 @@ jobs:
           # Ubuntu's own file sets root's storage folder, which Podman 6 also uses
           # without root. This one takes its place.
           printf '[storage]\ndriver = "overlay"\n' | sudo tee /etc/containers/storage.conf
+          # Ubuntu's AppArmor only lets /usr/bin/podman create user namespaces.
+          sudo sed -i 's|^profile podman /usr/bin/podman |profile podman /usr/{,local/}bin/podman |' /etc/apparmor.d/podman
+          grep -F '/usr/{,local/}bin/podman' /etc/apparmor.d/podman
+          sudo apparmor_parser --replace /etc/apparmor.d/podman
           systemctl --user daemon-reload
       - name: Make docker run rootless Podman
         run: |

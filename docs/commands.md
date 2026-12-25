@@ -399,9 +399,7 @@ To undo it, remove the block, or fish's file.
 
 ## Podman
 
-Weka works with Podman 4.9 and 5 on Linux.
-CI runs the dev container tests with rootless Podman 4.9.3 and 5.7.0.
-CI also creates dev containers with Podman 6.2.0 on Windows, with a rootless and a rootful machine, and writes to the worktree, a volume and the git config in them.
+Weka works with Podman 4.9 and 5 on Linux, and with Podman 6.2 on Windows.
 Podman on macOS isn't tested.
 
 Weka runs `podman` when `docker` isn't on `PATH`.

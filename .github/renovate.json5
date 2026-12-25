@@ -1,0 +1,48 @@
+// Renovate updates what Dependabot can't: the dev container's base image, and
+// the tools that ci.yml downloads. dependabot.yml covers npm and GitHub Actions.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  enabledManagers: ["custom.regex"],
+  schedule: ["before 6am on monday"],
+  // As in dependabot.yml.
+  minimumReleaseAge: "7 days",
+  semanticCommits: "disabled",
+  // An issue that lists what Renovate finds. Without it, nothing shows when a
+  // pattern below no longer matches.
+  dependencyDashboard: { enabled: true },
+
+  customManagers: [
+    {
+      // A release's URL, then the SHA-256 hash of the file, on one of the next
+      // few lines. Renovate finds the file in the release by its old hash.
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/ci\\.yml$/"],
+      matchStrings: [
+        'https://github\\.com/(?<depName>[\\w.-]+/[\\w.-]+)/releases/download/(?<currentValue>v\\d+\\.\\d+\\.\\d+)/(?:.*\\n){1,4}?.*"(?<currentDigest>[a-f0-9]{64})\\b',
+      ],
+      datasourceTemplate: "github-release-attachments",
+    },
+    {
+      customType: "regex",
+      managerFilePatterns: ["/^\\.devcontainer/Dockerfile$/"],
+      matchStrings: [
+        "FROM mcr\\.microsoft\\.com/(?<depName>devcontainers/[\\w-]+):(?<currentValue>\\S+)",
+      ],
+      datasourceTemplate: "custom.mcr",
+      // The part after the version stays the same, so change the versions of
+      // Node.js and Debian by hand.
+      versioningTemplate: "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<compatibility>.+)$",
+    },
+  ],
+
+  customDatasources: {
+    // The docker datasource only knows release dates on Docker Hub, and
+    // minimumReleaseAge needs them.
+    mcr: {
+      defaultRegistryUrlTemplate: "https://mcr.microsoft.com/api/v1/catalog/{{packageName}}/tags?reg=mar",
+      transformTemplates: [
+        '{ "releases": $.{ "version": name, "releaseTimestamp": createdDate } }',
+      ],
+    },
+  },
+}

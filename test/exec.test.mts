@@ -3,21 +3,26 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { describe, it } from "node:test";
+import { text as readText } from "node:stream/consumers";
+import { describe, it, type TestContext } from "node:test";
 
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 
 import { runDevcontainer } from "../src/devcontainer-cli.mts";
-import { exec, podmanAsDocker, type ExecOptions } from "../src/exec.mts";
+import { exec, podmanAsDocker, start, type ExecOptions } from "../src/exec.mts";
+import { skipUnlessCi } from "./support/skip.mts";
 import { withTempDir } from "./support/temp.mts";
 
 const WINDOWS = process.platform === "win32";
@@ -325,6 +330,21 @@ describe("podman in place of docker", () => {
     );
   });
 
+  it(
+    "is used when Node.js can't read the docker on PATH",
+    { skip: WINDOWS ? "symlinks need extra rights on Windows" : false },
+    () => {
+      withTempDir((temp) => {
+        // A link to itself, which statSync fails on for root too.
+        const docker = join(temp, "docker");
+        symlinkSync(docker, docker);
+        assert.throws(() => statSync(docker), { code: "ELOOP" });
+        const podman = writeTool(temp, "podman");
+        assert.equal(podmanAsDocker(envWithPath(temp)), podman);
+      });
+    },
+  );
+
   it("is given to the dev container CLI, after the subcommand", () => {
     withTempDir((temp) => {
       const podman = writeTool(temp, "podman");
@@ -348,6 +368,61 @@ describe("podman in place of docker", () => {
     });
   });
 });
+
+/** Where Windows puts the app execution aliases of Store apps. */
+const ALIASES = join(
+  process.env["LOCALAPPDATA"] ?? "",
+  "Microsoft",
+  "WindowsApps",
+);
+const WINGET = join(ALIASES, "winget.exe");
+
+/** Skips the test when Windows has no alias for winget, which comes with it. */
+function skipWithoutAlias(t: TestContext): boolean {
+  const missing =
+    lstatSync(WINGET, { throwIfNoEntry: false }) === undefined
+      ? `there is no ${WINGET}`
+      : undefined;
+  if (skipUnlessCi(t, missing)) return true;
+  // What makes an alias special. Without it, these tests would check nothing.
+  assert.throws(() => statSync(WINGET), { code: "EACCES" });
+  return false;
+}
+
+describe(
+  "a Windows app execution alias, which statSync can't read",
+  { skip: WINDOWS ? false : "only Windows has them" },
+  () => {
+    const VERSION = /^v\d+\.\d+/;
+
+    it("runs when given by its full path", (t) => {
+      if (skipWithoutAlias(t)) return;
+      // Git's config usually has forward slashes.
+      for (const path of [WINGET, WINGET.replaceAll("\\", "/")]) {
+        const result = exec(path, ["--version"]);
+        assert.equal(result.ok, true, result.stderr);
+        assert.match(result.stdout, VERSION);
+      }
+    });
+
+    it("is found on PATH and runs", (t) => {
+      if (skipWithoutAlias(t)) return;
+      const env = envWithPath(ALIASES);
+      for (const name of ["winget", "winget.exe"]) {
+        const result = exec(name, ["--version"], { env });
+        assert.equal(result.ok, true, result.stderr);
+        assert.match(result.stdout, VERSION);
+      }
+    });
+
+    it("starts with pipes", async (t) => {
+      if (skipWithoutAlias(t)) return;
+      const child = start(WINGET, ["--version"]);
+      assert.ok(child?.stdout);
+      assert.match(await readText(child.stdout), VERSION);
+    });
+  },
+);
 
 /** Prints the handle of the console window that the program got, or 0. */
 const CONSOLE_WINDOW = `Add-Type -Name Native -Namespace Weka -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();'; [Weka.Native]::GetConsoleWindow().ToInt64()`;

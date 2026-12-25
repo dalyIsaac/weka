@@ -1,12 +1,8 @@
-import { statSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { lstatSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 
-import {
-  spawnSync as shellSpawnSync,
-  type ChildProcess,
-} from "node:child_process";
-
-import { spawn, spawnSync } from "cross-spawn";
+import * as crossSpawn from "cross-spawn";
 
 /** The outcome of running a program. `stdout` and `stderr` are trimmed, and empty when they weren't captured. */
 export interface ExecResult {
@@ -52,8 +48,34 @@ const STDIO = {
   inherit: ["inherit", "inherit", "inherit"],
 } as const;
 
+/**
+ * Whether Windows can run a path that statSync fails on. It fails with EACCES on
+ * an app execution alias, such as the ones in %LOCALAPPDATA%\Microsoft\WindowsApps,
+ * and lstatSync says that an alias is a symbolic link.
+ */
+function isAppAlias(path: string): boolean {
+  if (process.platform !== "win32") return false;
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function isFile(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return isAppAlias(path);
+  }
+}
+
+/**
+ * What starts a program. cross-spawn is only for scripts such as `.cmd` files.
+ * It calls statSync on the program first, which fails on an app execution alias.
+ */
+function spawnerFor(program: string) {
+  return /\.(?:com|exe)$/i.test(program) ? { spawn, spawnSync } : crossSpawn;
 }
 
 /** An environment variable's value, whatever its case, as Windows treats names. */
@@ -133,7 +155,7 @@ export function start(
   const program = findProgram(command);
   return program === undefined
     ? undefined
-    : spawn(program, [...args], {
+    : spawnerFor(program).spawn(program, [...args], {
         stdio: ["pipe", "pipe", "ignore"],
         windowsHide: true,
       });
@@ -159,7 +181,7 @@ export const exec: Exec = (command, args, options = {}) => {
       };
     }
     const [stdin, stdout, stderrTo] = STDIO[options.output ?? "capture"];
-    const result = spawnSync(program, [...args], {
+    const result = spawnerFor(program).spawnSync(program, [...args], {
       cwd: options.cwd,
       env: options.env,
       timeout: options.timeoutMs,
@@ -198,7 +220,7 @@ export function execShell(
   command: string,
   options: Pick<ExecOptions, "cwd" | "env"> = {},
 ): ExecResult {
-  const result = shellSpawnSync(command, {
+  const result = spawnSync(command, {
     cwd: options.cwd,
     env: options.env,
     shell: true,

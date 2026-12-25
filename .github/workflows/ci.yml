@@ -171,13 +171,26 @@ jobs:
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           if ($hash -ne "7a0e8c884521adfb5dbf7c6250f89172cd7f5cb68ce284c401cc3fe1a116f988") { throw "docker-compose.exe has the hash $hash" }
           "PODMAN_COMPOSE_PROVIDER=$exe" >> $env:GITHUB_ENV
+      # This takes about 40 seconds, but has hung until the job's own time limit.
       - name: Start a Podman machine
         shell: pwsh
+        timeout-minutes: 12
         run: |
-          wsl --version
-          podman machine init --now
-          if ($LASTEXITCODE -ne 0) { throw "podman machine init failed" }
-          podman info
+          function Invoke-Limited([int]$seconds, [string]$command) {
+            $process = Start-Process pwsh "-NoProfile -Command $command" -NoNewWindow -PassThru
+            $null = $process.Handle # Without this, ExitCode can be empty.
+            if ($process.WaitForExit($seconds * 1000)) { return $process.ExitCode -eq 0 }
+            Write-Host "::warning::Stopped after $seconds seconds: $command"
+            $process.Kill($true)
+            return $false
+          }
+          foreach ($attempt in 1..3) {
+            if (Invoke-Limited 150 'wsl --version; podman machine init --now; if ($LASTEXITCODE -ne 0) { exit 1 }; podman info; exit $LASTEXITCODE') { exit 0 }
+            Write-Host "::warning::Attempt $attempt to start a Podman machine failed"
+            # What is left of the machine would make the next attempt fail.
+            $null = Invoke-Limited 30 'podman machine rm --force; wsl --shutdown; wsl --unregister podman-machine-default'
+          }
+          throw "couldn't start a Podman machine"
       - name: Run weka without docker
         shell: bash
         run: |

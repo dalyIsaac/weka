@@ -399,7 +399,7 @@ To undo it, remove the block, or fish's file.
 
 ## Podman
 
-Weka is tested with Podman 4.9 and 5 on Linux, and with Podman 6.2 on Windows.
+Weka is tested with Podman 4.9, 5 and 6.2 on Linux, and with Podman 6.2 on Windows.
 Other versions may work, but they aren't tested, and neither is Podman on macOS.
 
 Weka runs `podman` when `docker` isn't on `PATH`.

@@ -87,8 +87,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each runner image comes with its own version of Podman.
+        # Each runner image comes with its own version of Podman. None has 6 yet,
+        # so that job installs it.
         include:
+          - os: ubuntu-26.04
+            podman: "6.2.0"
+            install: true
           - os: ubuntu-26.04
             podman: "5"
           - os: ubuntu-24.04
@@ -100,6 +104,18 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
+      # The bundle has the crun, conmon, netavark, aardvark-dns and passt that
+      # this Podman needs. Podman would pick some of the runner's own over them.
+      - name: Install Podman
+        if: matrix.install
+        run: |
+          sudo apt-get remove --yes podman crun conmon netavark aardvark-dns passt
+          curl -fsSL -o "$RUNNER_TEMP/podman.tar.gz" \
+            https://github.com/mgoltzsche/podman-static/releases/download/v${{ matrix.podman }}/podman-linux-amd64.tar.gz
+          echo "981bcee9ff6a07b3a3e22b9ea98c9aa10bcf67bac2abdc3049595267122378be  $RUNNER_TEMP/podman.tar.gz" | sha256sum --check
+          sudo tar -xzf "$RUNNER_TEMP/podman.tar.gz" -C /usr/local --strip-components=3 \
+            --no-same-owner podman-linux-amd64/usr/local
+          systemctl --user daemon-reload
       - name: Make docker run rootless Podman
         run: |
           bin="$RUNNER_TEMP/podman-bin"
@@ -123,8 +139,9 @@ jobs:
       - name: Check that docker is the expected Podman
         run: |
           docker --version
-          docker --version | grep -F "podman version ${{ matrix.podman }}."
+          docker --version | grep -E "podman version ${{ matrix.podman }}(\.|$)"
           test "$(docker info --format '{{.Host.Security.Rootless}}')" = true
+          docker info
           docker compose version
       - run: npm run build
       - name: Run the dev container tests

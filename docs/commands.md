@@ -409,7 +409,7 @@ With both installed, it runs `docker`.
 
 A config that uses Compose also needs:
 
-- Docker Compose, which `podman compose` runs. CI uses version 5. `podman-compose` isn't supported, so `PODMAN_COMPOSE_PROVIDER` must be the path of `docker-compose` if Podman picks another one.
+- Docker Compose, which `podman compose` runs. With Buildx 0.37.2 or later, it must be 5.7.0 or later. `podman-compose` isn't supported, so `PODMAN_COMPOSE_PROVIDER` must be the path of `docker-compose` if Podman picks another one.
 - Podman's API service: `systemctl --user enable --now podman.socket`.
 - For a service with a `build`, this in `~/.config/containers/containers.conf`, then `systemctl --user restart podman.service`. Without it, the dev container CLI can't find the image that Compose built.
 

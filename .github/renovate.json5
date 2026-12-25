@@ -7,6 +7,9 @@
   // As in dependabot.yml.
   minimumReleaseAge: "7 days",
   semanticCommits: "disabled",
+  // An issue that lists what Renovate finds. Without it, nothing shows when a
+  // pattern below no longer matches.
+  dependencyDashboard: { enabled: true },
 
   customManagers: [
     {

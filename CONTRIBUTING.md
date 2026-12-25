@@ -136,6 +136,7 @@ Security updates don't wait, and get their own pull requests.
 It opens a pull request for each one, once a week, and also waits until a release is 7 days old.
 It keeps the base image on the same versions of Node.js and Debian, so change those by hand.
 To download another tool in `ci.yml`, put its full version in a GitHub release URL, and its hash in double quotes within the next four lines, or Renovate doesn't find it.
+Renovate's Dependency Dashboard issue lists what it finds, and any lookups that failed.
 
 CI runs on Dependabot's pull requests with a read-only token and no secrets, so they can't publish.
 Merging one, or one of Renovate's, doesn't release Weka either, because the Release workflow only publishes when the version in `package.json` changes.

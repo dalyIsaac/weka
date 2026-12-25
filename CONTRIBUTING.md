@@ -90,6 +90,10 @@ CI runs the type check, the linter, the schema check, the pin check, fallow and 
 A separate job runs the tests with coverage, shows the table in the job summary and uploads `coverage/lcov.info` as an artifact.
 The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current LTS.
 
+The npm scripts run `node --test` through `scripts/run-tests.mts`, which gives each run one temporary folder, `weka-run-…`, and removes it afterwards.
+A run that is killed leaves its folder for the next run to remove.
+If you run `node --test` yourself, folders of the dev container CLI, and of tests that you stop, stay in your temporary folder.
+
 ### `wk`
 
 In the [dev container](#in-a-dev-container), `wk` runs the usual tasks, from any folder of the worktree:

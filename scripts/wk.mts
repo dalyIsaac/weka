@@ -1,7 +1,11 @@
 // Weka's own CLI, for the tasks of its repository. The dev container has it as
 // `wk` (see "cli" in weka.json). It is built on what custom CLIs get, from this
 // checkout's source. CI runs the npm scripts themselves.
+import { fileURLToPath } from "node:url";
+
 import { ExecError, WekaError, exec, runCli } from "../src/common.mts";
+
+const RUN_TESTS = fileURLToPath(new URL("run-tests.mts", import.meta.url));
 
 /** The npm scripts that a change has to pass, besides the tests. */
 const CHECKS = ["typecheck", "lint", "schema:check", "pins:check", "fallow"];
@@ -57,7 +61,7 @@ async function test(
     suite === undefined ? { files: "test/**/*.test.mts" } : SUITES[suite]!;
   await npmRun("build");
   // Node.js reads options only before the files.
-  await exec("node", ["--test", ...options, files], {
+  await exec("node", [RUN_TESTS, ...options, files], {
     env: variable === undefined ? {} : { [variable]: "1" },
   });
 }

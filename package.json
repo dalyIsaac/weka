@@ -37,8 +37,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node src/cli.mts",
-    "test": "npm run build && node --test \"test/**/*.test.mts\"",
-    "test:coverage": "npm run build && node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.mts\"",
+    "test": "npm run build && node scripts/run-tests.mts \"test/**/*.test.mts\"",
+    "test:coverage": "npm run build && node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\" && node scripts/run-tests.mts --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.mts\"",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --type-aware --deny-warnings && oxfmt --check .",
     "fallow": "fallow --only dead-code,dupes --fail-on-issues && fallow health --complexity",
@@ -48,9 +48,9 @@
     "release": "node scripts/release.mts",
     "schema": "node scripts/build-schema.mts",
     "schema:check": "node scripts/build-schema.mts --check",
-    "test:containers": "node --test --test-concurrency=1 \"test/containers/**/*.test.mts\"",
-    "test:shells": "node --test \"test/shells/**/*.test.mts\"",
-    "test:e2e": "node --test \"test/e2e/**/*.test.mts\""
+    "test:containers": "node scripts/run-tests.mts --test-concurrency=1 \"test/containers/**/*.test.mts\"",
+    "test:shells": "node scripts/run-tests.mts \"test/shells/**/*.test.mts\"",
+    "test:e2e": "node scripts/run-tests.mts \"test/e2e/**/*.test.mts\""
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",

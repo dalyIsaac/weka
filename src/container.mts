@@ -490,6 +490,18 @@ export function isPodman(cwd: string): boolean {
   return /podman/i.test(exec("docker", ["--version"], { cwd }).stdout);
 }
 
+/**
+ * Whether Podman runs without root. On Windows, only Podman itself knows whether
+ * its machine does.
+ */
+export function isRootlessPodman(cwd: string): boolean {
+  if (process.platform !== "win32") return process.getuid?.() !== 0;
+  const format = "{{.Host.Security.Rootless}}";
+  const info = exec("docker", ["info", "--format", format], { cwd });
+  if (!info.ok) throw new Error(`docker info failed: ${info.stderr}`);
+  return info.stdout === "true";
+}
+
 /** `compose` followed by a `-f` for each file. */
 export function composeArgs(files: readonly string[]): string[] {
   return ["compose", ...files.flatMap((file) => ["-f", file])];

@@ -279,6 +279,7 @@ They run only when `WEKA_REAL_CONTAINERS=1`, and skip otherwise.
 With the variable set, a missing engine fails them.
 `npm run test:containers` runs one file at a time, because Podman can lose a port or an image layer when many tests create and remove things at once.
 CI runs them on Linux only, in one job with Docker and one for each supported version of Podman.
+Another job runs Podman on Windows, with a rootless and a rootful machine, and only checks that a container's user can write to the worktree, a volume and the git config.
 
 To run them locally, you need a running container engine.
 With Podman, see [what Weka needs](docs/commands.md#podman), and allow the tests' registry in `~/.config/containers/registries.conf`:

@@ -399,10 +399,8 @@ To undo it, remove the block, or fish's file.
 
 ## Podman
 
-Weka works with Podman 4.9 and 5 on Linux.
-CI runs the dev container tests with rootless Podman 4.9.3 and 5.7.0.
-CI also tries `weka up` with Podman 6 on Windows, but that job can fail without failing CI.
-Podman on macOS isn't tested.
+Weka is tested with Podman 4.9, 5 and 6.2 on Linux, and with Podman 6.2 on Windows.
+Other versions may work, but they aren't tested, and neither is Podman on macOS.
 
 Weka runs `podman` when `docker` isn't on `PATH`.
 With both installed, it runs `docker`.
@@ -418,11 +416,35 @@ A config that uses Compose also needs:
   compat_api_enforce_docker_hub = false
   ```
 
-For the dev container's service in a Compose config, Weka turns off SELinux labels, as the dev container CLI does for other containers.
-Without root, it also sets `userns_mode: keep-id`, so that the container's user can write to the worktree.
-It does so only when `remoteUser` or `containerUser` in `weka.json` names a user other than root, and the service has no `userns_mode` of its own.
+On distributions with SELinux, such as Fedora, a container can't read the folders that are mounted from your machine, because they don't have the label that SELinux expects.
+So on Linux, Weka turns off SELinux labels for the dev container's service in a Compose config, and the dev container CLI does the same for other configs.
+The alternative, `:z` on each mount, would change the labels of your own files.
 
-Known limits:
+### File ownership
+
+Without root, Podman gives the container's users other IDs than yours.
+A user other than root in the container then doesn't own the worktree's files, and git can't write to the repository's config.
+To fix that, a `keep-id` user namespace gives the owner of the files the same ID as the container's user:
+
+| Your machine | Config                   | User namespace              | Set by                |
+| ------------ | ------------------------ | --------------------------- | --------------------- |
+| Linux        | Compose                  | `keep-id`                   | Weka                  |
+| Linux        | An image or a Dockerfile | `keep-id`                   | The dev container CLI |
+| Windows      | Any                      | `keep-id:uid=1000,gid=1000` | Weka                  |
+
+On Linux, you own the files, and the dev container CLI changes the ID of the container's user to yours.
+On Windows, the user of the Podman machine owns them, and the CLI doesn't change any IDs.
+So Weka assumes that the container's user has the ID 1000, as the first user in most images does.
+
+Weka sets a user namespace only when all of these are true:
+
+- Podman runs without root. On Windows, that means a rootless Podman machine, which is the default.
+- `remoteUser` or `containerUser` in the `devcontainer` section of `weka.json` names a user other than root.
+- You haven't set one yourself, with `userns_mode` in your Compose file, or with `--userns`, `--uidmap` or `--gidmap` in the section's `runArgs`.
+
+On Windows, if the container's user has another ID, set it with [`podman`](weka-json.md#podman) in `weka.json`.
+
+### Known limits
 
 - Podman 5.5 and later fetch a newer base image whenever they build a Dockerfile, not only with `weka up --rebuild`. The next `weka up` can then ask to recreate the container.
 - With Podman 4.9, recreating the dev container of a Compose config recreates the other services' containers too. Their volumes are kept.

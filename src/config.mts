@@ -235,6 +235,9 @@ const envVariable = z.union(
   },
 );
 
+/** The ID of a user or group other than root. */
+const containerId = z.int().min(1).max(65535).optional();
+
 /**
  * What a custom CLI can be called. The name goes into shell scripts, so it can't
  * have characters that a shell acts on. A command `node` would run itself.
@@ -305,6 +308,19 @@ export const configSchema = z.strictObject({
     ),
   harnesses: harnessesSchema,
   network: networkSchema,
+  podman: z
+    .strictObject({
+      uid: containerId.describe(
+        "The ID of the dev container's user in the image. Defaults to 1000.",
+      ),
+      gid: containerId.describe(
+        "The ID of that user's group. Defaults to the same as uid.",
+      ),
+    })
+    .optional()
+    .describe(
+      "The dev container's user, for Podman on Windows, where weka makes that user the owner of the worktree's files. Set it when the user's ID isn't 1000.",
+    ),
   env: z
     .record(
       z

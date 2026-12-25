@@ -115,6 +115,9 @@ jobs:
           echo "981bcee9ff6a07b3a3e22b9ea98c9aa10bcf67bac2abdc3049595267122378be  $RUNNER_TEMP/podman.tar.gz" | sha256sum --check
           sudo tar -xzf "$RUNNER_TEMP/podman.tar.gz" -C /usr/local --strip-components=3 \
             --no-same-owner podman-linux-amd64/usr/local
+          # Ubuntu's own file sets root's storage folder, which Podman 6 also uses
+          # without root. This one takes its place.
+          printf '[storage]\ndriver = "overlay"\n' | sudo tee /etc/containers/storage.conf
           systemctl --user daemon-reload
       - name: Make docker run rootless Podman
         run: |

@@ -440,26 +440,7 @@ Weka sets a user namespace only when all of these are true:
 - `remoteUser` or `containerUser` in the `devcontainer` section of `weka.json` names a user other than root.
 - You haven't set one yourself, with `userns_mode` in your Compose file, or with `--userns`, `--uidmap` or `--gidmap` in the section's `runArgs`.
 
-On Windows, if the container's user has another ID, set the user namespace yourself.
-For the ID 1001 and an image or a Dockerfile, add `runArgs` to the `devcontainer` section of `weka.json`:
-
-```json
-{
-  "devcontainer": {
-    "runArgs": ["--userns=keep-id:uid=1001,gid=1001"]
-  }
-}
-```
-
-With Compose, add `userns_mode` to the dev container's service in your Compose file instead:
-
-```yaml
-services:
-  app:
-    userns_mode: "keep-id:uid=1001,gid=1001"
-```
-
-To find the ID, run `weka exec -- id`.
+On Windows, if the container's user has another ID, set it with [`podman`](weka-json.md#podman) in `weka.json`.
 
 ### Known limits
 

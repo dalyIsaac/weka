@@ -219,7 +219,7 @@ jobs:
                 printf '%s\n' "services:" "  app:" "    image: $image" "    command: sleep infinity" \
                   "    volumes: [home:/home/vscode]" "volumes:" "  home:" > compose.yml
               fi
-              echo '{ "minimumVersion": "0.1.0", "network": false, "devcontainer": { '"$source"', "remoteUser": "vscode" } }' > weka.json
+              echo '{ "minimumVersion": "0.1.0", "network": false, "podman": { "uid": 1000 }, "devcontainer": { '"$source"', "remoteUser": "vscode" } }' > weka.json
               printf '%s\n' "set -ex" "id" 'test "$(id -un)" = vscode' \
                 "git config core.hooksPath .githooks" \
                 "touch written ~/written" \

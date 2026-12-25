@@ -271,6 +271,25 @@
         }
       ]
     },
+    "podman": {
+      "description": "The dev container's user, for Podman on Windows, where weka makes that user the owner of the worktree's files. Set it when the user's ID isn't 1000.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "description": "The ID of the dev container's user in the image. Defaults to 1000.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "gid": {
+          "description": "The ID of that user's group. Defaults to the same as uid.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "additionalProperties": false
+    },
     "env": {
       "description": "Environment variables for the dev container, by their name in it. Only these are forwarded from the host.",
       "type": "object",

@@ -50,6 +50,7 @@ Weka looks for it in the current folder, then in each parent folder up to the re
 | `env`             | No       | object            | The [environment variables](#env) of the dev container                                                           |
 | `cli`             | No       | object            | Your own [commands](#cli) for the dev container                                                                  |
 | `network`         | No       | object or `false` | The hosts that the dev container can [connect to](#network)                                                      |
+| `podman`          | No       | object            | The ID of the [container's user](#podman), for Podman on Windows                                                 |
 | `updateCheck`     | No       | object            | How often Weka [checks the primary clone](#update-check) for updates                                             |
 | `harnesses`       | No       | object            | The [coding agents](#harnesses) that `weka <name>` runs                                                          |
 | `devcontainer`    | No       | object            | The [dev container](#devcontainer) of each worktree                                                              |
@@ -259,6 +260,27 @@ Set `claude` to change it: a key that you leave out keeps its default.
 | `defaults` | Whether to also allow the [default hosts](network.md#default-hosts). Defaults to `true` |
 
 `"network": false` turns the allowlist off.
+
+### podman
+
+With a rootless Podman machine on Windows, Weka makes the container's user the [owner of the worktree's files](commands.md#file-ownership).
+It assumes that the user's ID is 1000.
+If yours has another ID, set it here:
+
+```jsonc
+"podman": {
+  "uid": 1001,
+},
+```
+
+| Key   | Meaning                                                      |
+| ----- | ------------------------------------------------------------ |
+| `uid` | The ID of the user that `remoteUser` names. Defaults to 1000 |
+| `gid` | The ID of the user's group. Defaults to the same as `uid`    |
+
+To find the IDs, run `weka exec -- id`.
+
+Weka ignores `podman` on Linux and macOS, with Docker, and with a rootful Podman machine.
 
 ## Generated dev container config
 

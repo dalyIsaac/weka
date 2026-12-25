@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { VSCODE_AREAS, type Colour } from "./colour.mts";
-import { ownedFieldProblems } from "./config.mts";
+import { ownedFieldProblems, type Config } from "./config.mts";
 import { wekaVariables, type EnvEntries } from "./env.mts";
 import { GIT_SETTINGS } from "./git-settings.mts";
 import { CREDENTIAL_HELPER } from "./github.mts";
@@ -63,17 +63,25 @@ export interface GenerateInput {
   podman?: PodmanOptions | undefined;
 }
 
+/** The container's user, from the `podman` section. */
+type PodmanIds = NonNullable<Config["podman"]>;
+
 export interface PodmanOptions {
   /** The user namespace that lets a user other than root write to the mounted folders. */
   userns?: string | undefined;
 }
 
+/** The id that the first user in an image usually has. */
+const FIRST_USER = 1000;
+
 /**
  * Gives the Podman machine's user, who owns the files on the Windows drives, the
- * id that the first user in an image usually has. The dev container CLI only
- * matches the ids of the two users on Linux.
+ * id of the container's user. The dev container CLI only matches the ids of the
+ * two users on Linux.
  */
-const WINDOWS_USERNS = "keep-id:uid=1000,gid=1000";
+function windowsUserns({ uid = FIRST_USER, gid = uid }: PodmanIds): string {
+  return `keep-id:uid=${uid},gid=${gid}`;
+}
 
 /**
  * What the dev container needs with Podman, or undefined when that is nothing.
@@ -86,6 +94,7 @@ export function podmanOptions(
   /** The dev container's Compose service, or undefined without Compose. */
   service: { userns_mode?: string | undefined } | undefined,
   engine: { platform: NodeJS.Platform; isRootless: () => boolean },
+  ids: PodmanIds = {},
 ): PodmanOptions | undefined {
   const { platform, isRootless } = engine;
   const windows = platform === "win32";
@@ -101,7 +110,7 @@ export function podmanOptions(
         )
       : service.userns_mode !== undefined;
   if (!isRoot && !hasOwn && isRootless()) {
-    return { userns: windows ? WINDOWS_USERNS : "keep-id" };
+    return { userns: windows ? windowsUserns(ids) : "keep-id" };
   }
   return windows ? undefined : {};
 }

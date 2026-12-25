@@ -918,12 +918,13 @@ describe("Podman", () => {
 
   it("gives the container's user the files on a Windows drive, unless Podman runs as root", () => {
     const windows = process.platform === "win32";
-    const mapped = "keep-id:uid=1000,gid=1000";
+    const mapped = "keep-id:uid=1001,gid=1001";
     for (const config of [CONFIG, COMPOSE_CONFIG]) {
       const compose = config === COMPOSE_CONFIG;
       const fx = fixture({
         "weka.json": {
           ...config,
+          podman: { uid: 1001 },
           devcontainer: { ...config.devcontainer, remoteUser: "node" },
         },
         "compose.json": COMPOSE,

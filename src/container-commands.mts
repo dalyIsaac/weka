@@ -583,17 +583,18 @@ function buildImages(images: Images): string[] {
 
 /** What this machine's Podman needs, or undefined with another engine. `model` is only for Compose. */
 function podmanFor(
-  devcontainer: Readonly<Record<string, unknown>>,
+  { devcontainer = {}, podman }: Config,
   model: ComposeModel | undefined,
   cwd: string,
 ): PodmanOptions | undefined {
   if (!isPodman(cwd)) return undefined;
   const service =
     model && (model.services[String(devcontainer["service"])] ?? {});
-  return podmanOptions(devcontainer, service, {
+  const engine = {
     platform: process.platform,
     isRootless: () => isRootlessPodman(cwd),
-  });
+  };
+  return podmanOptions(devcontainer, service, engine, podman);
 }
 
 /** Throws when a Compose service publishes ports, which is weka's job. Returns the merged Compose files. */
@@ -1072,7 +1073,7 @@ export async function up(
   const container = containers.own[0];
   const model =
     userComposeFiles && refuseComposePorts(worktree, userComposeFiles, env);
-  const podman = podmanFor(devcontainer, model, worktree);
+  const podman = podmanFor(config, model, worktree);
 
   const ports = await mapPorts(
     key,

@@ -585,6 +585,17 @@ describe("generateDevcontainer properties", () => {
         const user = tc.draw(
           gs.sampledFrom([undefined, "root", "0", "node", "1000"]),
         );
+        const id = gs.integers({ minValue: 1, maxValue: 65535 });
+        const [uid, gid] = [tc.draw(id), tc.draw(id)];
+        const [podman, ids] = tc.draw(
+          gs.sampledFrom([
+            [undefined, "uid=1000,gid=1000"],
+            [{}, "uid=1000,gid=1000"],
+            [{ uid }, `uid=${uid},gid=${uid}`],
+            [{ gid }, `uid=1000,gid=${gid}`],
+            [{ uid, gid }, `uid=${uid},gid=${gid}`],
+          ] as const),
+        );
         const ownArgs = tc.draw(
           gs.sampledFrom([
             ["--userns=host"],
@@ -600,13 +611,14 @@ describe("generateDevcontainer properties", () => {
           },
           compose ? (own ? { userns_mode: "host" } : {}) : undefined,
           { platform, isRootless: () => rootless },
+          podman,
         );
         const maps = rootless && !own && ["node", "1000"].includes(user ?? "");
         // With Compose on Linux, there is always the SELinux option.
         const linux = compose ? {} : undefined;
         const expected = {
           linux: maps && compose ? { userns: "keep-id" } : linux,
-          win32: maps ? { userns: "keep-id:uid=1000,gid=1000" } : undefined,
+          win32: maps ? { userns: `keep-id:${ids}` } : undefined,
           darwin: undefined,
         }[platform];
         assert.deepEqual(result, expected);

@@ -280,7 +280,8 @@ If yours has another ID, set it here:
 
 To find the IDs, run `weka exec -- id`.
 
-Weka ignores `podman` on Linux and macOS, with Docker, and with a rootful Podman machine.
+Docker doesn't need this, because it doesn't give the container's users other IDs by default.
+Weka also ignores `podman` on Linux and macOS, and with a rootful Podman machine.
 
 ## Generated dev container config
 

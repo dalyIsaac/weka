@@ -416,7 +416,9 @@ A config that uses Compose also needs:
   compat_api_enforce_docker_hub = false
   ```
 
-On Linux, Weka turns off SELinux labels for the dev container's service in a Compose config, as the dev container CLI does for other containers.
+On distributions with SELinux, such as Fedora, a container can't read the folders that are mounted from your machine, because they don't have the label that SELinux expects.
+So on Linux, Weka turns off SELinux labels for the dev container's service in a Compose config, and the dev container CLI does the same for other configs.
+The alternative, `:z` on each mount, would change the labels of your own files.
 
 ### File ownership
 
@@ -446,7 +448,6 @@ On Windows, if the container's user has another ID, set it with [`podman`](weka-
 
 - Podman 5.5 and later fetch a newer base image whenever they build a Dockerfile, not only with `weka up --rebuild`. The next `weka up` can then ask to recreate the container.
 - With Podman 4.9, recreating the dev container of a Compose config recreates the other services' containers too. Their volumes are kept.
-- On Windows, after you update from Weka 0.6.0 or earlier, the container's user may not own the files in its existing named volumes. Run `sudo chown -R` on the volume's folder in the container, or remove the volume.
 - Losing the build cache can count as a changed image, so that `weka up` asks to recreate the container.
 - Podman doesn't assume Docker Hub for an image name without a registry, such as `myteam/base`. Write `docker.io/myteam/base`, or add `docker.io` to `unqualified-search-registries` in `registries.conf`. Many popular images work without this.
 

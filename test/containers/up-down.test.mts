@@ -749,7 +749,7 @@ describe(
         assert.match((await fx.ok("up")).stdout, /^Created/);
         const first = fx.container();
         // Podman 5.5 and later fetch it in any build (see docs/commands.md).
-        if (!isPodman("5.")) {
+        if (!isPodman() || isPodman("4.")) {
           assert.equal(marker(first), "old");
           assert.match((await fx.ok("up")).stdout, /already running/);
           assert.equal(fx.container(), first);

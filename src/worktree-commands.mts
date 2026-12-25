@@ -594,18 +594,20 @@ async function removeOne(
     return { status: "failed", error: docker.error };
   }
   const gone = resourceLines(docker.removed, "  ", true);
-  // Its name comes from the worktree's real path, so before that is gone.
-  const cliTemp = cliTempFolder(entry.path);
+  // Before the worktree, because the folder's name comes from its real path, and
+  // git can forget a worktree that it couldn't delete, which ends in "kept". A
+  // container that is left behind may still need its Compose files.
+  const cleaned =
+    docker.warning +
+    (docker.removed === undefined
+      ? ""
+      : removeCliTemp(cliTempFolder(entry.path)));
   const removed = removeEntry(repo.primary, entry, options);
   const error = removed.error ?? "unknown error";
   if (!removed.worktreeRemoved) {
-    return { status: "kept", error, gone, warning: docker.warning };
+    return { status: "kept", error, gone, warning: cleaned };
   }
-  const warning =
-    docker.warning +
-    (await release(repoPath, entry, latest.names)) +
-    // A container that is left behind may still need its Compose files.
-    (docker.removed === undefined ? "" : removeCliTemp(cliTemp));
+  const warning = cleaned + (await release(repoPath, entry, latest.names));
   return removed.ok
     ? { status: "removed", gone, warning }
     : { status: "partly", error, warning };

@@ -1,7 +1,7 @@
 /** What `weka new`, `ls`, `rm` and `prune` do with dev containers. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -390,6 +390,24 @@ describe("weka rm with a dev container", () => {
     run(["rm", "b", "--yes", "--force"], DOWN);
     assert.equal(folders().length, 2, "b's container is left behind");
     run(["prune", "--all", "--yes"]);
+    assert.equal(folders().length, 1);
+
+    if (process.platform === "win32") return;
+    // As when git can't delete a file, after which it may forget the worktree.
+    run(["new", "d"]);
+    assert.equal(folders().length, 2);
+    const real = execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    const stub = join(fx.fake.binDir, "git");
+    writeText(
+      stub,
+      `#!/bin/sh\ncase "$*" in *"worktree remove"*) echo stub >&2; exit 1;; esac\nexec "${real}" "$@"\n`,
+    );
+    chmodSync(stub, 0o755);
+    const kept = fx.weka(["rm", "d", "--yes"], { fake: env });
+    assert.equal(kept.status, 1);
+    assert.match(kept.stderr, /weka rm: stub/);
     assert.equal(folders().length, 1);
   });
 

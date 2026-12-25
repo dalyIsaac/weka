@@ -149,7 +149,7 @@ It keeps what other worktrees may share:
 - pulled and base images, and those with their own `image` name in the Compose file
 - all volumes of a dev container that doesn't use Compose
 
-It also removes the temporary folder that the dev container CLI used for the worktree, called `weka-devcontainer-…`, unless something in Docker is left behind.
+It also removes the temporary folder that the dev container CLI used for the worktree, called `weka-devcontainer-…`, unless its dev container may be left behind.
 
 `weka rm` also refuses when Docker has a container or volumes with the worktree's name, but Weka has no record of creating them.
 If they belong to the worktree, run `weka up` to record them, then run `weka rm` again.

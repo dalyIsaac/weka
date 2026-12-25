@@ -92,7 +92,7 @@ The tests run on Linux, macOS and Windows, on both Node 22.18.0 and the current 
 
 The npm scripts run `node --test` through `scripts/run-tests.mts`, which gives each run one temporary folder, `weka-run-…`, and removes it afterwards.
 A run that is killed leaves its folder for the next run to remove.
-If you run `node --test` yourself, folders of tests that you stop stay in your temporary folder.
+If you run `node --test` yourself, folders of the dev container CLI, and of tests that you stop, stay in your temporary folder.
 
 ### `wk`
 

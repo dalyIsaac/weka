@@ -401,7 +401,7 @@ To undo it, remove the block, or fish's file.
 
 Weka works with Podman 4.9 and 5 on Linux.
 CI runs the dev container tests with rootless Podman 4.9.3 and 5.7.0.
-CI also tries `weka up` with Podman 6.2.0 on Windows, but that job can fail without failing CI.
+CI also creates dev containers with Podman 6.2.0 on Windows, with a rootless and a rootful machine, and writes to the worktree, a volume and the git config in them.
 Podman on macOS isn't tested.
 
 Weka runs `podman` when `docker` isn't on `PATH`.
@@ -422,10 +422,16 @@ For the dev container's service in a Compose config, Weka turns off SELinux labe
 Without root, it also sets `userns_mode: keep-id`, so that the container's user can write to the worktree.
 It does so only when `remoteUser` or `containerUser` in `weka.json` names a user other than root, and the service has no `userns_mode` of its own.
 
+On Windows, Weka sets `keep-id:uid=1000,gid=1000` when the Podman machine is rootless, with or without Compose.
+The container's user then owns the files on the Windows drive, which git needs to write to the repository's config.
+Weka does so only when `remoteUser` or `containerUser` in `weka.json` names a user other than root.
+If that user's ID isn't 1000, set your own `userns_mode` for the service, or `--userns` in `runArgs`, such as `keep-id:uid=1001,gid=1001`.
+
 Known limits:
 
 - Podman 5.5 and later fetch a newer base image whenever they build a Dockerfile, not only with `weka up --rebuild`. The next `weka up` can then ask to recreate the container.
 - With Podman 4.9, recreating the dev container of a Compose config recreates the other services' containers too. Their volumes are kept.
+- On Windows, a named volume that an older Weka's container wrote to can have files that the container's user no longer owns. Run `sudo chown -R` on it in the container, or remove the volume.
 - Losing the build cache can count as a changed image, so that `weka up` asks to recreate the container.
 - Podman doesn't assume Docker Hub for an image name without a registry, such as `myteam/base`. Write `docker.io/myteam/base`, or add `docker.io` to `unqualified-search-registries` in `registries.conf`. Many popular images work without this.
 

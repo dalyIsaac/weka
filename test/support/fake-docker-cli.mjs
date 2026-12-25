@@ -30,6 +30,7 @@
 //                          localhost/ before the names of built images. It
 //                          also has no containerd image store, and `--version`
 //                          names Podman.
+//   WEKA_FAKE_ROOTFUL      "1" makes `docker info` say that Podman runs as root.
 //   WEKA_FAKE_EXEC         What the command given to `docker exec` or `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
 //                          are optional. `"stdin": true` copies stdin to stdout
@@ -843,6 +844,8 @@ function info(format) {
         ? '[["Backing Filesystem","extfs"]]'
         : '[["driver-type","io.containerd.snapshotter.v1"]]',
     );
+  } else if (format?.includes("Rootless")) {
+    console.log(String(process.env.WEKA_FAKE_ROOTFUL !== "1"));
   } else if (format !== undefined) console.log("linux 0.0.0-fake");
   return 0;
 }

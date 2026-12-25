@@ -17,6 +17,7 @@ import {
   containerName,
   containerPath,
   generateDevcontainer,
+  podmanOptions,
   renderDevcontainer,
   type GenerateInput,
   type PortMapping,
@@ -539,23 +540,78 @@ describe("generateDevcontainer properties", () => {
     );
   });
 
-  it("adds only the user namespace and SELinux option for Podman, and only to a Compose service", () => {
+  it("adds only the user namespace for Podman, and the SELinux option to a Compose service", () => {
     hegel.test(
       (tc) => {
         const input = drawInput(tc);
-        const keepId = tc.draw(gs.booleans());
+        const userns = tc.draw(
+          gs.sampledFrom([undefined, "keep-id", "keep-id:uid=1000,gid=1000"]),
+        );
         const without = generateDevcontainer(input);
-        const given = generateDevcontainer({ ...input, podman: { keepId } });
+        const given = generateDevcontainer({ ...input, podman: { userns } });
         const added =
           '    security_opt:\n      - "label=disable"\n' +
-          (keepId ? '    userns_mode: "keep-id"\n' : "");
-        assert.deepEqual(given, {
-          ...without,
-          composeOverride:
-            without.composeOverride && without.composeOverride + added,
-        });
+          (userns === undefined ? "" : `    userns_mode: "${userns}"\n`);
+        const { runArgs, ...rest } = given.devcontainer;
+        const { runArgs: before, ...restBefore } = without.devcontainer;
+        assert.deepEqual(rest, restBefore);
+        assert.deepEqual(given.gitFiles, without.gitFiles);
+        if (without.composeOverride !== undefined) {
+          assert.equal(given.composeOverride, without.composeOverride + added);
+          assert.deepEqual(runArgs, before);
+          return;
+        }
+        assert.equal(given.composeOverride, undefined);
+        assert.ok(Array.isArray(runArgs) && Array.isArray(before));
+        const args = userns === undefined ? [] : [`--userns=${userns}`];
+        // Before weka's own --name, which comes last with the labels.
+        const at = before.lastIndexOf("--name");
+        assert.deepEqual(runArgs, before.toSpliced(at, 0, ...args));
       },
       { testCases: 200 },
+    );
+  });
+
+  it("maps Podman's user exactly when that lets a user other than root write to the mounts", () => {
+    hegel.test(
+      (tc) => {
+        const platform = tc.draw(
+          gs.sampledFrom(["linux", "win32", "darwin"] as const),
+        );
+        const compose = tc.draw(gs.booleans());
+        const rootless = tc.draw(gs.booleans());
+        const own = tc.draw(gs.booleans());
+        const key = tc.draw(gs.sampledFrom(["remoteUser", "containerUser"]));
+        const user = tc.draw(
+          gs.sampledFrom([undefined, "root", "0", "node", "1000"]),
+        );
+        const ownArgs = tc.draw(
+          gs.sampledFrom([
+            ["--userns=host"],
+            ["--userns", "host"],
+            ["--uidmap=0:0:1"],
+            ["--gidmap", "0:0:1"],
+          ]),
+        );
+        const result = podmanOptions(
+          {
+            ...(user === undefined ? {} : { [key]: user }),
+            runArgs: ["--init", ...(own && !compose ? ownArgs : [])],
+          },
+          compose ? (own ? { userns_mode: "host" } : {}) : undefined,
+          { platform, isRootless: () => rootless },
+        );
+        const maps = rootless && !own && ["node", "1000"].includes(user ?? "");
+        // With Compose on Linux, there is always the SELinux option.
+        const linux = compose ? {} : undefined;
+        const expected = {
+          linux: maps && compose ? { userns: "keep-id" } : linux,
+          win32: maps ? { userns: "keep-id:uid=1000,gid=1000" } : undefined,
+          darwin: undefined,
+        }[platform];
+        assert.deepEqual(result, expected);
+      },
+      { testCases: 500 },
     );
   });
 

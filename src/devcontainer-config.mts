@@ -59,13 +59,51 @@ export interface GenerateInput {
   env?: EnvEntries;
   /** Whether to take away the right to send raw packets, which get around the network rules. */
   limitNetwork?: boolean;
-  /** Set when the engine is Podman on Linux. Only for Compose: the dev container CLI handles the rest itself. */
+  /** What the container needs with Podman (see podmanOptions). */
   podman?: PodmanOptions | undefined;
 }
 
 export interface PodmanOptions {
-  /** Whether the host's user has the same id in the container, so that a user other than root can write to the workspace. */
-  keepId: boolean;
+  /** The user namespace that lets a user other than root write to the mounted folders. */
+  userns?: string | undefined;
+}
+
+/**
+ * Gives the Podman machine's user, who owns the files on the Windows drives, the
+ * id that the first user in an image usually has. The dev container CLI only
+ * matches the ids of the two users on Linux.
+ */
+const WINDOWS_USERNS = "keep-id:uid=1000,gid=1000";
+
+/**
+ * What the dev container needs with Podman, or undefined when that is nothing.
+ * The user's own user namespace wins. Podman has keep-id only without root, and
+ * it would lock a root user out of the workspace. On Linux, the dev container
+ * CLI does the same for a container without Compose.
+ */
+export function podmanOptions(
+  devcontainer: Readonly<Record<string, unknown>>,
+  /** The dev container's Compose service, or undefined without Compose. */
+  service: { userns_mode?: string | undefined } | undefined,
+  engine: { platform: NodeJS.Platform; isRootless: () => boolean },
+): PodmanOptions | undefined {
+  const { platform, isRootless } = engine;
+  const windows = platform === "win32";
+  if (!windows && (platform !== "linux" || service === undefined)) {
+    return undefined;
+  }
+  const user = devcontainer["remoteUser"] ?? devcontainer["containerUser"];
+  const isRoot = user === undefined || user === "root" || user === "0";
+  const hasOwn =
+    service === undefined
+      ? asArray(devcontainer["runArgs"]).some((arg) =>
+          /^--(userns|[ug]idmap)(=|$)/.test(String(arg)),
+        )
+      : service.userns_mode !== undefined;
+  if (!isRoot && !hasOwn && isRootless()) {
+    return { userns: windows ? WINDOWS_USERNS : "keep-id" };
+  }
+  return windows ? undefined : {};
 }
 
 export interface Generated {
@@ -298,15 +336,21 @@ function capArgs(limitNetwork = false): string[] {
   return limitNetwork ? ["--cap-drop=NET_RAW"] : [];
 }
 
-/** What a Compose service needs with Podman, as the dev container CLI gives other containers. */
+/** What a Compose service needs with Podman, as the dev container CLI gives other containers on Linux. */
 function podmanLines(podman: PodmanOptions | undefined): string[] {
   if (podman === undefined) return [];
   return [
     // SELinux would refuse access to the mounted folders.
     "    security_opt:",
     `      - ${yamlString("label=disable")}`,
-    ...(podman.keepId ? [`    userns_mode: ${yamlString("keep-id")}`] : []),
+    ...(podman.userns === undefined
+      ? []
+      : [`    userns_mode: ${yamlString(podman.userns)}`]),
   ];
+}
+
+function podmanArgs(podman: PodmanOptions | undefined): string[] {
+  return podman?.userns === undefined ? [] : [`--userns=${podman.userns}`];
 }
 
 /** The Compose file that adds what weka needs to the user's `service`. */
@@ -468,6 +512,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     result["runArgs"] = [
       ...asArray(user["runArgs"]),
       ...capArgs(input.limitNetwork),
+      ...podmanArgs(input.podman),
       "--name",
       name,
       ...Object.entries(labels).flatMap(([key, value]) => [

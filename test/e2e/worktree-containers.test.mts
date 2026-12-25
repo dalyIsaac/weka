@@ -915,6 +915,39 @@ describe("Podman", () => {
     assert.deepEqual(fx.volumes(), ["shared-data"]);
     assert.deepEqual(images(fx), ["base:1", "db:1"]);
   });
+
+  it("gives the container's user the files on a Windows drive, unless Podman runs as root", () => {
+    const windows = process.platform === "win32";
+    const mapped = "keep-id:uid=1000,gid=1000";
+    for (const config of [CONFIG, COMPOSE_CONFIG]) {
+      const compose = config === COMPOSE_CONFIG;
+      const fx = fixture({
+        "weka.json": {
+          ...config,
+          devcontainer: { ...config.devcontainer, remoteUser: "node" },
+        },
+        "compose.json": COMPOSE,
+      });
+      for (const rootful of ["0", "1"]) {
+        const slug = `rootful-${rootful}`;
+        const result = fx.weka(["new", slug], {
+          fake: { WEKA_FAKE_PODMAN: "1", WEKA_FAKE_ROOTFUL: rootful },
+        });
+        assert.equal(result.status, 0, result.stderr);
+        const file = compose
+          ? "weka.compose.override.yml"
+          : "devcontainer.json";
+        const text = readText(join(fx.path(slug), ".devcontainer", file));
+        assert.equal(
+          text.includes(
+            compose ? `userns_mode: "${mapped}"` : `"--userns=${mapped}"`,
+          ),
+          windows && rootful === "0",
+          text,
+        );
+      }
+    }
+  });
 });
 
 /** Runs a command with `answers`, by what a question ends with. The first question gets yes, and others their fallback. */

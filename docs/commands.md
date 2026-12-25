@@ -416,20 +416,44 @@ A config that uses Compose also needs:
   compat_api_enforce_docker_hub = false
   ```
 
-For the dev container's service in a Compose config, Weka turns off SELinux labels, as the dev container CLI does for other containers.
-Without root, it also sets `userns_mode: keep-id`, so that the container's user can write to the worktree.
-It does so only when `remoteUser` or `containerUser` in `weka.json` names a user other than root, and the service has no `userns_mode` of its own.
+On Linux, Weka turns off SELinux labels for the dev container's service in a Compose config, as the dev container CLI does for other containers.
 
-On Windows, Weka sets `keep-id:uid=1000,gid=1000` when the Podman machine is rootless, with or without Compose.
-The container's user then owns the files on the Windows drive, which git needs to write to the repository's config.
-Weka does so only when `remoteUser` or `containerUser` in `weka.json` names a user other than root.
-If that user's ID isn't 1000, set your own `userns_mode` for the service, or `--userns` in `runArgs`, such as `keep-id:uid=1001,gid=1001`.
+### File ownership
 
-Known limits:
+Without root, Podman gives the container's users other IDs than yours.
+A user other than root in the container then doesn't own the worktree's files, and git can't write to the repository's config.
+To fix that, a `keep-id` user namespace gives the owner of the files the same ID as the container's user:
+
+| Your machine | Config                   | User namespace              | Set by                |
+| ------------ | ------------------------ | --------------------------- | --------------------- |
+| Linux        | Compose                  | `keep-id`                   | Weka                  |
+| Linux        | An image or a Dockerfile | `keep-id`                   | The dev container CLI |
+| Windows      | Any                      | `keep-id:uid=1000,gid=1000` | Weka                  |
+
+On Linux, you own the files, and the dev container CLI changes the ID of the container's user to yours.
+On Windows, the user of the Podman machine owns them, and the CLI doesn't change any IDs.
+So Weka assumes that the container's user has the ID 1000, as the first user in most images does.
+
+Weka sets a user namespace only when all of these are true:
+
+- Podman runs without root. On Windows, that means a rootless Podman machine, which is the default.
+- `remoteUser` or `containerUser` in `weka.json` names a user other than root.
+- You haven't set one yourself, with `userns_mode` for the Compose service, or with `--userns`, `--uidmap` or `--gidmap` in `runArgs`.
+
+On Windows, if the container's user has another ID, set the user namespace yourself.
+For the ID 1001, use `userns_mode: "keep-id:uid=1001,gid=1001"` for a Compose service, or this in `weka.json`:
+
+```json
+"runArgs": ["--userns=keep-id:uid=1001,gid=1001"]
+```
+
+To find the ID, run `weka exec -- id`.
+
+### Known limits
 
 - Podman 5.5 and later fetch a newer base image whenever they build a Dockerfile, not only with `weka up --rebuild`. The next `weka up` can then ask to recreate the container.
 - With Podman 4.9, recreating the dev container of a Compose config recreates the other services' containers too. Their volumes are kept.
-- On Windows, a named volume that an older Weka's container wrote to can have files that the container's user no longer owns. Run `sudo chown -R` on it in the container, or remove the volume.
+- On Windows, after you update from Weka 0.6.0 or earlier, the container's user may not own the files in its existing named volumes. Run `sudo chown -R` on the volume's folder in the container, or remove the volume.
 - Losing the build cache can count as a changed image, so that `weka up` asks to recreate the container.
 - Podman doesn't assume Docker Hub for an image name without a registry, such as `myteam/base`. Write `docker.io/myteam/base`, or add `docker.io` to `unqualified-search-registries` in `registries.conf`. Many popular images work without this.
 

@@ -30,7 +30,11 @@ import {
 import { drawCommandArgument } from "./support/generators.mts";
 import { screenAfter } from "./support/screen.mts";
 import { withTempDir, withTempDirAsync } from "./support/temp.mts";
-import { NO_TERMINAL, inTerminal } from "./support/terminal.mts";
+import {
+  NO_TERMINAL,
+  inTerminal,
+  typeInTerminal,
+} from "./support/terminal.mts";
 
 const has = (command: string): boolean =>
   spawnSync("sh", ["-c", `command -v ${command}`]).status === 0;
@@ -151,22 +155,32 @@ const count = (text: string, part: string): number =>
   text.split(part).length - 1;
 
 /** What the shell that `weka shell`'s own script starts prints as `lines` are typed. */
+function wekaShellCommand(shell: string, root: string): string {
+  assert.equal(setUp(root), "");
+  const script = join(root, "script");
+  writeFileSync(script, `${SHOW_TITLE}\nexec ${shell} -i`);
+  const args = titleArguments(ODD, worktreeColour(ODD));
+  return `seq 101 105; sh script ${quoted(args)}`;
+}
+
+/** What the shell that `weka shell`'s own script starts prints as `lines` are typed. */
 function typedIntoWekaShell(
   shell: string,
   root: string,
   lines: readonly string[],
 ) {
-  assert.equal(setUp(root), "");
-  const script = join(root, "script");
-  writeFileSync(script, `${SHOW_TITLE}\nexec ${shell} -i`);
-  const args = titleArguments(ODD, worktreeColour(ODD));
-  const command = `seq 101 105; sh script ${quoted(args)}`;
-  return typedInto(root, command, lines);
+  return typedInto(root, wekaShellCommand(shell, root), lines);
 }
 
 /** What is on the screen after that. */
 const wekaShell = (shell: string, root: string, lines: readonly string[]) =>
   screenAfter(typedIntoWekaShell(shell, root, lines), ROWS, COLS);
+
+const ESC = "\u001B";
+/** less scrolling back four lines, and then its prompt. */
+const SCROLLED_BACK_4 = new RegExp(`(?:${ESC}M[^]*?){4}:`);
+/** The end of drawing the title. */
+const DRAWN = new RegExp(`${ESC}\\[\\?7h${ESC}8`);
 
 describe("titleArguments", () => {
   it("has no control characters, and changes nothing else", () =>
@@ -421,10 +435,23 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
           },
           () =>
             withTempDirAsync(async (dir) => {
-              const { screen } = await wekaShell(shell, makeRoot(dir), [
-                "seq 30 | less -X +G",
-                "kkkkq",
-              ]);
+              const root = makeRoot(dir);
+              const output = await typeInTerminal(
+                `stty rows ${ROWS} cols ${COLS}; ${wekaShellCommand(shell, root)}`,
+                {
+                  cwd: root,
+                  env: env(join(root, "home"), { SHELL: "/bin/sh" }),
+                },
+                [
+                  [/(?:)/, "seq 30 | less -X +G\r"],
+                  [/\(END\)/, "kkkk"],
+                  // less's prompt after the last of them.
+                  [SCROLLED_BACK_4, "q"],
+                  // The name, drawn for the shell's next prompt.
+                  [DRAWN, "exit\r"],
+                ],
+              );
+              const { screen } = await screenAfter(output, ROWS, COLS);
               const text = screen.join(" ");
               assert.match(text, / 22 23 24 25 26 /, text);
               assert.ok(!screen.includes("30"), text);

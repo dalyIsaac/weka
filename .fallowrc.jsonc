@@ -17,6 +17,8 @@
   ],
   // script comes with Linux. test/support/terminal.mts runs it.
   "ignoreBinaries": ["tmux", "script"],
+  // It is installed as test-pty, but its types still declare it under this name.
+  "ignoreDependencies": ["node-pty"],
   // Checks what the package's entry points export too. Mark what other people's
   // CLIs can use with @public on its export there.
   "includeEntryExports": true,

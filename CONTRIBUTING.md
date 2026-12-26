@@ -16,6 +16,7 @@ npm install
 ```
 
 On Linux, `npm install` compiles [node-pty](https://github.com/microsoft/node-pty), which the prompt tests use.
+It is installed as `test-pty`, so that the dev container CLI in a checkout doesn't use it, just as in an installed Weka.
 That needs Python, `make` and a C++ compiler.
 
 ### Run your local Weka

@@ -22,6 +22,7 @@ import {
   writeText,
 } from "../e2e/helpers.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
+import { screenAfter } from "../support/screen.mts";
 import { inTerminal } from "../support/terminal.mts";
 import { createRepoTemplate } from "../support/repo-template.mts";
 
@@ -192,7 +193,7 @@ describe(
       }
     });
 
-    it("shell runs the user's login shell", () => {
+    it("shell runs the user's login shell", async () => {
       const id = docker("ps", "-q", "--filter", `label=${repoLabel}`);
       const setShell = (path: string): string =>
         docker("exec", "-u", "root", id, "usermod", "-s", path, "vscode");
@@ -207,18 +208,18 @@ describe(
       );
       assert.match(colours.stdout, /xterm-256color truecolor/);
 
-      // In a terminal, the title is first.
+      // In a terminal, the title stays in the top row.
       const terminal = inTerminal(`"${process.execPath}" "${DIST_CLI}" shell`, {
         cwd: worktree,
         env: environment(),
         input: "exit\n",
       });
       assert.equal(terminal.status, 0, terminal.stdout);
-      assert.equal(
-        terminal.stdout.split(` ${slug}\x1b[K\x1b[0m`).length,
-        2,
-        JSON.stringify(terminal.stdout),
-      );
+      // script gives its terminal this size when it has none to copy.
+      const { screen } = await screenAfter(terminal.stdout, 24, 80);
+      assert.equal(screen[0], ` ${slug}`, screen.join("\n"));
+      const bars = screen.filter((line) => line === ` ${slug}`);
+      assert.equal(bars.length, 1, screen.join("\n"));
 
       setShell("/bin/zsh");
       const zsh = weka(["shell"], 'echo "zsh $ZSH_VERSION"\n');

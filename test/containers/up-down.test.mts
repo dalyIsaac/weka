@@ -477,7 +477,7 @@ describe(
         for (const shell of ["bash", "zsh"]) {
           const shown = fx.inside(
             id,
-            `TERM_PROGRAM=vscode TERM=xterm script -qec '${shell} -ic "echo rc=\\$MINE"' /dev/null`,
+            `TERM_PROGRAM=vscode TERM=xterm script -qec 'stty rows 24 cols 80; ${shell} -ic "echo rc=\\$MINE"' /dev/null`,
           );
           assert.equal(shown.split(title).length, 2, shell);
           assert.ok(shown.includes(`rc=${mine}`), shown);

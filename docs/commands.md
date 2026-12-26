@@ -349,6 +349,9 @@ If the container is already running, `weka code` doesn't apply changes to `weka.
 Run [`weka up`](#weka-up-branch-or-name) first to apply them.
 See [colours and title](#colours-and-title) for the colour of the window.
 
+Closing the window leaves the container running, until you run [`weka down`](#weka-down-branch-or-name).
+To have VS Code stop it instead, set [`shutdownAction`](https://containers.dev/implementors/json_reference/) in the `devcontainer` section to `stopContainer`, or `stopCompose` for a Compose config.
+
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
 ## `weka claude [<branch or name>] [-- <args>]`

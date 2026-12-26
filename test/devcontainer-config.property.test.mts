@@ -870,6 +870,22 @@ describe("generateDevcontainer", () => {
     ports: { web: { container: 3000, host: 20001 } },
   };
 
+  it("keeps the container running when VS Code closes, unless the section says otherwise", () => {
+    const compose = { dockerComposeFile: "compose.yml", service: "dev" };
+    const actions = [
+      {},
+      compose,
+      { shutdownAction: "stopContainer" },
+      { ...compose, shutdownAction: "stopCompose" },
+    ].map(
+      (devcontainer) =>
+        generateDevcontainer({ ...base, devcontainer }).devcontainer[
+          "shutdownAction"
+        ],
+    );
+    assert.deepEqual(actions, ["none", "none", "stopContainer", "stopCompose"]);
+  });
+
   it("publishes ports and labels through a Compose override for Compose configs", () => {
     const { devcontainer, composeOverride } = generateDevcontainer(base);
     assert.deepEqual(devcontainer["dockerComposeFile"], [

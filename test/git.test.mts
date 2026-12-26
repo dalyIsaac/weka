@@ -189,7 +189,7 @@ describe("branchState", () => {
         unpushed: false,
         unmerged: false,
         mergedIntoDefault: true,
-        goneUpstream: false,
+        goneUpstream: true,
         tipIsDefaultTip: true,
       });
     }));
@@ -214,7 +214,7 @@ describe("branchState", () => {
         unpushed: true,
         unmerged: true,
         mergedIntoDefault: false,
-        goneUpstream: false,
+        goneUpstream: true,
         tipIsDefaultTip: false,
       });
     }));
@@ -241,6 +241,24 @@ describe("branchState", () => {
       assert.equal(fetchPrune(clone).ok, true);
 
       assert.equal(branchState(clone, path, "gone").goneUpstream, true);
+    }));
+
+  it("sets origin's branch as the upstream of a new branch, to push and pull", () =>
+    withTempDir((base) => {
+      const { clone } = cloneWithOrigin(base);
+      const path = newWorktree(base, clone, "claude/new.one");
+      commitFile(path, "new.txt");
+      assert.equal(
+        branchState(clone, path, "claude/new.one").goneUpstream,
+        true,
+      );
+
+      // Without -u, which a dev container on Windows can't record.
+      run(path, ["push", "-q"]);
+      run(path, ["pull", "-q"]);
+      const state = branchState(clone, path, "claude/new.one");
+      assert.equal(state.goneUpstream, false);
+      assert.equal(state.unpushed, false);
     }));
 
   it("measures against the base it is given, not origin/HEAD", () =>

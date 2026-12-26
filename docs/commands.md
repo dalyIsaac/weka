@@ -3,9 +3,11 @@
 Run `weka --help` to list the commands, or `weka <command> --help` for one command's arguments and options.
 
 `<branch or name>` is a worktree's branch or folder name.
-`up`, `down`, `shell`, `exec`, `code`, `env` and the harnesses default to the current worktree.
-`cd` and `path` default to the primary clone.
-Otherwise, Weka [asks for it](#prompts) when you leave it out.
+When you leave it out, the command uses:
+
+- **The current worktree:** `up`, `down`, `shell`, `exec`, `code`, `env` and the harnesses
+- **The primary clone:** `cd` and `path`
+- **Whatever you [answer](#prompts):** `new` and `rm`
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.
 
@@ -120,7 +122,9 @@ Without the function, `weka cd` fails and says how to load it.
 
 `weka path` prints the worktree's folder and nothing else.
 Without a name, it prints the primary clone's.
-It needs no shell function:
+
+It finds the same folder as [`weka cd`](#weka-cd-branch-or-name), but only prints it, so it needs no shell function.
+Use it in scripts, or to pass a folder to another program:
 
 ```sh
 cd "$(weka path try-a)"

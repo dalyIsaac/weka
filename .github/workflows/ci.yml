@@ -1,13 +1,13 @@
 name: CI
 
-# Changes to only Claude Code's rules and settings can't affect these jobs. The
-# Lint workflow checks their format.
+# Changes to only Markdown, or to Claude Code's rules and settings, can't affect
+# these jobs. The Lint workflow checks the format of all but the Markdown.
 on:
   pull_request:
-    paths-ignore: [".claude/**"]
+    paths-ignore: [".claude/**", "**/*.md"]
   push:
     branches: [main]
-    paths-ignore: [".claude/**"]
+    paths-ignore: [".claude/**", "**/*.md"]
 
 # A new push to a pull request cancels its older run. Each run on main has a
 # group of its own, so it always finishes.

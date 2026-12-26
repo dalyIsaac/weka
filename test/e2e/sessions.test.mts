@@ -411,6 +411,24 @@ describe("weka exec and shell", () => {
 const uriOf = (worktree: string): string =>
   `vscode-remote://dev-container+${Buffer.from(worktree).toString("hex")}/workspaces/feat-one`;
 
+/** The fixture's environment, with only `bin` and git on PATH. */
+function envWithOnly(
+  fx: ReturnType<typeof fixture>,
+  bin: string,
+): NodeJS.ProcessEnv {
+  const found = spawnSync(WINDOWS ? "where.exe" : "which", ["git"], {
+    encoding: "utf8",
+  }).stdout.split(/\r?\n/)[0]!;
+  if (!WINDOWS && !existsSync(join(bin, "git"))) {
+    symlinkSync(found, join(bin, "git"));
+  }
+  const path = WINDOWS ? `${bin}${delimiter}${dirname(found)}` : bin;
+  const others = Object.entries(fx.environment()).filter(
+    ([key]) => key.toUpperCase() !== "PATH",
+  );
+  return { ...Object.fromEntries(others), PATH: path };
+}
+
 describe("weka code", () => {
   it("opens a running container without starting it again", () => {
     const fx = fixture();
@@ -476,6 +494,30 @@ describe("weka code", () => {
     refused({ WEKA_FAKE_DOCKER_DOWN: "1" }, /container engine isn't running/);
   });
 
+  it("names the VS Code setting for Podman when docker isn't on PATH", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const bin = tempDir();
+    for (const [from, to] of [
+      ["docker", "podman"],
+      ["code", "code"],
+    ] as const) {
+      const suffix = WINDOWS ? ".cmd" : "";
+      copyFileSync(
+        join(fx.fake.binDir, `${from}${suffix}`),
+        join(bin, `${to}${suffix}`),
+      );
+      if (!WINDOWS) chmodSync(join(bin, to), 0o755);
+    }
+    const result = fx.weka(["code"], { env: envWithOnly(fx, bin) });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "Opened feat/one in VS Code.\n");
+    assert.match(
+      result.stderr,
+      /^warning: 'docker' isn't on PATH.*"dev\.containers\.dockerPath": ".*podman(\.cmd)?"$/im,
+    );
+  });
+
   it("explains a missing code command, a failing one and a missing config", () => {
     const fx = fixture();
     // A PATH with git and the fake Docker tools, and nothing else.
@@ -485,16 +527,8 @@ describe("weka code", () => {
       copyFileSync(join(fx.fake.binDir, name), join(bin, name));
       if (!WINDOWS) chmodSync(join(bin, name), 0o755);
     }
-    const found = spawnSync(WINDOWS ? "where.exe" : "which", ["git"], {
-      encoding: "utf8",
-    }).stdout.split(/\r?\n/)[0]!;
-    if (!WINDOWS) symlinkSync(found, join(bin, "git"));
-    const path = WINDOWS ? `${bin}${delimiter}${dirname(found)}` : bin;
-    const others = Object.entries(fx.environment()).filter(
-      ([key]) => key.toUpperCase() !== "PATH",
-    );
     const missing = fx.weka(["code"], {
-      env: { ...Object.fromEntries(others), PATH: path },
+      env: envWithOnly(fx, bin),
     });
     assert.equal(missing.status, 1);
     assert.match(

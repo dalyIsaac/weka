@@ -19,7 +19,7 @@ import { projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
 import { declaredVariables, terminalEnv } from "./env.mts";
-import { exec } from "./exec.mts";
+import { exec, podmanAsDocker } from "./exec.mts";
 import {
   TOKEN_HINT,
   hasSavedLogin,
@@ -307,6 +307,18 @@ export async function runHarness(
   }
 }
 
+/**
+ * What to tell someone whose `docker` is Podman. The Dev Containers extension
+ * runs `docker` unless a VS Code setting names something else, and that setting
+ * is the user's own, so weka doesn't write it.
+ */
+function podmanHint(): string {
+  const podman = podmanAsDocker();
+  return podman === undefined
+    ? ""
+    : `warning: 'docker' isn't on PATH, and VS Code's Dev Containers extension runs it by default. If VS Code can't open the container, add this to your VS Code user settings: "dev.containers.dockerPath": ${JSON.stringify(podman)}\n`;
+}
+
 export async function codeWorktree(
   parsed: Parsed,
   context: Context,
@@ -351,7 +363,7 @@ export async function codeWorktree(
     return {
       exitCode: 0,
       stdout: `${started ?? ""}Opened ${entry.label} in VS Code.\n`,
-      stderr: warnings,
+      stderr: `${warnings}${podmanHint()}`,
     };
   } catch (error) {
     return failure("code", error, warnings);

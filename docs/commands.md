@@ -336,6 +336,10 @@ See [colours and title](#colours-and-title) for the colour of the window.
 
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
+The extension runs `docker`, even when Weka runs [Podman](#podman) in its place.
+Without `docker` on `PATH`, set `dev.containers.dockerPath` in your VS Code user settings to `podman`, or to its full path.
+`weka code` reminds you, with the path to use.
+
 ## `weka claude [<branch or name>] [-- <args>]`
 
 `weka claude` runs Claude Code in the worktree's dev container, and starts the container if it isn't running.

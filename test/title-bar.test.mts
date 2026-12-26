@@ -131,7 +131,12 @@ function typedInto(
   const options = {
     cwd: root,
     env: env(join(root, "home"), { SHELL: "/bin/sh", ...more }),
-    input: [...lines, "exit"].map((line) => `${line}\r`).join(""),
+    // Ctrl+L goes without an Enter, which would bring a prompt that draws again.
+    input: [...lines, "exit"]
+      .map((line) =>
+        line.startsWith("\u001B\f") || line === "\f" ? line : `${line}\r`,
+      )
+      .join(""),
   };
   return inTerminal(`stty rows ${ROWS} cols ${COLS}; ${command}`, options)
     .stdout;
@@ -145,8 +150,8 @@ function bar(title: string): string {
 const count = (text: string, part: string): number =>
   text.split(part).length - 1;
 
-/** Types `lines` into the shell that `weka shell`'s own script starts. */
-async function wekaShell(
+/** What the shell that `weka shell`'s own script starts prints as `lines` are typed. */
+function typedIntoWekaShell(
   shell: string,
   root: string,
   lines: readonly string[],
@@ -156,8 +161,12 @@ async function wekaShell(
   writeFileSync(script, `${SHOW_TITLE}\nexec ${shell} -i`);
   const args = titleArguments(ODD, worktreeColour(ODD));
   const command = `seq 101 105; sh script ${quoted(args)}`;
-  return screenAfter(typedInto(root, command, lines), ROWS, COLS);
+  return typedInto(root, command, lines);
 }
+
+/** What is on the screen after that. */
+const wekaShell = (shell: string, root: string, lines: readonly string[]) =>
+  screenAfter(typedIntoWekaShell(shell, root, lines), ROWS, COLS);
 
 describe("titleArguments", () => {
   it("has no control characters, and changes nothing else", () =>
@@ -383,6 +392,67 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
               assert.equal(screen[0], ` ${ODD}`, screen.join("\n"));
               assert.equal(count(screen.join("\n"), ODD), 1);
               assert.ok(screen.includes("30"), screen.join("\n"));
+            }));
+        }
+
+        it("leaves the cursor on the bottom row there", () =>
+          withTempDirAsync(async (dir) => {
+            const output = typedIntoWekaShell(shell, makeRoot(dir), ["seq 30"]);
+            // Up to the end of the last drawing, before that prompt is printed.
+            const end = "\u001B[?7h\u001B8";
+            const last = output.lastIndexOf(end) + end.length;
+            const { screen } = await screenAfter(
+              output.slice(0, last),
+              ROWS,
+              COLS,
+            );
+            // Only the row for the prompt is empty.
+            assert.deepEqual(
+              screen.slice(-2).map((row) => row.trim()),
+              ["30", ""],
+              screen.join("\n"),
+            );
+          }));
+
+        it(
+          "keeps every line when less scrolls back",
+          {
+            skip: has("less") ? false : "less isn't installed",
+          },
+          () =>
+            withTempDirAsync(async (dir) => {
+              const { screen } = await wekaShell(shell, makeRoot(dir), [
+                "seq 30 | less -X +G",
+                "kkkkq",
+              ]);
+              const text = screen.join(" ");
+              assert.match(text, / 22 23 24 25 26 /, text);
+              assert.ok(!screen.includes("30"), text);
+            }),
+        );
+
+        if (shell !== "zsh") {
+          it("draws it again on Ctrl+L with vi's keys", () =>
+            withTempDirAsync(async (dir) => {
+              const typed =
+                shell === "bash"
+                  ? // Escape, for vi's command mode, and i to type again.
+                    ["set -o vi", "seq 3", "\u001B\fi"]
+                  : ["fish_vi_key_bindings", "seq 3", "\f"];
+              const { screen } = await wekaShell(shell, makeRoot(dir), typed);
+              assert.equal(screen[0], ` ${ODD}`, screen.join("\n"));
+            }));
+        }
+
+        if (shell !== "fish") {
+          it("stays open with set -e after a failed test", () =>
+            withTempDirAsync(async (dir) => {
+              const { screen } = await wekaShell(shell, makeRoot(dir), [
+                "set -e",
+                "! true",
+                "echo still $((1 + 1))",
+              ]);
+              assert.ok(screen.includes("still 2"), screen.join("\n"));
             }));
         }
 

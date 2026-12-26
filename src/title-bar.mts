@@ -29,10 +29,19 @@ export const RELEASE_TITLE = "\u001B7\u001B[r\u001B8";
  * printf's format for drawing the title in the top row, given the terminal's
  * height and the title. It makes the rows below the only ones that scroll,
  * which also moves the cursor, so the cursor is saved around that. A cursor in
- * the top row, as after `clear`, moves to the second: down and up again stops
- * there, and changes nothing elsewhere. A long title mustn't wrap.
+ * the top row, as after `clear`, moves to the second: up and down again does
+ * that, and never scrolls. From the second row it goes to the third, and
+ * elsewhere it stays. A long title mustn't wrap.
  */
-const DRAW = String.raw`\0337\033[2;%dr\0338\033D\033[A\0337\033[H\033[2K\033[?7l%s\033[?7h\0338`;
+const DRAW = String.raw`\0337\033[2;%dr\0338\033[A\033[B\0337\033[H\033[2K\033[?7l%s\033[?7h\0338`;
+
+/**
+ * printf's format for what `less` sends when it starts, as LESS_TERMCAP_ks: the
+ * usual switch to the keypad's own keys, after letting the whole screen scroll.
+ * `less` scrolls back from the top row, which does nothing with that row kept,
+ * and so loses lines, also in `git log`. The next prompt keeps the row again.
+ */
+const PAGER_KEYS = String.raw`\0337\033[r\0338\033[?1h\033=`;
 
 /** printf's format for clearing the screen, for Ctrl+L. */
 const CLEAR = String.raw`\033[H\033[2J`;
@@ -88,6 +97,8 @@ if [ -t 1 ] && [ "\${TERM:-}" != dumb ] && { [ "\${TERM_PROGRAM:-}" = vscode ] |
       weka_bar() {
         local weka_status=$?
         if weka_rows; then printf '${DRAW}' "$weka_height" "$weka_line"; fi
+        # With set -e, a prompt hook that fails closes the shell.
+        case $- in *e*) return 0 ;; esac
         return $weka_status
       }
       if [ -n "$weka_line" ]; then
@@ -99,11 +110,16 @@ if [ -t 1 ] && [ "\${TERM:-}" != dumb ] && { [ "\${TERM_PROGRAM:-}" = vscode ] |
           printf '\\033[H'
         fi
         weka_bar
+        if [ -z "\${LESS_TERMCAP_ks:-}" ]; then
+          LESS_TERMCAP_ks=$(printf '${PAGER_KEYS}')
+          export LESS_TERMCAP_ks
+        fi
         if [ -n "\${BASH_VERSION:-}" ]; then
           PROMPT_COMMAND="weka_bar\${PROMPT_COMMAND:+
 $PROMPT_COMMAND}"
           weka_clear() { printf '${CLEAR}'; weka_bar; }
           bind -x '"\\C-l": weka_clear' 2>/dev/null || :
+          bind -m vi-command -x '"\\C-l": weka_clear' 2>/dev/null || :
         elif [ -n "\${ZSH_VERSION:-}" ]; then
           precmd_functions+=(weka_bar)
           weka_clear() { printf '${CLEAR}'; weka_bar; zle reset-prompt; }
@@ -149,7 +165,12 @@ if status is-interactive; and isatty stdout; and test "$TERM" != dumb; and begin
             printf '\\033[H'
         end
         weka_bar
-        bind \\cl 'printf "${CLEAR}"; weka_bar; commandline -f repaint'
+        if not set -q LESS_TERMCAP_ks
+            set -gx LESS_TERMCAP_ks (printf '${PAGER_KEYS}' | string collect)
+        end
+        for weka_mode in default insert
+            bind -M $weka_mode \\cl 'printf "${CLEAR}"; weka_bar; commandline -f repaint'
+        end
     end
 end`;
 

@@ -4,7 +4,7 @@ Run `weka --help` to list the commands, or `weka <command> --help` for one comma
 
 `<branch or name>` is a worktree's branch or folder name.
 `up`, `down`, `shell`, `exec`, `code`, `env` and the harnesses default to the current worktree.
-`cd` and `path` default to the primary clone.
+`cd` defaults to the primary clone, and `path` to the current worktree.
 Otherwise, Weka [asks for it](#prompts) when you leave it out.
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.

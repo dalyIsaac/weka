@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { chmodSync, existsSync, realpathSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 
@@ -481,6 +488,38 @@ describe("weka path and weka cd", () => {
     const result = runCli(clone, ["path"]);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(real(result.stdout.slice(0, -1)), real(clone));
+  });
+
+  it("finds a worktree that was moved and linked back", () => {
+    const linked = join(root, "wt", "linked");
+    const moved = join(root, "moved");
+    git(clone, ["worktree", "add", "-q", "-b", "linked", linked]);
+    renameSync(linked, moved);
+    symlinkSync(moved, linked, "junction");
+    try {
+      const result = runCli(linked, ["path"]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(real(result.stdout.slice(0, -1)), real(moved));
+    } finally {
+      rmSync(linked, { recursive: true });
+      removeDir(moved);
+      git(clone, ["worktree", "prune"]);
+    }
+  });
+
+  it("fails without a name when no listed worktree holds the folder", () => {
+    const dir = makeTempDir();
+    try {
+      // git lists the separate git folder, not the folder with the files.
+      const work = join(dir, "work");
+      git(dir, ["init", "-q", "--separate-git-dir", join(dir, "git"), work]);
+      const result = runCli(work, ["path"]);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, "weka path: not inside a worktree\n");
+    } finally {
+      removeDir(dir);
+    }
   });
 
   it("works with a broken weka.json", () => {

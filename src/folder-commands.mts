@@ -29,7 +29,8 @@ export const SHELL_SETUP: readonly (readonly [
 
 /**
  * Prints the folder of the named worktree. Without a name, that is the current
- * worktree for `path` and the primary clone for `cd`. It only asks git, so that a broken weka.json doesn't keep anyone out of a folder.
+ * worktree for `path` and the primary clone for `cd`. It only asks git, so that
+ * a broken weka.json doesn't keep anyone out of a folder.
  */
 function printFolder(
   command: "cd" | "path",
@@ -52,7 +53,14 @@ function printFolder(
   let match;
   if (input !== undefined) match = resolveName(input, entries);
   else if (command === "cd") match = primary;
-  else match = containing(canonicalPath(context.cwd), entries);
+  else {
+    // git can list a worktree by a path that is now a symlink to it.
+    const real = entries.map((entry) => ({
+      entry,
+      path: canonicalPath(entry.path),
+    }));
+    match = containing(canonicalPath(context.cwd), real)?.entry;
+  }
   const path = entries.find((entry) => entry === match)?.path;
   if (path === undefined) {
     return fail(

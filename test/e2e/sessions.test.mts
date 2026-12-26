@@ -8,6 +8,7 @@ import {
   rmSync,
   symlinkSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -251,6 +252,16 @@ describe("weka exec and shell", () => {
     const [sh, flag, script] = fx.lastCommand();
     assert.deepEqual([sh, flag], ["sh", "-c"]);
     assert.match(script ?? "", /\/etc\/passwd/);
+  });
+
+  // With it, a checkout's terminals would differ from an installed weka's.
+  it("leaves the dev container CLI without node-pty, as when installed", () => {
+    const cli = createRequire(import.meta.url).resolve(
+      "@devcontainers/cli/package.json",
+    );
+    assert.throws(() => createRequire(cli).resolve("node-pty"), {
+      code: "MODULE_NOT_FOUND",
+    });
   });
 
   it("shell passes the title and the colours apart from its script", () => {

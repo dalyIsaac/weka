@@ -37,10 +37,14 @@ describe("check-pins", () => {
         const versions = tc.draw(gs.arrays(semverVersion(), { maxSize: 4 }));
         for (const [index, exact] of versions.entries()) {
           const name = `package-${index}`;
+          // A package under another name.
+          const alias = tc.draw(
+            gs.sampledFrom(["", "npm:other@", "npm:@scope/other@"]),
+          );
           const loosen = tc.draw(gs.booleans())
             ? tc.draw(gs.sampledFrom(LOOSEN))
             : undefined;
-          dependencies[name] = loosen?.(exact) ?? exact;
+          dependencies[name] = alias + (loosen?.(exact) ?? exact);
           if (loosen) expected.push(`${field}: ${name}@${dependencies[name]}`);
         }
         pkg[field] = dependencies;

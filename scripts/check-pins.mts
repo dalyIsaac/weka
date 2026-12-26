@@ -9,8 +9,12 @@ const FIELDS = [
   "optionalDependencies",
 ] as const;
 
-/** A full version, such as 1.2.3 or 1.2.3-beta.1: no range, tag or URL. */
-const EXACT_VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+/**
+ * A full version, such as 1.2.3 or 1.2.3-beta.1, also of a package under
+ * another name, as npm:name@1.2.3. No range, tag or URL.
+ */
+const EXACT_VERSION =
+  /^(?:npm:(?:@[^/@]+\/)?[^/@]+@)?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 
 /** Lists each dependency in `pkg` that has no exact version, as `field: name@version`. */
 export function findUnpinned(pkg: object): string[] {

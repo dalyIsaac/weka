@@ -233,7 +233,17 @@ A worktree that has had no branch checked out since Weka first saw it uses its f
 You don't need `weka code`: a window that you open with `code .` gets the colour once you reopen it in the container.
 A local window stays uncoloured, because VS Code applies these settings only in the container.
 
-VS Code's terminals in the container show the name on a coloured line at the top.
+VS Code's terminals in the container, and [`weka shell`](#weka-shell-branch-or-name), keep the name on a coloured line in the terminal's top row.
+bash, zsh and fish draw it again at each prompt and on Ctrl+L, so it comes back after `clear` or a full-screen program such as `vi`.
+Only the rows below it scroll, so lines that scroll off the screen don't go into the terminal's scrollback.
+What was on the screen before the shell started stays there.
+After you resize the window, press Enter if the line is gone.
+A shell takes the line off the screen as it exits. In bash, a dotfile that sets its own `EXIT` trap leaves it there.
+`less`, which `git log` and `man` use, lets the whole screen scroll, and the line is back at the next prompt.
+For that, `weka up` sets `LESS_TERMCAP_ks` where it isn't set.
+If your dotfiles replace bash's `PROMPT_COMMAND` instead of adding to it, bash stops drawing the line.
+In bash, Ctrl+L redraws only the last line of a prompt that has several.
+
 For that, `weka up` runs as root in the container and edits the system-wide startup files of the shells that are installed: bash, zsh and fish.
 These are, for example, `/etc/bash.bashrc`, `/etc/zsh/zshrc` and `/etc/fish/conf.d/weka.fish`.
 In bash's and zsh's files, it changes only what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`.
@@ -243,7 +253,7 @@ If `weka up` can't edit a file, it warns you and carries on.
 A container that you rebuild from VS Code has no such line until the next `weka up`.
 
 The colours are never a reason to recreate a container.
-A container from before Weka had colours gets the coloured line in its terminals at the next `weka up`.
+A container from before Weka had colours, or from before the line stayed at the top, gets that in its terminals at the next `weka up`.
 Its VS Code window may stay uncoloured until the container is recreated, for example with `weka up --rebuild`.
 
 ### Git
@@ -287,7 +297,8 @@ It doesn't remove containers or free their host ports.
 
 The container must be running.
 `weka shell` starts the user's login shell in the workspace folder, and falls back to `bash`, then `sh`.
-In a terminal, it first prints the worktree's [name in its colour](#colours-and-title), or without colour when `NO_COLOR` is set.
+In a terminal, it shows the worktree's [name in its colour](#colours-and-title) at the top, or without colour when `NO_COLOR` is set.
+With `sh`, or another shell that `weka up` didn't set up, the name is printed once.
 
 ### Shell history
 

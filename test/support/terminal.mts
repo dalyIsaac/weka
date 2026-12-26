@@ -1,4 +1,4 @@
-import { fork, spawnSync } from "node:child_process";
+import { fork, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
@@ -131,4 +131,47 @@ export function inTerminal(
   );
   if (error !== undefined) throw error;
   return { status, stdout };
+}
+
+/**
+ * Like inTerminal, but types each step's keys only once its pattern has shown
+ * up in what was printed since the last step. Keys typed ahead can go to the
+ * shell instead of the program that it is about to start. Resolves with
+ * everything that was printed.
+ */
+export function typeInTerminal(
+  command: string,
+  options: { cwd: string; env: NodeJS.ProcessEnv },
+  steps: readonly (readonly [shown: RegExp, keys: string])[],
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("script", ["-qec", command, "/dev/null"], options);
+    let output = "";
+    let seen = 0;
+    let step = 0;
+    const timer = setTimeout(() => {
+      child.kill();
+      const waited = String(steps[step]?.[0] ?? "the command to exit");
+      reject(new Error(`timed out waiting for ${waited} in:\n${output}`));
+    }, TIMEOUT_MS);
+    const type = (): void => {
+      for (let next = steps[step]; next !== undefined; next = steps[step]) {
+        const match = next[0].exec(output.slice(seen));
+        if (match === null) return;
+        seen += match.index + match[0].length;
+        step += 1;
+        child.stdin.write(next[1]);
+      }
+    };
+    child.stdout.setEncoding("utf8").on("data", (data: string) => {
+      output += data;
+      type();
+    });
+    child.on("error", reject);
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve(output);
+    });
+    type();
+  });
 }

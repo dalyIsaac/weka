@@ -3,13 +3,11 @@
 Run `weka --help` to list the commands, or `weka <command> --help` for one command's arguments and options.
 
 `<branch or name>` is a worktree's branch or folder name.
-What a command does when you leave it out depends on the command:
+When you leave it out:
 
-| Command                                                        | Without a branch or name                                                      |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `up`, `down`, `shell`, `exec`, `code`, `env` and the harnesses | Uses the current worktree. Outside a worktree, Weka [asks for one](#prompts). |
-| `cd`, `path`                                                   | Uses the primary clone, even when you are in a worktree.                      |
-| `new`, `rm`                                                    | Weka [asks for it](#prompts).                                                 |
+- `up`, `down`, `shell`, `exec`, `code`, `env` and the harnesses use the current worktree. Outside a worktree, Weka [asks for one](#prompts).
+- `cd` and `path` use the primary clone, even when you are in a worktree.
+- `new` and `rm` [ask for it](#prompts).
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.
 

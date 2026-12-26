@@ -73,8 +73,9 @@ const TITLE_DIR = "/etc/weka";
  * terminals and `weka shell`. VS Code also starts an interactive shell to read
  * its environment, which isn't in a terminal.
  *
- * The first shell scrolls what is on the screen out of the way. Later ones,
- * which have WEKA_TITLE_SHOWN, leave it. Scrolled-off lines don't reach the
+ * The first drawing that knows the terminal's height scrolls what is on the
+ * screen out of the way, because `docker exec` can set the size after the shell
+ * has started. Later shells, which have WEKA_TITLE_SHOWN, leave the screen. Scrolled-off lines don't reach the
  * terminal's scrollback while the top row is kept.
  */
 const rcBlock = (dir: string, history: string): string => `${BEGIN}
@@ -96,19 +97,21 @@ if [ -t 1 ] && [ "\${TERM:-}" != dumb ] && { [ "\${TERM_PROGRAM:-}" = vscode ] |
       }
       weka_bar() {
         local weka_status=$?
-        if weka_rows; then printf '${DRAW}' "$weka_height" "$weka_line"; fi
+        if weka_rows; then
+          if [ -z "\${WEKA_TITLE_SHOWN:-}" ]; then
+            export WEKA_TITLE_SHOWN=1
+            printf '\\033[%d;1H' "$weka_height"
+            weka_row=0
+            while [ "$weka_row" -lt "$weka_height" ]; do echo; weka_row=$((weka_row + 1)); done
+            printf '\\033[H'
+          fi
+          printf '${DRAW}' "$weka_height" "$weka_line"
+        fi
         # With set -e, a prompt hook that fails closes the shell.
         case $- in *e*) return 0 ;; esac
         return $weka_status
       }
       if [ -n "$weka_line" ]; then
-        if [ -z "\${WEKA_TITLE_SHOWN:-}" ] && weka_rows; then
-          export WEKA_TITLE_SHOWN=1
-          printf '\\033[%d;1H' "$weka_height"
-          weka_row=0
-          while [ "$weka_row" -lt "$weka_height" ]; do echo; weka_row=$((weka_row + 1)); done
-          printf '\\033[H'
-        fi
         weka_bar
         if [ -z "\${LESS_TERMCAP_ks:-}" ]; then
           LESS_TERMCAP_ks=$(printf '${PAGER_KEYS}')
@@ -153,16 +156,16 @@ if status is-interactive; and isatty stdout; and test "$TERM" != dumb; and begin
     if test -n "$weka_line"
         function weka_bar --on-event fish_prompt
             if weka_rows
+                if test -z "$WEKA_TITLE_SHOWN"
+                    set -gx WEKA_TITLE_SHOWN 1
+                    printf '\\033[%d;1H' $weka_height
+                    for weka_row in (seq $weka_height)
+                        echo
+                    end
+                    printf '\\033[H'
+                end
                 printf '${DRAW}' $weka_height "$weka_line"
             end
-        end
-        if test -z "$WEKA_TITLE_SHOWN"; and weka_rows
-            set -gx WEKA_TITLE_SHOWN 1
-            printf '\\033[%d;1H' $weka_height
-            for weka_row in (seq $weka_height)
-                echo
-            end
-            printf '\\033[H'
         end
         weka_bar
         if not set -q LESS_TERMCAP_ks

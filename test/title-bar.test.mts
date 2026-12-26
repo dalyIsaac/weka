@@ -483,6 +483,23 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
             }));
         }
 
+        it("takes it from the screen when the size arrives after the start", () =>
+          // As with `docker exec`, which sets the size once the shell is running.
+          withTempDirAsync(async (dir) => {
+            const root = makeRoot(dir);
+            const command = wekaShellCommand(shell, root);
+            writeFileSync(
+              join(root, "script"),
+              `${SHOW_TITLE}\nstty rows 0 cols 0\nexec ${shell} -i`,
+            );
+            const output = typedInto(root, command, [
+              `stty rows ${ROWS} cols ${COLS}`,
+            ]);
+            const { screen } = await screenAfter(output, ROWS, COLS);
+            assert.equal(screen[0], ` ${ODD}`, screen.join("\n"));
+            assert.equal(count(screen.join("\n"), ODD), 1, screen.join("\n"));
+          }));
+
         it("draws it again on Ctrl+L", () =>
           withTempDirAsync(async (dir) => {
             const { screen } = await wekaShell(shell, makeRoot(dir), [

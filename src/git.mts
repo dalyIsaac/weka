@@ -28,7 +28,7 @@ export interface BranchState {
   /** Commits that aren't reachable from the default branch. */
   unmerged: boolean;
   mergedIntoDefault: boolean;
-  /** The branch's upstream has been deleted on the remote. */
+  /** The branch's upstream isn't on the remote: deleted there, or never pushed. */
   goneUpstream: boolean;
   /** The branch's tip is the same commit as the default branch's tip. */
   tipIsDefaultTip: boolean;
@@ -196,7 +196,21 @@ export function addWorktree(
     args = ["worktree", "add", "--no-track", "-b", branch, target, commit];
   }
   const result = git(repo, args);
+  if (result.ok && mode === "new") trackOrigin(repo, branch);
   return { ok: result.ok, stderr: result.stderr };
+}
+
+/**
+ * Makes origin's branch of the same name the upstream of a new branch, so that
+ * `git push` and `git pull` need no arguments. It is done now, on the host,
+ * because git in a dev container can't always write the config: on Windows,
+ * the mounted file refuses the chmod that git does. Until the branch is pushed,
+ * its upstream counts as gone.
+ */
+function trackOrigin(repo: string, branch: string): void {
+  if (!git(repo, ["remote", "get-url", "origin"]).ok) return;
+  git(repo, ["config", `branch.${branch}.remote`, "origin"]);
+  git(repo, ["config", `branch.${branch}.merge`, `refs/heads/${branch}`]);
 }
 
 /** Removes the worktree at `path`. `force` also removes one with local changes. */

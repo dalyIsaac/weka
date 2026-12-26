@@ -1071,7 +1071,7 @@ describe("asking what to remove", () => {
     assert.equal(kept.asked.length, 3);
     // Everything is listed once, before the first question.
     const [first = "", ...others] = kept.asked;
-    assert.match(first, /^Worktrees to remove:\n {2}a \(all\)/);
+    assert.match(first, /^Worktrees to remove:\n {2}a \(gone upstream\)/);
     for (const name of ["a", "b"]) {
       assert.ok(first.includes(`    image ${fx.image(name)}\n`), first);
     }

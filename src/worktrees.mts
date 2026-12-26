@@ -401,7 +401,7 @@ function detachedState(repo: string, entry: Entry, base: string): BranchState {
  * Whether prune counts a worktree as merged: its commits are in the default
  * branch, and its tip is strictly behind it. A tip equal to the default
  * branch's tip (a new branch with no commits, or one fast-forwarded in) is not
- * merged. Prune only removes that with `atDefault`.
+ * merged. Prune removes it as gone upstream, or else with `atDefault` or `all`.
  */
 export function isMergedCandidate(state: BranchState): boolean {
   return state.mergedIntoDefault && !state.tipIsDefaultTip;

@@ -536,19 +536,14 @@ describe("weka prune", () => {
     assert.ok(!branches(fx.primary).includes("merged"));
   });
 
-  it("leaves a new worktree with no commits alone, and removes it with --all", () => {
+  it("removes a new worktree that was never pushed and has no commits", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "foo");
 
-    const plain = weka(fx.primary, ["prune", "--yes"]);
-    assert.equal(plain.status, 0, plain.stderr);
-    assert.match(plain.stdout, /Nothing to prune/);
-    assert.ok(exists(path));
-    assert.ok(branches(fx.primary).includes("foo"));
+    const result = weka(fx.primary, ["prune", "--yes"]);
 
-    const all = weka(fx.primary, ["prune", "--all", "--yes"]);
-    assert.equal(all.status, 0, all.stderr);
-    assert.match(all.stdout, /foo \(all\)/);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /foo \(gone upstream\)/);
     assert.ok(!exists(path));
     assert.ok(!branches(fx.primary).includes("foo"));
   });

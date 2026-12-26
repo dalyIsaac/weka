@@ -190,6 +190,10 @@ const ESC = "\u001B";
 const SCROLLED_BACK_4 = new RegExp(`(?:${ESC}M[^]*?){4}:`);
 /** The end of drawing the title. */
 const DRAWN = new RegExp(`${ESC}\\[\\?7h${ESC}8`);
+/** A new shell draws it as it starts, and then for its first prompt. */
+const PROMPTED = new RegExp(`(?:${DRAWN.source}[^]*?){2}`);
+/** A shell inside takes it off as it exits, and the one outside draws it. */
+const ERASED_THEN_DRAWN = new RegExp(`${ESC}\\[2K${ESC}8[^]*?${DRAWN.source}`);
 
 describe("titleArguments", () => {
   it("has no control characters, and changes nothing else", () =>
@@ -522,11 +526,21 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
 
         it("keeps it when a shell inside exits", () =>
           withTempDirAsync(async (dir) => {
-            const { screen } = await wekaShell(shell, makeRoot(dir), [
-              shell,
-              "exit",
-              "seq 3",
-            ]);
+            const root = makeRoot(dir);
+            const output = await typeInTerminal(
+              `stty rows ${ROWS} cols ${COLS}; ${wekaShellCommand(shell, root)}`,
+              { cwd: root, env: env(join(root, "home"), { SHELL: "/bin/sh" }) },
+              // Each line waits for its prompt: fish can lose what is typed
+              // ahead of one.
+              [
+                [PROMPTED, `${shell}\r`],
+                [PROMPTED, "exit\r"],
+                [ERASED_THEN_DRAWN, "seq 3\r"],
+                [DRAWN, "exit\r"],
+              ],
+            );
+            const before = beforeExit(output);
+            const { screen } = await screenAfter(before, ROWS, COLS);
             assert.equal(screen[0], ` ${ODD}`, screen.join("\n"));
           }));
 

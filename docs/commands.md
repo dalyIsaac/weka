@@ -119,7 +119,7 @@ Without the function, `weka cd` fails and says how to load it.
 ## `weka path [<branch or name>]`
 
 `weka path` prints the worktree's folder and nothing else.
-Without a name, it prints the primary clone's.
+Without a name, it prints the current worktree's, or the primary clone's when you are in it.
 It needs no shell function:
 
 ```sh

@@ -301,7 +301,7 @@ export const COMMANDS: readonly Command[] = [
     flags: {},
     passthrough: false,
     refreshesSchema: false,
-    defaultsTo: "the primary clone",
+    defaultsTo: "the current worktree",
     standalone: true,
     handler: pathCommand,
   },

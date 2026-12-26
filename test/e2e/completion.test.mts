@@ -467,7 +467,7 @@ describe("weka path and weka cd", () => {
       [[ODD], join(root, "wt", ODD)],
       [["feature/one"], join(root, "wt", "feature-one")],
       [["main"], clone],
-      [[], clone],
+      [[], join(root, "wt", "feature-one")],
     ] as const) {
       const result = runCli(inside, ["path", ...args]);
       assert.equal(result.status, 0, result.stderr);
@@ -475,6 +475,12 @@ describe("weka path and weka cd", () => {
       assert.match(result.stdout, /^[^\n]+\n$/);
       assert.equal(real(result.stdout.slice(0, -1)), real(folder));
     }
+  });
+
+  it("prints the primary clone's folder without a name in it", () => {
+    const result = runCli(clone, ["path"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(real(result.stdout.slice(0, -1)), real(clone));
   });
 
   it("works with a broken weka.json", () => {

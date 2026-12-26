@@ -3,6 +3,8 @@ import { basename } from "node:path";
 
 import { listWorktrees } from "./git.mts";
 import { resolveName } from "./names.mts";
+import { canonicalPath } from "./paths.mts";
+import { containing } from "./repo.mts";
 
 import type { Context, Parsed, RunResult } from "./commands.mts";
 
@@ -26,11 +28,11 @@ export const SHELL_SETUP: readonly (readonly [
 ];
 
 /**
- * Prints the folder of the named worktree, or of the primary clone. It only
- * asks git, so that a broken weka.json doesn't keep anyone out of a folder.
+ * Prints the folder of the named worktree. Without a name, that is the current
+ * worktree for `path` and the primary clone for `cd`. It only asks git, so that a broken weka.json doesn't keep anyone out of a folder.
  */
 function printFolder(
-  command: string,
+  command: "cd" | "path",
   input: string | undefined,
   context: Context,
 ): RunResult {
@@ -47,9 +49,18 @@ function printFolder(
 
   // The primary clone comes last, so that a worktree wins from its folder name.
   const entries = [...linked, primary];
-  const match = input === undefined ? primary : resolveName(input, entries);
+  let match;
+  if (input !== undefined) match = resolveName(input, entries);
+  else if (command === "cd") match = primary;
+  else match = containing(canonicalPath(context.cwd), entries);
   const path = entries.find((entry) => entry === match)?.path;
-  if (path === undefined) return fail(`no worktree named ${input}`);
+  if (path === undefined) {
+    return fail(
+      input === undefined
+        ? "not inside a worktree"
+        : `no worktree named ${input}`,
+    );
+  }
   if (!existsSync(path)) return fail(`${path} doesn't exist`);
   return { exitCode: 0, stdout: `${path}\n`, stderr: "" };
 }

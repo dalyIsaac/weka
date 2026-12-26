@@ -133,7 +133,7 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/podman-bin"
           mkdir -p "$bin"
-          printf '#!/bin/sh\nexec podman "$@"\n' > "$bin/docker"
+          cp scripts/podman-docker.sh "$bin/docker"
           # `podman compose` runs this one, not the runner's own.
           curl -fsSL -o "$bin/docker-compose" \
             https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64
@@ -161,6 +161,9 @@ jobs:
         run: npm run test:containers
         env:
           WEKA_REAL_CONTAINERS: "1"
+      - name: Show the commands that hung
+        if: failure() || cancelled()
+        run: cat /tmp/weka-hung-commands.log || true
 
   podman-windows:
     name: weka up with Podman (windows-latest)

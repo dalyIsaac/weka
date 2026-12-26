@@ -334,10 +334,11 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
       const strict = shownBy(root, "bash -uic true", vscode);
       assert.equal(count(strict, bar(ODD)), 1);
 
-      for (const more of [
+      const uncoloured: Record<string, string>[] = [
         { ...vscode, NO_COLOR: "1" },
         { WEKA_BAR: "plain" },
-      ]) {
+      ];
+      for (const more of uncoloured) {
         const plain = shownBy(root, "bash -ic true", more);
         assert.equal(count(plain, ODD), 1);
         assert.equal(count(plain, "\x1b[48;2;"), 0);

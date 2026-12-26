@@ -1,7 +1,7 @@
 name: CI
 
-# Changes to only Claude Code's rules and settings can't affect these jobs. The
-# Lint workflow checks their format.
+# Changes to only Markdown, or to Claude Code's rules and settings, can't affect
+# these jobs. The Lint workflow checks the format of all but the Markdown.
 on:
   pull_request:
     paths-ignore: [".claude/**", "**/*.md"]

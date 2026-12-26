@@ -723,7 +723,35 @@
             },
             "customizations": {
               "type": "object",
-              "description": "Tool-specific configuration. Each tool should use a JSON object subproperty with a unique name to group its customizations."
+              "description": "Tool-specific configuration. Each tool should use a JSON object subproperty with a unique name to group its customizations.",
+              "properties": {
+                "vscode": {
+                  "type": "object",
+                  "description": "Configuration for VS Code.",
+                  "properties": {
+                    "extensions": {
+                      "type": "array",
+                      "description": "Extensions to install in the container. Start an ID with '-' to leave that extension out.",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^-?[A-Za-z0-9][A-Za-z0-9-]*\\.[A-Za-z0-9][A-Za-z0-9_.-]*(@(prerelease|\\d+\\.\\d+\\.\\d+(-[A-Za-z0-9.-]+)?))?$"
+                      }
+                    },
+                    "settings": {
+                      "type": "object",
+                      "description": "VS Code settings for the container."
+                    },
+                    "devPort": {
+                      "type": "integer",
+                      "description": "The port that VS Code uses to connect to its server in the container."
+                    },
+                    "mcp": {
+                      "type": "object",
+                      "description": "Model Context Protocol server configuration."
+                    }
+                  }
+                }
+              }
             },
             "additionalProperties": {
               "type": "object",

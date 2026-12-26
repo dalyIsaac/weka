@@ -28,7 +28,8 @@ import {
   titleArguments,
 } from "../src/title-bar.mts";
 import { drawCommandArgument } from "./support/generators.mts";
-import { withTempDir } from "./support/temp.mts";
+import { screenAfter } from "./support/screen.mts";
+import { withTempDir, withTempDirAsync } from "./support/temp.mts";
 import { NO_TERMINAL, inTerminal } from "./support/terminal.mts";
 
 const has = (command: string): boolean =>
@@ -39,8 +40,8 @@ const ODD = "$(touch pwned)`touch pwned`'\"; touch pwned; \\ %s é";
 
 /**
  * In weka's own dev container, /etc has the title of the worktree. The shells
- * read that first, so this says that it was shown. The startup files from
- * makeRoot then clear it.
+ * read that first, so this says that it was shown, and they leave the screen as
+ * it is. The startup files from makeRoot then clear it.
  */
 const OWN_TITLE = "own";
 
@@ -98,6 +99,9 @@ function setUp(root: string, title = ODD, shell = "sh"): string {
   return result.stdout;
 }
 
+const ROWS = 10;
+const COLS = 80;
+
 /** What `command` prints in a terminal of its own. */
 function shownBy(
   root: string,
@@ -106,7 +110,28 @@ function shownBy(
 ): string {
   const home = join(root, "home");
   const options = { cwd: root, env: env(home, { SHELL: "/bin/sh", ...more }) };
-  return inTerminal(command, options).stdout;
+  // Without a size of its own, the terminal has no rows to keep a title in.
+  return inTerminal(`stty rows ${ROWS} cols ${COLS}; ${command}`, options)
+    .stdout;
+}
+
+const quoted = (args: readonly string[]): string =>
+  args.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(" ");
+
+/** Types `lines` into the shell that `command` starts, and then `exit`. */
+function typedInto(
+  root: string,
+  command: string,
+  lines: readonly string[],
+  more: Record<string, string> = {},
+): string {
+  const options = {
+    cwd: root,
+    env: env(join(root, "home"), { SHELL: "/bin/sh", ...more }),
+    input: [...lines, "exit"].map((line) => `${line}\r`).join(""),
+  };
+  return inTerminal(`stty rows ${ROWS} cols ${COLS}; ${command}`, options)
+    .stdout;
 }
 
 function bar(title: string): string {
@@ -116,6 +141,20 @@ function bar(title: string): string {
 
 const count = (text: string, part: string): number =>
   text.split(part).length - 1;
+
+/** Types `lines` into the shell that `weka shell`'s own script starts. */
+async function wekaShell(
+  shell: string,
+  root: string,
+  lines: readonly string[],
+) {
+  assert.equal(setUp(root), "");
+  const script = join(root, "script");
+  writeFileSync(script, `${SHOW_TITLE}\nexec ${shell} -i`);
+  const args = titleArguments(ODD, worktreeColour(ODD));
+  const command = `seq 101 105; sh script ${quoted(args)}`;
+  return screenAfter(typedInto(root, command, lines), ROWS, COLS);
+}
 
 describe("titleArguments", () => {
   it("has no control characters, and changes nothing else", () =>
@@ -275,7 +314,7 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
       ]);
     }));
 
-  it("bash shows it once, only in VS Code's own terminals", () =>
+  it("bash shows it only in VS Code's terminals and weka shell's", () =>
     withRoot((root) => {
       writeFileSync(join(root, BASHRC), "set -u\n");
       assert.equal(setUp(root), "");
@@ -283,8 +322,6 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
       const shown = shownBy(root, "bash -ic true", vscode);
       assert.equal(count(shown, bar(ODD)), 1, JSON.stringify(shown));
       assert.doesNotMatch(shown, /unbound|not found/);
-      // Before anything else that the startup file prints.
-      assert.equal(shown.indexOf(bar(ODD)), 0);
 
       assert.equal(
         count(shownBy(root, "bash -ic true"), ODD),
@@ -292,17 +329,19 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
         "another terminal",
       );
       assert.equal(count(shownBy(root, "bash -c :", vscode), ODD), 0);
-      const nested = shownBy(root, "bash -ic 'bash -ic true; true'", vscode);
-      assert.equal(count(nested, bar(ODD)), 1);
+      const dumb = shownBy(root, "bash -ic true", { ...vscode, TERM: "dumb" });
+      assert.equal(count(dumb, ODD), 0);
       const strict = shownBy(root, "bash -uic true", vscode);
       assert.equal(count(strict, bar(ODD)), 1);
 
-      const plain = shownBy(root, "bash -ic true", {
-        ...vscode,
-        NO_COLOR: "1",
-      });
-      assert.equal(count(plain, ODD), 1);
-      assert.equal(count(plain, "\x1b[48;2;"), 0);
+      for (const more of [
+        { ...vscode, NO_COLOR: "1" },
+        { WEKA_BAR: "plain" },
+      ]) {
+        const plain = shownBy(root, "bash -ic true", more);
+        assert.equal(count(plain, ODD), 1);
+        assert.equal(count(plain, "\x1b[48;2;"), 0);
+      }
 
       const piped = spawnSync("bash", ["-ic", "true"], {
         env: env(join(root, "home"), vscode),
@@ -315,29 +354,82 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
       assert.equal(missing.trim(), "fine", "no error without the file");
     }));
 
-  for (const [shell, file] of [
-    ["zsh", "etc/zsh/zshrc"],
-    ["fish", "etc/fish/conf.d/weka.fish"],
-  ] as const) {
-    it(
-      `${shell} shows it once, and in no other terminal`,
-      { skip: has(shell) ? false : `${shell} isn't installed` },
-      () =>
-        withRoot((root) => {
-          assert.equal(setUp(root), "");
-          const text = readFileSync(join(root, file), "utf8");
-          setUp(root);
-          assert.equal(readFileSync(join(root, file), "utf8"), text);
-          const vscode = { TERM_PROGRAM: "vscode" };
-          const nested = `${shell} -ic '${shell} -ic true; true'`;
-          assert.equal(count(shownBy(root, nested, vscode), bar(ODD)), 1);
-          assert.equal(count(shownBy(root, nested), ODD), 0);
-          const plain = shownBy(root, nested, { ...vscode, NO_COLOR: "1" });
-          assert.equal(count(plain, ODD), 1);
-          assert.equal(count(plain, "\x1b[48;2;"), 0);
-        }),
+  for (const shell of ["bash", "zsh", "fish"]) {
+    describe(
+      `in ${shell}`,
+      {
+        skip: has(shell) ? false : `${shell} isn't installed`,
+      },
+      () => {
+        for (const [name, lines] of [
+          ["output scrolls", ["seq 30"]],
+          ["clear", ["seq 30", "clear", "seq 30"]],
+          [
+            "a full-screen program that leaves the screen empty",
+            [
+              String.raw`printf '\033[?1049h\033[?1049l\033[H\033[2J'`,
+              "seq 30",
+            ],
+          ],
+          ["a terminal reset", [String.raw`printf '\033c'`, "seq 30"]],
+        ] as const) {
+          it(`keeps it in the top row when ${name}`, () =>
+            withTempDirAsync(async (dir) => {
+              const { screen } = await wekaShell(shell, makeRoot(dir), lines);
+              assert.equal(screen[0], ` ${ODD}`, screen.join("\n"));
+              assert.equal(count(screen.join("\n"), ODD), 1);
+              assert.ok(screen.includes("30"), screen.join("\n"));
+            }));
+        }
+
+        it("draws it again on Ctrl+L", () =>
+          withTempDirAsync(async (dir) => {
+            const { screen } = await wekaShell(shell, makeRoot(dir), [
+              "seq 3",
+              "\f",
+            ]);
+            assert.equal(screen[0], ` ${ODD}`, screen.join("\n"));
+            assert.ok(!screen.includes("3"), screen.join("\n"));
+          }));
+
+        it("keeps what was on the screen in the scrollback", () =>
+          withTempDirAsync(async (dir) => {
+            const { scrollback } = await wekaShell(shell, makeRoot(dir), []);
+            for (const line of ["101", "105"]) {
+              assert.ok(scrollback.includes(line), scrollback.join("\n"));
+            }
+          }));
+
+        it("shows it in VS Code's terminals, and in no other", () =>
+          withRoot((root) => {
+            assert.equal(setUp(root), "");
+            const nested = `${shell} -ic '${shell} -ic true; true'`;
+            const vscode = { TERM_PROGRAM: "vscode" };
+            // Each shell draws it, over the same row.
+            assert.ok(count(shownBy(root, nested, vscode), bar(ODD)) >= 1);
+            assert.equal(count(shownBy(root, nested), ODD), 0);
+            const plain = shownBy(root, nested, { ...vscode, NO_COLOR: "1" });
+            assert.equal(count(plain, "\x1b[48;2;"), 0);
+            assert.ok(count(plain, ODD) >= 1);
+          }));
+      },
     );
   }
+
+  it("setting up zsh and fish again changes nothing", () =>
+    withRoot((root) => {
+      const files = [
+        ...(has("zsh") ? ["etc/zsh/zshrc"] : []),
+        ...(has("fish") ? ["etc/fish/conf.d/weka.fish"] : []),
+      ];
+      setUp(root);
+      const first = files.map((file) => readFileSync(join(root, file), "utf8"));
+      setUp(root);
+      const second = files.map((file) =>
+        readFileSync(join(root, file), "utf8"),
+      );
+      assert.deepEqual(second, first);
+    }));
 
   it("weka shell's script shows it in a terminal only", () =>
     withRoot((root) => {
@@ -350,8 +442,7 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
           [undefined, ODD],
         ] as const) {
           const args = titleArguments(ODD, given);
-          const quoted = args.map((a) => `'${a.replaceAll("'", "'\\''")}'`);
-          const shown = shownBy(root, `${shell} script ${quoted.join(" ")}`);
+          const shown = shownBy(root, `${shell} script ${quoted(args)}`);
           assert.equal(shown, `${expected}\r\n`);
           const piped = spawnSync(shell, ["-c", SHOW_TITLE, "sh", ...args], {
             encoding: "utf8",

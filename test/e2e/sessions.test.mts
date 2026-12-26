@@ -18,6 +18,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { ansiRgb, worktreeColour } from "../../src/colour.mts";
 import { composeProjectName } from "../../src/devcontainer-config.mts";
 import { canonicalPath } from "../../src/paths.mts";
+import { RELEASE_TITLE } from "../../src/title-bar.mts";
 import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
 import { drawCommandArgument } from "../support/generators.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
@@ -276,6 +277,21 @@ describe("weka exec and shell", () => {
     fx.ok(["exec", "--", "true"]);
     assert.deepEqual(fx.lastCommand(), ["true"]);
   });
+
+  it(
+    "shell lets the whole screen scroll again when the shell has gone",
+    { skip: NO_TERMINAL },
+    () => {
+      const fx = fixture();
+      fx.ok(["up"]);
+      const { status, stdout } = inTerminal(
+        `"${process.execPath}" "${DIST_CLI}" shell`,
+        { cwd: fx.worktree, env: fx.environment() },
+      );
+      assert.equal(status, 0, stdout);
+      assert.ok(stdout.endsWith(RELEASE_TITLE), JSON.stringify(stdout));
+    },
+  );
 
   it(
     "exec passes on the terminal's colours, unless weka.json sets them",

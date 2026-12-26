@@ -10,9 +10,32 @@ const PRINT_TITLE = String.raw`weka_title() {
   fi
 }`;
 
-/** For `sh -c`: shows the title in a terminal, given titleArguments. */
+/**
+ * For `sh -c`: shows the title in a terminal, given titleArguments, and asks
+ * the shell that it starts to keep the title in the top row (see rcBlock). The
+ * line it prints is all there is in a shell that weka didn't set up.
+ */
 export const SHOW_TITLE = `${PRINT_TITLE}
-if [ -t 1 ]; then weka_title "$1" "$2" "$3"; fi`;
+if [ -t 1 ]; then
+  weka_title "$1" "$2" "$3"
+  if [ -n "$2" ]; then WEKA_BAR=colour; else WEKA_BAR=plain; fi
+  export WEKA_BAR
+fi`;
+
+/** For the host's terminal, after a shell that kept the title in the top row: scrolls the whole screen again. */
+export const RELEASE_TITLE = "\u001B7\u001B[r\u001B8";
+
+/**
+ * printf's format for drawing the title in the top row, given the terminal's
+ * height and the title. It makes the rows below the only ones that scroll,
+ * which also moves the cursor, so the cursor is saved around that. A cursor in
+ * the top row, as after `clear`, moves to the second: down and up again stops
+ * there, and changes nothing elsewhere. A long title mustn't wrap.
+ */
+const DRAW = String.raw`\0337\033[2;%dr\0338\033D\033[A\0337\033[H\033[2K\033[?7l%s\033[?7h\0338`;
+
+/** printf's format for clearing the screen, for Ctrl+L. */
+const CLEAR = String.raw`\033[H\033[2J`;
 
 /**
  * The title and its colours as the arguments $1 to $3 of a script. They are
@@ -35,21 +58,57 @@ export function titleArguments(
 const TITLE_DIR = "/etc/weka";
 
 /**
- * What weka puts in bash's and zsh's startup files. It needs TERM_PROGRAM
- * because VS Code also starts an interactive shell to read its environment, and
- * passes that on to every terminal: the guard would be in it.
+ * What weka puts in bash's and zsh's startup files. It keeps the title in the
+ * terminal's top row, and draws it again at each prompt and on Ctrl+L, because
+ * `clear` and full-screen programs such as vi can remove it. Only for VS Code's
+ * terminals and `weka shell`. VS Code also starts an interactive shell to read
+ * its environment, which isn't in a terminal.
+ *
+ * The first shell scrolls what is on the screen out of the way. Later ones,
+ * which have WEKA_TITLE_SHOWN, leave it. Scrolled-off lines don't reach the
+ * terminal's scrollback while the top row is kept.
  */
 const rcBlock = (dir: string, history: string): string => `${BEGIN}
-# 'weka up' replaces any changes in this block. It shows the worktree's name in VS Code's terminals,
+# 'weka up' replaces any changes in this block. It keeps the worktree's name at the top of the terminal,
 # and keeps the shell's history in a folder that the repository's worktrees share.
-if [ -t 1 ] && [ "\${TERM_PROGRAM:-}" = vscode ] && [ -z "\${WEKA_TITLE_SHOWN:-}" ]; then
+if [ -t 1 ] && [ "\${TERM:-}" != dumb ] && { [ "\${TERM_PROGRAM:-}" = vscode ] || [ -n "\${WEKA_BAR:-}" ]; }; then
   case $- in
     *i*)
-      export WEKA_TITLE_SHOWN=1
-      if [ -n "\${NO_COLOR:-}" ]; then
-        command cat ${dir}/title-plain 2>/dev/null || :
+      if [ "\${WEKA_BAR:-}" = plain ] || [ -n "\${NO_COLOR:-}" ]; then
+        weka_line=$(command cat ${dir}/title-plain 2>/dev/null) || :
       else
-        command cat ${dir}/title 2>/dev/null || :
+        weka_line=$(command cat ${dir}/title 2>/dev/null) || :
+      fi
+      weka_rows() {
+        weka_height=\${LINES:-0}
+        if [ "$weka_height" -lt 1 ]; then weka_height=$(command stty size 2>/dev/null) || :; fi
+        weka_height=\${weka_height%% *}
+        [ "\${weka_height:-0}" -ge 3 ]
+      }
+      weka_bar() {
+        local weka_status=$?
+        if weka_rows; then printf '${DRAW}' "$weka_height" "$weka_line"; fi
+        return $weka_status
+      }
+      if [ -n "$weka_line" ]; then
+        if [ -z "\${WEKA_TITLE_SHOWN:-}" ] && weka_rows; then
+          export WEKA_TITLE_SHOWN=1
+          printf '\\033[%d;1H' "$weka_height"
+          weka_row=0
+          while [ "$weka_row" -lt "$weka_height" ]; do echo; weka_row=$((weka_row + 1)); done
+          printf '\\033[H'
+        fi
+        weka_bar
+        if [ -n "\${BASH_VERSION:-}" ]; then
+          PROMPT_COMMAND="weka_bar\${PROMPT_COMMAND:+
+$PROMPT_COMMAND}"
+          weka_clear() { printf '${CLEAR}'; weka_bar; }
+          bind -x '"\\C-l": weka_clear' 2>/dev/null || :
+        elif [ -n "\${ZSH_VERSION:-}" ]; then
+          precmd_functions+=(weka_bar)
+          weka_clear() { printf '${CLEAR}'; weka_bar; zle reset-prompt; }
+          zle -N clear-screen weka_clear
+        fi
       fi
       ;;
   esac
@@ -59,13 +118,38 @@ ${END}`;
 
 /** The same for fish, as a file of its own. */
 const fishFile = (dir: string): string =>
-  `# 'weka up' replaces any changes in this file. It shows the worktree's name in VS Code's terminals.
-if status is-interactive; and isatty stdout; and test "$TERM_PROGRAM" = vscode; and test -z "$WEKA_TITLE_SHOWN"
-    set -gx WEKA_TITLE_SHOWN 1
-    if test -n "$NO_COLOR"
-        command cat ${dir}/title-plain 2>/dev/null
+  `# 'weka up' replaces any changes in this file. It keeps the worktree's name at the top of the terminal.
+if status is-interactive; and isatty stdout; and test "$TERM" != dumb; and begin
+        test "$TERM_PROGRAM" = vscode; or test -n "$WEKA_BAR"
+    end
+    if test "$WEKA_BAR" = plain; or test -n "$NO_COLOR"
+        set -g weka_line (command cat ${dir}/title-plain 2>/dev/null)
     else
-        command cat ${dir}/title 2>/dev/null
+        set -g weka_line (command cat ${dir}/title 2>/dev/null)
+    end
+    function weka_rows
+        set -g weka_height $LINES
+        if not test "$weka_height" -ge 1 2>/dev/null
+            set weka_height (command stty size 2>/dev/null | string split -f1 ' ')
+        end
+        test "$weka_height" -ge 3 2>/dev/null
+    end
+    if test -n "$weka_line"
+        function weka_bar --on-event fish_prompt
+            if weka_rows
+                printf '${DRAW}' $weka_height "$weka_line"
+            end
+        end
+        if test -z "$WEKA_TITLE_SHOWN"; and weka_rows
+            set -gx WEKA_TITLE_SHOWN 1
+            printf '\\033[%d;1H' $weka_height
+            for weka_row in (seq $weka_height)
+                echo
+            end
+            printf '\\033[H'
+        end
+        weka_bar
+        bind \\cl 'printf "${CLEAR}"; weka_bar; commandline -f repaint'
     end
 end`;
 
@@ -75,7 +159,7 @@ export const quote = (text: string): string =>
 
 /**
  * Writes the title's files, and makes the shells' system-wide startup files
- * show them. The user's own are left alone: dotfiles often replace them after
+ * keep the title on screen. The user's own are left alone: dotfiles often replace them after
  * `weka up`. Anything it can't do is a line on stdout, and the rest is still
  * done.
  *

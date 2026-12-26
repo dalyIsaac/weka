@@ -277,7 +277,7 @@ describe("a missing <branch or name> in a terminal", () => {
     assert.match(named.output, /feat\/one has no dev container/);
     const completed = await open(fx.primary, "__complete", "rm", "").exit();
     assert.equal(completed.output.trim(), "feat/one");
-    // These have their own default.
+    // These go to the primary clone.
     const path = await open(fx.path("feat/one"), "path").exit();
     assert.equal(path.status, 0, path.output);
     const cd = await open(fx.primary, "cd").exit();

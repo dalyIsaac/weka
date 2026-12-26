@@ -45,7 +45,7 @@ Uncomment the `devcontainer` section of `weka.json` to give each worktree a dev 
 
 `weka new` and `weka rm` need a branch or worktree name.
 `weka up`, `weka down`, `weka shell`, `weka exec`, `weka code`, `weka claude` and `weka env` default to the current worktree.
-`weka cd` defaults to the primary clone, and `weka path` to the current worktree.
+`weka cd` and `weka path` default to the primary clone.
 In a terminal, Weka [asks for a name](docs/commands.md#prompts) that is missing.
 `weka prune` leaves a branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
 

@@ -147,7 +147,7 @@ const terminalPrompter: Prompter = {
 
 function needOf(command: Command): Need | undefined {
   if (!command.args.includes("<branch or name>")) return undefined;
-  // weka cd and weka path have their own default, and never ask.
+  // weka cd and weka path go to the primary clone.
   if (command.defaultsTo !== undefined) return undefined;
   if (command.candidates === "branches") return "new-name";
   return command.candidates === "other-worktrees"

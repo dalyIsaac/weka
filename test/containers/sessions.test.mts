@@ -215,8 +215,13 @@ describe(
         input: "exit\n",
       });
       assert.equal(terminal.status, 0, terminal.stdout);
-      // script gives its terminal this size when it has none to copy.
-      const { screen } = await screenAfter(terminal.stdout, 24, 80);
+      // script gives its terminal this size when it has none to copy. The
+      // shell takes the title off the screen as it exits.
+      const erased = "\x1b7\x1b[r\x1b[H\x1b[2K\x1b8";
+      const atExit = await screenAfter(terminal.stdout, 24, 80);
+      assert.ok(!atExit.screen.includes(` ${slug}`), atExit.screen.join("\n"));
+      const [drawn = ""] = terminal.stdout.split(erased);
+      const { screen } = await screenAfter(drawn, 24, 80);
       assert.equal(screen[0], ` ${slug}`, screen.join("\n"));
       const bars = screen.filter((line) => line === ` ${slug}`);
       assert.equal(bars.length, 1, screen.join("\n"));

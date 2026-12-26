@@ -238,6 +238,7 @@ bash, zsh and fish draw it again at each prompt and on Ctrl+L, so it comes back 
 Only the rows below it scroll, so lines that scroll off the screen don't go into the terminal's scrollback.
 What was on the screen before the shell started stays there.
 After you resize the window, press Enter if the line is gone.
+A shell takes the line off the screen as it exits. In bash, a dotfile that sets its own `EXIT` trap leaves it there.
 `less`, which `git log` and `man` use, lets the whole screen scroll, and the line is back at the next prompt.
 For that, `weka up` sets `LESS_TERMCAP_ks` where it isn't set.
 If your dotfiles replace bash's `PROMPT_COMMAND` instead of adding to it, bash stops drawing the line.

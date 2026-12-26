@@ -172,9 +172,18 @@ function typedIntoWekaShell(
   return typedInto(root, wekaShellCommand(shell, root), lines);
 }
 
-/** What is on the screen after that. */
+/** What a shell prints to take the title off the screen as it exits. */
+const ERASED = "\u001B7\u001B[r\u001B[H\u001B[2K\u001B8";
+
+/** `output` up to where the last shell to exit took the title off the screen. */
+function beforeExit(output: string): string {
+  const end = output.lastIndexOf(ERASED);
+  return end === -1 ? output : output.slice(0, end);
+}
+
+/** What is on the screen after that, just before the shell exits. */
 const wekaShell = (shell: string, root: string, lines: readonly string[]) =>
-  screenAfter(typedIntoWekaShell(shell, root, lines), ROWS, COLS);
+  screenAfter(beforeExit(typedIntoWekaShell(shell, root, lines)), ROWS, COLS);
 
 const ESC = "\u001B";
 /** less scrolling back four lines, and then its prompt. */
@@ -451,7 +460,8 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
                   [DRAWN, "exit\r"],
                 ],
               );
-              const { screen } = await screenAfter(output, ROWS, COLS);
+              const before = beforeExit(output);
+              const { screen } = await screenAfter(before, ROWS, COLS);
               const text = screen.join(" ");
               assert.match(text, / 22 23 24 25 26 /, text);
               assert.ok(!screen.includes("30"), text);
@@ -495,9 +505,29 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
             const output = typedInto(root, command, [
               `stty rows ${ROWS} cols ${COLS}`,
             ]);
-            const { screen } = await screenAfter(output, ROWS, COLS);
+            const before = beforeExit(output);
+            const { screen } = await screenAfter(before, ROWS, COLS);
             assert.equal(screen[0], ` ${ODD}`, screen.join("\n"));
             assert.equal(count(screen.join("\n"), ODD), 1, screen.join("\n"));
+          }));
+
+        it("takes it off the screen on exit", () =>
+          withTempDirAsync(async (dir) => {
+            const output = typedIntoWekaShell(shell, makeRoot(dir), ["seq 3"]);
+            const { screen } = await screenAfter(output, ROWS, COLS);
+            assert.equal(screen[0], "", screen.join("\n"));
+            assert.equal(count(screen.join("\n"), ODD), 0, screen.join("\n"));
+            assert.ok(screen.includes("3"), screen.join("\n"));
+          }));
+
+        it("keeps it when a shell inside exits", () =>
+          withTempDirAsync(async (dir) => {
+            const { screen } = await wekaShell(shell, makeRoot(dir), [
+              shell,
+              "exit",
+              "seq 3",
+            ]);
+            assert.equal(screen[0], ` ${ODD}`, screen.join("\n"));
           }));
 
         it("draws it again on Ctrl+L", () =>

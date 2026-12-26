@@ -43,6 +43,13 @@ const DRAW = String.raw`\0337\033[2;%dr\0338\033[A\033[B\0337\033[H\033[2K\033[?
  */
 const PAGER_KEYS = String.raw`\0337\033[r\0338\033[?1h\033=`;
 
+/**
+ * printf's format for taking the title off the screen as a shell exits: the
+ * whole screen scrolls again, and the top row is cleared. A shell outside this
+ * one draws it again at its next prompt.
+ */
+const ERASE = String.raw`\0337\033[r\033[H\033[2K\0338`;
+
 /** printf's format for clearing the screen, for Ctrl+L. */
 const CLEAR = String.raw`\033[H\033[2J`;
 
@@ -106,10 +113,14 @@ if [ -t 1 ] && [ "\${TERM:-}" != dumb ] && { [ "\${TERM_PROGRAM:-}" = vscode ] |
             printf '\\033[H'
           fi
           printf '${DRAW}' "$weka_height" "$weka_line"
+          weka_drawn=1
         fi
         # With set -e, a prompt hook that fails closes the shell.
         case $- in *e*) return 0 ;; esac
         return $weka_status
+      }
+      weka_bar_off() {
+        if [ -n "\${weka_drawn:-}" ]; then printf '${ERASE}'; fi
       }
       if [ -n "$weka_line" ]; then
         weka_bar
@@ -120,11 +131,13 @@ if [ -t 1 ] && [ "\${TERM:-}" != dumb ] && { [ "\${TERM_PROGRAM:-}" = vscode ] |
         if [ -n "\${BASH_VERSION:-}" ]; then
           PROMPT_COMMAND="weka_bar\${PROMPT_COMMAND:+
 $PROMPT_COMMAND}"
+          if [ -z "$(trap -p EXIT)" ]; then trap weka_bar_off EXIT; fi
           weka_clear() { printf '${CLEAR}'; weka_bar; }
           bind -x '"\\C-l": weka_clear' 2>/dev/null || :
           bind -m vi-command -x '"\\C-l": weka_clear' 2>/dev/null || :
         elif [ -n "\${ZSH_VERSION:-}" ]; then
           precmd_functions+=(weka_bar)
+          zshexit_functions+=(weka_bar_off)
           weka_clear() { printf '${CLEAR}'; weka_bar; zle reset-prompt; }
           zle -N clear-screen weka_clear
         fi
@@ -165,6 +178,12 @@ if status is-interactive; and isatty stdout; and test "$TERM" != dumb; and begin
                     printf '\\033[H'
                 end
                 printf '${DRAW}' $weka_height "$weka_line"
+                set -g weka_drawn 1
+            end
+        end
+        function weka_bar_off --on-event fish_exit
+            if set -q weka_drawn
+                printf '${ERASE}'
             end
         end
         weka_bar

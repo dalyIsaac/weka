@@ -5,8 +5,10 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -494,7 +496,7 @@ describe("weka code", () => {
     refused({ WEKA_FAKE_DOCKER_DOWN: "1" }, /container engine isn't running/);
   });
 
-  it("names the VS Code setting for Podman when docker isn't on PATH", () => {
+  it("adds the VS Code setting for Podman when docker isn't on PATH", () => {
     const fx = fixture();
     fx.ok(["up"]);
     const bin = tempDir();
@@ -509,13 +511,34 @@ describe("weka code", () => {
       );
       if (!WINDOWS) chmodSync(join(bin, to), 0o755);
     }
-    const result = fx.weka(["code"], { env: envWithOnly(fx, bin) });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, "Opened feat/one in VS Code.\n");
+    const appData = tempDir();
+    const env = {
+      ...envWithOnly(fx, bin),
+      VSCODE_APPDATA: appData,
+      WSL_DISTRO_NAME: "",
+    };
+    const settings = join(appData, "Code", "User", "settings.json");
+
+    const first = fx.weka(["code"], { env });
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(first.stdout, "Opened feat/one in VS Code.\n");
+    assert.match(first.stderr, /^'docker' isn't on PATH, so weka added /);
     assert.match(
-      result.stderr,
-      /^warning: 'docker' isn't on PATH.*"dev\.containers\.dockerPath": ".*podman(\.cmd)?"$/im,
+      readFileSync(settings, "utf8"),
+      /"dev\.containers\.dockerPath": ".*podman(\.cmd)?"/i,
     );
+    assert.equal(fx.weka(["code"], { env }).stderr, "");
+
+    writeFileSync(settings, "{");
+    assert.match(
+      fx.weka(["code"], { env }).stderr,
+      /^warning: left .* alone: it has syntax errors\. If VS Code/,
+    );
+    assert.match(
+      fx.weka(["code"], { env: { ...env, WSL_DISTRO_NAME: "Ubuntu" } }).stderr,
+      /^warning: 'docker' isn't on PATH\. If VS Code/,
+    );
+    assert.equal(readFileSync(settings, "utf8"), "{");
   });
 
   it("explains a missing code command, a failing one and a missing config", () => {

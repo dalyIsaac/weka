@@ -18,6 +18,7 @@ import {
 import { projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
+import { setDockerPath, userSettingsPath } from "./editor.mts";
 import { declaredVariables, terminalEnv } from "./env.mts";
 import { exec, podmanAsDocker } from "./exec.mts";
 import {
@@ -308,15 +309,25 @@ export async function runHarness(
 }
 
 /**
- * What to tell someone whose `docker` is Podman. The Dev Containers extension
- * runs `docker` unless a VS Code setting names something else, and that setting
- * is the user's own, so weka doesn't write it.
+ * The Dev Containers extension runs `docker` unless a user setting names another
+ * program, so when weka runs Podman in its place, this adds that setting. In
+ * WSL, VS Code runs on Windows and doesn't read the settings here. Returns what
+ * to tell the user.
  */
-function podmanHint(): string {
+function pointVsCodeAtPodman(): string {
   const podman = podmanAsDocker();
-  return podman === undefined
-    ? ""
-    : `warning: 'docker' isn't on PATH, and VS Code's Dev Containers extension runs it by default. If VS Code can't open the container, add this to your VS Code user settings: "dev.containers.dockerPath": ${JSON.stringify(podman)}\n`;
+  if (podman === undefined) return "";
+  const setting = `"dev.containers.dockerPath": ${JSON.stringify(podman)}`;
+  const byHand = `If VS Code can't open the container, add this to your VS Code user settings: ${setting}`;
+  if (process.env["WSL_DISTRO_NAME"]) {
+    return `warning: 'docker' isn't on PATH. ${byHand}\n`;
+  }
+  const path = userSettingsPath(process.env);
+  const { changed, warning } = setDockerPath(path, podman);
+  if (warning !== undefined) return `warning: ${warning}. ${byHand}\n`;
+  return changed
+    ? `'docker' isn't on PATH, so weka added ${setting} to ${path}\n`
+    : "";
 }
 
 export async function codeWorktree(
@@ -345,6 +356,8 @@ export async function codeWorktree(
     const session = sessionFor(config, entry.path);
     keepNetworkLimited(container.id, entry.path, session.limits, warnNow);
     const uri = devContainerUri(entry.path, workspaceFolder(entry.path));
+    // Before VS Code starts, which is when it needs the setting.
+    warnings += pointVsCodeAtPodman();
     const result = exec("code", ["--folder-uri", uri], {
       cwd: entry.path,
       // The Dev Containers extension finds a Compose project as the CLI does,
@@ -363,7 +376,7 @@ export async function codeWorktree(
     return {
       exitCode: 0,
       stdout: `${started ?? ""}Opened ${entry.label} in VS Code.\n`,
-      stderr: `${warnings}${podmanHint()}`,
+      stderr: warnings,
     };
   } catch (error) {
     return failure("code", error, warnings);

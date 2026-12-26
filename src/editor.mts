@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyEdits, modify, parse, type ParseError } from "jsonc-parser";
 
@@ -56,6 +57,53 @@ function withAssociation(text: string, pattern: string): string {
       formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" },
     }),
   );
+}
+
+const DOCKER_PATH = "dev.containers.dockerPath";
+
+/** The settings file of VS Code's default profile. VS Code reads VSCODE_APPDATA itself. */
+export function userSettingsPath(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  const folders: Partial<Record<NodeJS.Platform, string>> = {
+    win32: env["APPDATA"] || join(home, "AppData", "Roaming"),
+    darwin: join(home, "Library", "Application Support"),
+  };
+  const appData =
+    env["VSCODE_APPDATA"] ||
+    (folders[platform] ?? (env["XDG_CONFIG_HOME"] || join(home, ".config")));
+  return join(appData, "Code", "User", "settings.json");
+}
+
+/**
+ * Sets the program that the Dev Containers extension runs as `docker`, in the
+ * settings file at `path`. A value that is there already stays. Never throws.
+ */
+export function setDockerPath(path: string, program: string): EditorResult {
+  const leftAlone = (reason: string): EditorResult => ({
+    changed: false,
+    warning: `left ${path} alone: ${reason}`,
+  });
+  try {
+    const raw = existsSync(path) ? readFileSync(path, "utf8") : "";
+    const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const original = stripBom(raw).trim() === "" ? "{}\n" : stripBom(raw);
+    const errors: ParseError[] = [];
+    const settings: unknown = parse(original, errors, PARSE_OPTIONS);
+    if (errors.length > 0) return leftAlone("it has syntax errors");
+    if (!isRecord(settings)) return leftAlone("it isn't a JSON object");
+    if (settings[DOCKER_PATH] !== undefined) return { changed: false };
+    const eol = original.includes("\r\n") ? "\r\n" : "\n";
+    const edits = modify(original, [DOCKER_PATH], program, {
+      formattingOptions: { insertSpaces: true, tabSize: 4, eol },
+    });
+    write(path, `${bom}${applyEdits(original, edits)}`);
+    return { changed: true };
+  } catch (error) {
+    return leftAlone(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /**

@@ -337,8 +337,12 @@ See [colours and title](#colours-and-title) for the colour of the window.
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
 The extension runs `docker`, even when Weka runs [Podman](#podman) in its place.
-Without `docker` on `PATH`, set `dev.containers.dockerPath` in your VS Code user settings to `podman`, or to its full path.
-`weka code` reminds you, with the path to use.
+So without `docker` on `PATH`, `weka code` sets `dev.containers.dockerPath` to Podman's path in your VS Code user settings, and says so.
+It keeps a value that you have set.
+If you install Docker later, remove the setting.
+
+Weka writes the settings of VS Code's default profile.
+With another profile, or in WSL, add the setting yourself.
 
 ## `weka claude [<branch or name>] [-- <args>]`
 

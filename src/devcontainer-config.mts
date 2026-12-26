@@ -483,6 +483,8 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     ]),
   };
   const result: Record<string, unknown> = {
+    // Otherwise closing the VS Code window stops the container. The section wins.
+    shutdownAction: "none",
     ...user,
     name,
     containerEnv: containerEnvOut,

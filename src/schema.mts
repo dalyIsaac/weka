@@ -91,7 +91,9 @@ export function buildSchema(version: string, devcontainerSchema: Json): Json {
     $defs: {
       devcontainer: embedDevcontainer({
         ...devcontainerRoot,
-        definitions: constrainOwnedFields(removeUnsupported(definitions ?? {})),
+        definitions: describeVsCode(
+          constrainOwnedFields(removeUnsupported(definitions ?? {})),
+        ),
       }),
     },
   };
@@ -180,6 +182,65 @@ function constrainOwnedFields(definitions: unknown): unknown {
   if (!containerEnvFound) {
     throw new Error(
       "'containerEnv' isn't in the devcontainer schema; update constrainOwnedFields",
+    );
+  }
+  return copy;
+}
+
+/** An extension ID, such as `publisher.name`, with an optional `-` or `@version`. */
+const EXTENSION_PATTERN =
+  "^-?[A-Za-z0-9][A-Za-z0-9-]*\\.[A-Za-z0-9][A-Za-z0-9_.-]*(@(prerelease|\\d+\\.\\d+\\.\\d+(-[A-Za-z0-9.-]+)?))?$";
+
+/** The `customizations.vscode` object that VS Code reads. Other keys are allowed. */
+const VSCODE_CUSTOMIZATIONS = {
+  type: "object",
+  description: "Configuration for VS Code.",
+  properties: {
+    extensions: {
+      type: "array",
+      description:
+        "Extensions to install in the container. Start an ID with '-' to leave that extension out.",
+      items: { type: "string", pattern: EXTENSION_PATTERN },
+    },
+    settings: {
+      type: "object",
+      description: "VS Code settings for the container.",
+    },
+    devPort: {
+      type: "integer",
+      description:
+        "The port that VS Code uses to connect to its server in the container.",
+    },
+    mcp: {
+      type: "object",
+      description: "Model Context Protocol server configuration.",
+    },
+  },
+};
+
+/**
+ * Describes `customizations.vscode`, which the devcontainer schema leaves to
+ * VS Code, so editors can complete and check it. Throws when `customizations`
+ * isn't found, so a schema update that moves it is noticed.
+ */
+function describeVsCode(definitions: unknown): unknown {
+  const copy = structuredClone(definitions);
+  if (typeof copy !== "object" || copy === null) {
+    throw new TypeError("the devcontainer schema has no definitions");
+  }
+  let found = false;
+  for (const properties of definitionProperties(copy)) {
+    const customizations: unknown = Reflect.get(properties, "customizations");
+    if (typeof customizations === "object" && customizations !== null) {
+      Reflect.set(customizations, "properties", {
+        vscode: VSCODE_CUSTOMIZATIONS,
+      });
+      found = true;
+    }
+  }
+  if (!found) {
+    throw new Error(
+      "'customizations' isn't in the devcontainer schema; update describeVsCode",
     );
   }
   return copy;

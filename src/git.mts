@@ -28,7 +28,7 @@ export interface BranchState {
   /** Commits that aren't reachable from the default branch. */
   unmerged: boolean;
   mergedIntoDefault: boolean;
-  /** The branch's upstream has been deleted on the remote. */
+  /** The branch's upstream isn't on the remote: deleted there, or never pushed. */
   goneUpstream: boolean;
   /** The branch's tip is the same commit as the default branch's tip. */
   tipIsDefaultTip: boolean;

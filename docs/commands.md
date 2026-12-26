@@ -89,6 +89,8 @@ Uncomment `devcontainer` and set it up before you run `weka new`, which needs it
 If the name matches a local or remote branch, that branch is used.
 Otherwise, a new branch is created from the [default branch](weka-json.md#default-branch).
 Its upstream is the branch of the same name on `origin`, so `git push` and `git pull` need no arguments once it is pushed.
+Until then, `git status` says that the upstream is gone, which is expected.
+A repository without an `origin` gets no upstream.
 
 The worktree goes in `worktreesFolder` from `weka.json`, or else in `<repo-name>.worktrees/` beside the clone.
 Its folder is named after the branch, and `--name` overrides that:
@@ -169,8 +171,9 @@ It lists all the worktrees it will remove or skip, then asks once whether to rem
 
 The worktree you are in is always skipped.
 
-A branch that was never pushed counts as gone upstream.
+A new branch from `weka new` that was never pushed counts as gone upstream.
 Without `--force`, Weka still skips it if it has uncommitted changes or commits of its own.
+Otherwise it goes, along with its ignored files, such as `.env`, and the data in its volumes.
 
 ## `weka up [<branch or name>]`
 

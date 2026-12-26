@@ -65,6 +65,9 @@ function makeRoot(root: string): string {
   mkdirSync(join(root, "etc/zsh"), { recursive: true });
   mkdirSync(join(root, "home/.config/fish/conf.d"), { recursive: true });
   writeFileSync(join(root, BASHRC), "");
+  // Ubuntu's /etc/zsh/zshrc runs compinit, which can ask a question and take
+  // what a test types, as on GitHub's runners.
+  writeFileSync(join(root, "home/.zshenv"), "skip_global_compinit=1\n");
   for (const [file, source] of [
     [".bashrc", BASHRC],
     [".zshrc", "etc/zsh/zshrc"],

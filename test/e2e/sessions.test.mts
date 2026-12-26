@@ -536,7 +536,7 @@ describe("weka code", () => {
     );
     assert.match(
       fx.weka(["code"], { env: { ...env, WSL_DISTRO_NAME: "Ubuntu" } }).stderr,
-      /^warning: 'docker' isn't on PATH\. If VS Code/,
+      /^warning: 'docker' isn't on PATH.*podman-docker/,
     );
     assert.equal(readFileSync(settings, "utf8"), "{");
   });

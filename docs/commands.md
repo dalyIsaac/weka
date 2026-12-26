@@ -338,11 +338,11 @@ It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](
 
 The extension runs `docker`, even when Weka runs [Podman](#podman) in its place.
 So without `docker` on `PATH`, `weka code` sets `dev.containers.dockerPath` to Podman's path in your VS Code user settings, and says so.
-It keeps a value that you have set.
+It keeps a value that you have set, and warns you when that value can't work.
 If you install Docker later, remove the setting.
 
-Weka writes the settings of VS Code's default profile.
-With another profile, or in WSL, add the setting yourself.
+In WSL, VS Code's user settings are the ones on Windows, so Weka doesn't change them.
+Install your distribution's `podman-docker` package instead, which provides `docker`.
 
 ## `weka claude [<branch or name>] [-- <args>]`
 

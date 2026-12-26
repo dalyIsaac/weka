@@ -311,20 +311,21 @@ export async function runHarness(
 /**
  * The Dev Containers extension runs `docker` unless a user setting names another
  * program, so when weka runs Podman in its place, this adds that setting. In
- * WSL, VS Code runs on Windows and doesn't read the settings here. Returns what
- * to tell the user.
+ * WSL, the user settings are the ones on Windows, which a path in WSL would
+ * break for folders on Windows. Returns what to tell the user.
  */
 function pointVsCodeAtPodman(): string {
   const podman = podmanAsDocker();
   if (podman === undefined) return "";
-  const setting = `"dev.containers.dockerPath": ${JSON.stringify(podman)}`;
-  const byHand = `If VS Code can't open the container, add this to your VS Code user settings: ${setting}`;
   if (process.env["WSL_DISTRO_NAME"]) {
-    return `warning: 'docker' isn't on PATH. ${byHand}\n`;
+    return "warning: 'docker' isn't on PATH, and VS Code's Dev Containers extension runs it. If VS Code can't open the container, install your distribution's podman-docker package.\n";
   }
+  const setting = `"dev.containers.dockerPath": ${JSON.stringify(podman)}`;
   const path = userSettingsPath(process.env);
   const { changed, warning } = setDockerPath(path, podman);
-  if (warning !== undefined) return `warning: ${warning}. ${byHand}\n`;
+  if (warning !== undefined) {
+    return `warning: ${warning}. If VS Code can't open the container, set this in your VS Code user settings: ${setting}\n`;
+  }
   return changed
     ? `'docker' isn't on PATH, so weka added ${setting} to ${path}\n`
     : "";

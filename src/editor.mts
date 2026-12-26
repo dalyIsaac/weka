@@ -1,7 +1,23 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { applyEdits, modify, parse, type ParseError } from "jsonc-parser";
+import { dirname, isAbsolute, join } from "node:path";
+import {
+  applyEdits,
+  modify,
+  parse,
+  parseTree,
+  stripComments,
+  type ParseError,
+} from "jsonc-parser";
 
 import { CONFIG_FILE, stripBom } from "./config.mts";
 
@@ -77,9 +93,61 @@ export function userSettingsPath(
   return join(appData, "Code", "User", "settings.json");
 }
 
+/** The extension reads the second, its old name, while the first isn't set. */
+const DOCKER_PATH_KEYS = [DOCKER_PATH, "remote.containers.dockerPath"];
+
+/** Why the Dev Containers extension can't run `value`, or undefined when it may. */
+function dockerPathProblem(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value === "docker") {
+    return "which runs 'docker'";
+  }
+  return isAbsolute(value) && !existsSync(value)
+    ? "which isn't there"
+    : undefined;
+}
+
+/**
+ * `text`, a JSONC object, with `key` added as its first property. Only inserts,
+ * so that the rest of the file keeps its layout.
+ */
+function withFirstProperty(text: string, key: string, value: string): string {
+  const object = parseTree(text, [], PARSE_OPTIONS)!;
+  const start = object.offset + 1;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? "    ";
+  const property = `${eol}${indent}${JSON.stringify(key)}: ${JSON.stringify(value)}`;
+  const rest = text.slice(start);
+  const comma = object.children?.length ? "," : "";
+  const end = comma === "" && !/^\r?\n/.test(rest) ? eol : "";
+  return `${text.slice(0, start)}${property}${comma}${end}${rest}`;
+}
+
+/** Replaces the file in one step, so that it is never left half written. */
+function replaceFile(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  // A link, such as one into dotfiles, stays a link.
+  const file = existsSync(path) ? realpathSync(path) : path;
+  const temporary = `${file}.weka-${process.pid}`;
+  const mode = existsSync(file) ? statSync(file).mode : 0o666;
+  try {
+    writeFileSync(temporary, content, { mode });
+    renameSync(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+/** `text` as an object: a file that is empty or only comments has none yet. */
+function asObject(text: string): string {
+  if (stripComments(text).trim() !== "") return text;
+  const separator = text === "" || text.endsWith("\n") ? "" : "\n";
+  return `${text}${separator}{}\n`;
+}
+
 /**
  * Sets the program that the Dev Containers extension runs as `docker`, in the
- * settings file at `path`. A value that is there already stays. Never throws.
+ * settings file at `path`. A value that is there already stays, with a warning
+ * when it can't work. Never throws.
  */
 export function setDockerPath(path: string, program: string): EditorResult {
   const leftAlone = (reason: string): EditorResult => ({
@@ -89,17 +157,24 @@ export function setDockerPath(path: string, program: string): EditorResult {
   try {
     const raw = existsSync(path) ? readFileSync(path, "utf8") : "";
     const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
-    const original = stripBom(raw).trim() === "" ? "{}\n" : stripBom(raw);
+    const original = asObject(stripBom(raw));
     const errors: ParseError[] = [];
     const settings: unknown = parse(original, errors, PARSE_OPTIONS);
     if (errors.length > 0) return leftAlone("it has syntax errors");
     if (!isRecord(settings)) return leftAlone("it isn't a JSON object");
-    if (settings[DOCKER_PATH] !== undefined) return { changed: false };
-    const eol = original.includes("\r\n") ? "\r\n" : "\n";
-    const edits = modify(original, [DOCKER_PATH], program, {
-      formattingOptions: { insertSpaces: true, tabSize: 4, eol },
-    });
-    write(path, `${bom}${applyEdits(original, edits)}`);
+    const key = DOCKER_PATH_KEYS.find((name) => settings[name] !== undefined);
+    if (key !== undefined) {
+      const problem = dockerPathProblem(settings[key]);
+      return problem === undefined
+        ? { changed: false }
+        : leftAlone(
+            `it sets "${key}" to ${JSON.stringify(settings[key])}, ${problem}`,
+          );
+    }
+    replaceFile(
+      path,
+      `${bom}${withFirstProperty(original, DOCKER_PATH, program)}`,
+    );
     return { changed: true };
   } catch (error) {
     return leftAlone(error instanceof Error ? error.message : String(error));

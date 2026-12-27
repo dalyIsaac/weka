@@ -224,7 +224,8 @@ describe(
       const variables = [`GH_TOKEN=${TOKEN}`, `WEKA_GH_TOKEN=${TOKEN}`];
       const asRoot = variables.flatMap((variable) => ["-e", variable]);
       const args = ["exec", ...asRoot, "-u", "0", root.at(-1)!, "gh"];
-      assert.equal(run("docker", args), "weka-new-token");
+      // Root isn't this container's user, so it keeps the token that it has.
+      assert.equal(run("docker", args), TOKEN);
       writeText(join(dir, "token"), TOKEN);
     });
 

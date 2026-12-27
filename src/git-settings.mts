@@ -234,11 +234,10 @@ ${ALIVE}
 umask 022
 t=\${GH_TOKEN:-$GITHUB_TOKEN}
 pid=$(cat ${dir}/pid 2>/dev/null)
-if [ -n "$t" ] && [ "$t" = "$${FORWARDED_TOKEN}" ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
+# Only the folder's owner: root mustn't write where another user can put links.
+if [ -n "$t" ] && [ "$t" = "$${FORWARDED_TOKEN}" ] && [ -O ${dir} ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
   trap 'rm -rf "$job"' EXIT
   trap 'exit 130' HUP INT TERM
-  # For root, whose folder the relay's user couldn't read. Only that user and root get here.
-  chmod 777 "$job"
   printf '${TOKEN_REQUEST.replace("\n", "\\n")}' | base64 | tr -d '\\r\\n' > "$job/payload"
   echo "\${job##*/}" > ${dir}/queue
   i=0
@@ -249,14 +248,14 @@ printf %s "$t"
 `;
 
 /** Runs the image's \`gh\` with the current token. */
-const ghScript = (tokenFile: string, real: string): string => `#!/bin/sh
+const ghScript = (tokenFile: string): string => `#!/bin/sh
 ${GH_MARKER}: 'weka up' writes this file.
 if [ -x ${tokenFile} ]; then
   t=$(${tokenFile})
   # Only a swapped token counts as forwarded, never one that was set here.
   if [ "$t" != "\${GH_TOKEN:-$GITHUB_TOKEN}" ]; then export GH_TOKEN="$t" ${FORWARDED_TOKEN}="$t"; fi
 fi
-exec ${real} "$@"
+exec "$(readlink -f "$0").weka-real" "$@"
 `;
 
 /**
@@ -264,7 +263,7 @@ exec ${real} "$@"
  * failure leaves \`gh\` as it was, and the rest of the set-up goes on.
  */
 function wrapGh(tokenFile: string): string[] {
-  const script = ghScript(tokenFile, '"@REAL@"');
+  const script = ghScript(tokenFile);
   const marked = `grep -q ${quote(`^${GH_MARKER}`)} "$gh"`;
   return [
     "gh=$(command -v gh || true)",
@@ -272,7 +271,7 @@ function wrapGh(tokenFile: string): string[] {
     `if [ -n "$gh" ] && ! { [ -L "$gh" ] && ${marked}; }; then`,
     // A new name each time: root mustn't write through a link that was put there.
     '  new=$(mktemp "$gh.XXXXXX") &&',
-    `    printf %s ${quote(script)} | sed "s|@REAL@|$gh.weka-real|" > "$new" &&`,
+    `    printf %s ${quote(script)} > "$new" &&`,
     '    chmod 755 "$new" &&',
     `    { ${marked} || mv -f "$gh" "$gh.weka-real"; } &&`,
     '    mv -f "$new" "$gh" || rm -f "$new"',

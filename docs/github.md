@@ -24,10 +24,12 @@ So git and `gh` in the container ask your machine for the current token each tim
 It only finds a `gh` that is on root's `PATH`, so run `weka up` again after you install one.
 Other programs that read `GH_TOKEN` themselves keep the old token until you start them again.
 If you set `GH_TOKEN` in the container yourself, git and `gh` use yours.
+Only the container's user gets refreshed tokens, so `sudo gh` keeps the old one, unless that user is root.
+Don't run `gh auth setup-git` in the container, because git then keeps the old token.
 
 Weka's process on your machine hands out the token.
 A token that comes from `GH_TOKEN` or `GITHUB_TOKEN` on your machine isn't refreshed.
-After your machine restarts, run `weka up`, `weka shell`, `weka exec` or `weka code` to start it again.
+After your machine restarts, run `weka up` to start it again.
 
 Logging in works the next time you run a Weka command, without recreating the container.
 Run `weka up` after you log in, so that the container can also get refreshed tokens.

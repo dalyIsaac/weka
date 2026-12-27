@@ -169,7 +169,8 @@ It lists all the worktrees it will remove or skip, then asks once whether to rem
 The worktree you are in is always skipped.
 
 It removes a worktree if its branch is merged, or if the branch's upstream isn't on the remote.
-The second includes a branch that you made with `weka new` and haven't pushed.
+The second includes a branch that you made with `weka new` and haven't pushed, but only while it has no work of its own:
+no uncommitted changes, and no commits that aren't on a pushed branch.
 It skips a worktree with uncommitted, unpushed or unmerged work, unless you pass `--force`.
 Removing a worktree also deletes its ignored files, such as `.env`.
 

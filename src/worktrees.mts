@@ -394,6 +394,7 @@ function detachedState(repo: string, entry: Entry, base: string): BranchState {
     mergedIntoDefault,
     goneUpstream: false,
     tipIsDefaultTip: git(repo, ["rev-parse", ref]).stdout === entry.head,
+    unpublishedWork: false,
   };
 }
 
@@ -423,7 +424,7 @@ export function entryState(
  * The worktrees that `prune` would remove, relative to the default branch
  * `base` (default: defaultBranch(repo)).
  * A merged branch is a candidate (see isMergedCandidate), as is one whose
- * upstream isn't on the remote. With `atDefault`, a branch whose tip is the default
+ * upstream isn't on the remote, unless it has unpublished work. With `atDefault`, a branch whose tip is the default
  * branch's tip is too. With `all`, every other worktree is a candidate, and so
  * are detached ones. The default branch is never a candidate.
  */
@@ -441,7 +442,8 @@ export function pruneCandidates(
 
     let reason: PruneCandidate["reason"] | undefined;
     if (isMergedCandidate(state)) reason = "merged";
-    else if (state.goneUpstream) reason = "not on remote";
+    else if (state.goneUpstream && !state.unpublishedWork)
+      reason = "not on remote";
     else if (options.atDefault && state.tipIsDefaultTip) reason = "at default";
     else if (options.all) reason = "all";
     if (reason !== undefined) candidates.push({ entry, reason, state });

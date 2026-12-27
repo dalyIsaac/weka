@@ -191,6 +191,7 @@ describe("branchState", () => {
         mergedIntoDefault: true,
         goneUpstream: true,
         tipIsDefaultTip: true,
+        unpublishedWork: false,
       });
     }));
 
@@ -216,6 +217,7 @@ describe("branchState", () => {
         mergedIntoDefault: false,
         goneUpstream: true,
         tipIsDefaultTip: false,
+        unpublishedWork: true,
       });
     }));
 

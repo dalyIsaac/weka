@@ -8,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 // node --test runs each test file in its own process, so this doesn't leak.
 Object.assign(process.env, isolatedGitEnv());
 
-import { branchExists } from "../src/git.mts";
+import { branchExists, fetchPrune } from "../src/git.mts";
 import { shortHash } from "../src/names.mts";
 import {
   createWorktree,
@@ -320,7 +320,7 @@ describe("removeEntry", () => {
 describe("pruneCandidates", () => {
   it("finds merged worktrees, those not on the remote, and every worktree with all", () =>
     withTempDir((base) => {
-      const { clone } = cloneWithOrigin(base);
+      const { origin, clone } = cloneWithOrigin(base);
       const worktrees = join(base, "worktrees");
 
       // Committed, pushed and merged into main, so it is merged.
@@ -334,10 +334,10 @@ describe("pruneCandidates", () => {
       const gone = created(createWorktree(clone, worktrees, "gone-one"));
       commitFile(gone.entry.path, "gone.txt");
       run(gone.entry.path, ["push", "-q", "-u", "origin", "gone-one"]);
-      run(clone, ["push", "-q", "origin", "--delete", "gone-one"]);
-      run(clone, ["fetch", "-q", "--prune", "origin"]);
+      run(origin, ["branch", "-D", "gone-one"]);
+      assert.equal(fetchPrune(clone).ok, true);
 
-      // Never pushed, so its upstream isn't on the remote.
+      // Never pushed and has a commit of its own, so it is only a candidate with all.
       const open = created(createWorktree(clone, worktrees, "open-one"));
       commitFile(open.entry.path, "open.txt");
 
@@ -357,14 +357,13 @@ describe("pruneCandidates", () => {
         ["fresh-one", "not on remote"],
         ["gone-one", "not on remote"],
         ["merged-one", "merged"],
-        ["open-one", "not on remote"],
       ]);
       assert.deepEqual(names(true), [
         ["fresh-one", "not on remote"],
         ["gone-one", "not on remote"],
         ["local-one", "all"],
         ["merged-one", "merged"],
-        ["open-one", "not on remote"],
+        ["open-one", "all"],
       ]);
     }));
 

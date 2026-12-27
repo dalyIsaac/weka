@@ -32,6 +32,11 @@ export interface BranchState {
   goneUpstream: boolean;
   /** The branch's tip is the same commit as the default branch's tip. */
   tipIsDefaultTip: boolean;
+  /**
+   * The branch was never pushed, and has uncommitted changes or commits that
+   * aren't on any remote branch.
+   */
+  unpublishedWork: boolean;
 }
 
 export type BranchLocation = "local" | "remote" | "none";
@@ -160,6 +165,7 @@ export function fetchPrune(repo: string): { ok: boolean; stderr: string } {
   if (!git(repo, ["remote", "get-url", "origin"]).ok) {
     return { ok: true, stderr: "" };
   }
+  noteBeforePruning(repo);
   const result = git(repo, ["fetch", "--prune", "origin"]);
   return { ok: result.ok, stderr: result.stderr };
 }
@@ -209,8 +215,46 @@ export function addWorktree(
  */
 function trackOrigin(repo: string, branch: string): void {
   if (!git(repo, ["remote", "get-url", "origin"]).ok) return;
+  git(repo, ["config", unpushedKey(branch), "true"]);
   git(repo, ["config", `branch.${branch}.remote`, "origin"]);
   git(repo, ["config", `branch.${branch}.merge`, `refs/heads/${branch}`]);
+}
+
+/** Set on a branch until origin is seen to have it. */
+const unpushedKey = (branch: string): string => `branch.${branch}.wekaUnpushed`;
+
+/** Whether `branch` has never been on origin. Notes it once it is. */
+function neverPushed(repo: string, branch: string): boolean {
+  const key = unpushedKey(branch);
+  if (!git(repo, ["config", "--get", key]).ok) return false;
+  if (!refExists(repo, `refs/remotes/origin/${branch}`)) return true;
+  git(repo, ["config", "--unset", key]);
+  return false;
+}
+
+/** Notes every branch that origin has now, before a fetch forgets the deleted ones. */
+function noteBeforePruning(repo: string): void {
+  const marked = git(repo, [
+    "config",
+    "--name-only",
+    "--get-regexp",
+    "^branch\\..*\\.wekaunpushed$",
+  ]).stdout;
+  for (const key of marked.split("\n").filter(Boolean)) {
+    neverPushed(repo, key.slice("branch.".length, key.lastIndexOf(".")));
+  }
+}
+
+/** Whether `branch` has commits that no remote branch has. */
+function hasOwnCommits(repo: string, branch: string): boolean {
+  const own = git(repo, [
+    "rev-list",
+    "--count",
+    `refs/heads/${branch}`,
+    "--not",
+    "--remotes",
+  ]);
+  return !own.ok || Number(own.stdout) > 0;
 }
 
 /** Removes the worktree at `path`. `force` also removes one with local changes. */
@@ -281,6 +325,9 @@ export function branchState(
     git(repo, ["rev-parse", `refs/heads/${branch}`]).stdout ===
     git(repo, ["rev-parse", ref]).stdout;
 
+  const unpublishedWork =
+    neverPushed(repo, branch) && (dirty || hasOwnCommits(repo, branch));
+
   return {
     dirty,
     unpushed,
@@ -288,5 +335,6 @@ export function branchState(
     mergedIntoDefault,
     goneUpstream,
     tipIsDefaultTip,
+    unpublishedWork,
   };
 }

@@ -548,6 +548,41 @@ describe("weka prune", () => {
     assert.ok(!branches(fx.primary).includes("foo"));
   });
 
+  it("leaves a never-pushed branch with work of its own, even with --force", () => {
+    const fx = freshRepo();
+    const changed = newWorktree(fx, "changed");
+    makeDirty(changed);
+    const ahead = newWorktree(fx, "ahead");
+    commitIn(ahead, "ahead");
+
+    const result = weka(fx.primary, ["prune", "--force", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Nothing to prune/);
+    assert.ok(exists(changed));
+    assert.ok(exists(ahead));
+  });
+
+  it("removes a never-pushed branch whose commits are all on a pushed branch, with --force", () => {
+    const fx = freshRepo();
+    git(fx.primary, ["switch", "-q", "-c", "shared"]);
+    commitIn(fx.primary, "shared");
+    git(fx.primary, ["push", "-q", "origin", "shared"]);
+    git(fx.primary, ["switch", "-q", "main"]);
+    const created = weka(fx.primary, [
+      "new",
+      "copy",
+      "--from",
+      "origin/shared",
+    ]);
+    assert.equal(made.status, 0, made.stderr);
+
+    const result = weka(fx.primary, ["prune", "--force", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /copy \(not on remote\)/);
+  });
+
   it("leaves a fast-forward merged branch alone, and prunes it with --at-default", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "forwarded");
@@ -596,7 +631,8 @@ describe("weka prune", () => {
     const path = newWorktree(fx, "abandoned");
     commitIn(path, "abandoned");
     git(path, ["push", "-q", "-u", "origin", "abandoned"]);
-    git(fx.primary, ["push", "-q", "origin", "--delete", "abandoned"]);
+    // As GitHub does: nothing here hears of it until prune fetches.
+    git(fx.origin, ["branch", "-D", "abandoned"]);
 
     const skipped = weka(fx.primary, ["prune", "--yes"]);
     assert.equal(skipped.status, 0, skipped.stderr);

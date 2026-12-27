@@ -32,8 +32,8 @@ weka
 │   │   ├── --delete-branch                 Also delete the branch
 │   │   └── --keep-images                   Keep the images that were built for the worktree
 │   │
-│   └── prune                               Remove worktrees whose branches are merged or gone upstream, and their dev containers
-│       ├── --all                           Also consider worktrees that aren't merged or gone upstream (never the default branch's worktree)
+│   └── prune                               Remove worktrees whose branches are merged or not on the remote, and their dev containers
+│       ├── --all                           Also consider worktrees that aren't merged or not on the remote (never the default branch's worktree)
 │       ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
 │       ├── --dry-run                       List what would be removed and change nothing
 │       ├── --yes                           Ask nothing: remove the worktrees with their containers, volumes, images and branches
@@ -88,9 +88,6 @@ Uncomment `devcontainer` and set it up before you run `weka new`, which needs it
 
 If the name matches a local or remote branch, that branch is used.
 Otherwise, a new branch is created from the [default branch](weka-json.md#default-branch).
-Its upstream is the branch of the same name on `origin`, so `git push` and `git pull` need no arguments.
-That branch doesn't exist on `origin` before your first `git push`, so until you push, `git pull` fails and `git status` says that the upstream is gone.
-A repository without an `origin` gets no upstream.
 
 The worktree goes in `worktreesFolder` from `weka.json`, or else in `<repo-name>.worktrees/` beside the clone.
 Its folder is named after the branch, and `--name` overrides that:
@@ -171,9 +168,10 @@ It lists all the worktrees it will remove or skip, then asks once whether to rem
 
 The worktree you are in is always skipped.
 
-A new branch from `weka new` that was never pushed counts as gone upstream.
-Without `--force`, Weka still skips it if it has uncommitted changes or commits of its own.
-Otherwise it goes, along with its ignored files, such as `.env`, and the data in its volumes.
+It removes a worktree if its branch is merged, or if the branch's upstream isn't on the remote.
+The second includes a branch that you made with `weka new` and haven't pushed.
+It skips a worktree with uncommitted, unpushed or unmerged work, unless you pass `--force`.
+Removing a worktree also deletes its ignored files, such as `.env`.
 
 ## `weka up [<branch or name>]`
 

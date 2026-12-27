@@ -543,7 +543,7 @@ describe("weka prune", () => {
     const result = weka(fx.primary, ["prune", "--yes"]);
 
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /foo \(gone upstream\)/);
+    assert.match(result.stdout, /foo \(not on remote\)/);
     assert.ok(!exists(path));
     assert.ok(!branches(fx.primary).includes("foo"));
   });
@@ -591,7 +591,7 @@ describe("weka prune", () => {
     assert.ok(!exists(path));
   });
 
-  it("skips an unmerged branch whose upstream is gone, unless --force", () => {
+  it("skips an unmerged branch whose upstream was deleted, unless --force", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "abandoned");
     commitIn(path, "abandoned");

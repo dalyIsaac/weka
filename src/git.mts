@@ -204,8 +204,8 @@ export function addWorktree(
  * Makes origin's branch of the same name the upstream of a new branch, so that
  * `git push` and `git pull` need no arguments. It is done now, on the host,
  * because git in a dev container can't always write the config: on Windows,
- * the mounted file refuses the chmod that git does. Until the branch is pushed,
- * its upstream counts as gone.
+ * the mounted file refuses the chmod that git does. The upstream isn't on the
+ * remote until the branch is pushed.
  */
 function trackOrigin(repo: string, branch: string): void {
   if (!git(repo, ["remote", "get-url", "origin"]).ok) return;
@@ -263,7 +263,7 @@ export function branchState(
     `refs/heads/${branch}`,
   ]).stdout.includes("[gone]");
 
-  // A gone upstream has nothing to compare against, so it counts as no upstream.
+  // A missing upstream has nothing to compare against, so it counts as no upstream.
   const upstream = goneUpstream
     ? undefined
     : git(repo, ["rev-parse", "--abbrev-ref", `${branch}@{upstream}`]);

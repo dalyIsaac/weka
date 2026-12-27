@@ -318,7 +318,7 @@ describe("removeEntry", () => {
 });
 
 describe("pruneCandidates", () => {
-  it("finds merged and gone-upstream worktrees, and every worktree with all", () =>
+  it("finds merged worktrees, those not on the remote, and every worktree with all", () =>
     withTempDir((base) => {
       const { clone } = cloneWithOrigin(base);
       const worktrees = join(base, "worktrees");
@@ -330,14 +330,14 @@ describe("pruneCandidates", () => {
       run(clone, ["merge", "--no-ff", "-q", "-m", "Merge", "merged-one"]);
       run(clone, ["push", "-q", "origin", "main"]);
 
-      // Pushed, then deleted on origin, so its upstream is gone.
+      // Pushed, then deleted on origin, so its upstream isn't on the remote.
       const gone = created(createWorktree(clone, worktrees, "gone-one"));
       commitFile(gone.entry.path, "gone.txt");
       run(gone.entry.path, ["push", "-q", "-u", "origin", "gone-one"]);
       run(clone, ["push", "-q", "origin", "--delete", "gone-one"]);
       run(clone, ["fetch", "-q", "--prune", "origin"]);
 
-      // Never pushed, so its upstream counts as gone.
+      // Never pushed, so its upstream isn't on the remote.
       const open = created(createWorktree(clone, worktrees, "open-one"));
       commitFile(open.entry.path, "open.txt");
 
@@ -354,17 +354,17 @@ describe("pruneCandidates", () => {
           .toSorted((a, b) => (a[0] ?? "").localeCompare(b[0] ?? ""));
 
       assert.deepEqual(names(false), [
-        ["fresh-one", "gone upstream"],
-        ["gone-one", "gone upstream"],
+        ["fresh-one", "not on remote"],
+        ["gone-one", "not on remote"],
         ["merged-one", "merged"],
-        ["open-one", "gone upstream"],
+        ["open-one", "not on remote"],
       ]);
       assert.deepEqual(names(true), [
-        ["fresh-one", "gone upstream"],
-        ["gone-one", "gone upstream"],
+        ["fresh-one", "not on remote"],
+        ["gone-one", "not on remote"],
         ["local-one", "all"],
         ["merged-one", "merged"],
-        ["open-one", "gone upstream"],
+        ["open-one", "not on remote"],
       ]);
     }));
 

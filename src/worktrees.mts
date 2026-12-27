@@ -56,7 +56,7 @@ export interface RemoveResult {
 
 export interface PruneCandidate {
   entry: Entry;
-  reason: "merged" | "gone upstream" | "at default" | "all";
+  reason: "merged" | "not on remote" | "at default" | "all";
   state: BranchState;
 }
 
@@ -401,7 +401,7 @@ function detachedState(repo: string, entry: Entry, base: string): BranchState {
  * Whether prune counts a worktree as merged: its commits are in the default
  * branch, and its tip is strictly behind it. A tip equal to the default
  * branch's tip (a new branch with no commits, or one fast-forwarded in) is not
- * merged. Prune removes it as gone upstream, or else with `atDefault` or `all`.
+ * merged. Prune removes it if its upstream isn't on the remote, or else with `atDefault` or `all`.
  */
 export function isMergedCandidate(state: BranchState): boolean {
   return state.mergedIntoDefault && !state.tipIsDefaultTip;
@@ -423,7 +423,7 @@ export function entryState(
  * The worktrees that `prune` would remove, relative to the default branch
  * `base` (default: defaultBranch(repo)).
  * A merged branch is a candidate (see isMergedCandidate), as is one whose
- * upstream is gone. With `atDefault`, a branch whose tip is the default
+ * upstream isn't on the remote. With `atDefault`, a branch whose tip is the default
  * branch's tip is too. With `all`, every other worktree is a candidate, and so
  * are detached ones. The default branch is never a candidate.
  */
@@ -441,7 +441,7 @@ export function pruneCandidates(
 
     let reason: PruneCandidate["reason"] | undefined;
     if (isMergedCandidate(state)) reason = "merged";
-    else if (state.goneUpstream) reason = "gone upstream";
+    else if (state.goneUpstream) reason = "not on remote";
     else if (options.atDefault && state.tipIsDefaultTip) reason = "at default";
     else if (options.all) reason = "all";
     if (reason !== undefined) candidates.push({ entry, reason, state });

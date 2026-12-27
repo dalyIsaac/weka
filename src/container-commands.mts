@@ -57,7 +57,13 @@ import {
   type PortMapping,
 } from "./devcontainer-config.mts";
 import { runScript, type InContainer } from "./container-links.mts";
-import { gitSetUpScript, hostGit, type GitSetUp } from "./git-settings.mts";
+import {
+  gitSetUpScript,
+  hostGit,
+  TRUST_SCRIPT,
+  trustedPath,
+  type GitSetUp,
+} from "./git-settings.mts";
 import {
   FORWARDED_TOKEN,
   githubEntry,
@@ -626,20 +632,41 @@ function refuseComposePorts(
 const upResultSchema = z.object({
   containerId: z.string(),
   remoteUser: z.string().default("root"),
+  remoteWorkspaceFolder: z.string().optional(),
 });
 
 /** The container that `devcontainer up` started, and its user, from what it printed. */
 function startedContainer(
   output: string,
   cwd: string,
-): InContainer | undefined {
+): (InContainer & { workspaceFolder: string | undefined }) | undefined {
   try {
-    const { containerId, remoteUser } = upResultSchema.parse(
-      JSON.parse(output.trim().split(/\r?\n/).at(-1) ?? ""),
-    );
-    return { id: containerId, user: remoteUser, cwd };
+    const { containerId, remoteUser, remoteWorkspaceFolder } =
+      upResultSchema.parse(
+        JSON.parse(output.trim().split(/\r?\n/).at(-1) ?? ""),
+      );
+    return {
+      id: containerId,
+      user: remoteUser,
+      cwd,
+      workspaceFolder: remoteWorkspaceFolder,
+    };
   } catch {
     return undefined;
+  }
+}
+
+/** Has git in the container trust the workspace, so that the config's commands can use it. */
+function trustWorkspace(
+  container: InContainer,
+  folder: string,
+  warn: (text: string) => void,
+): void {
+  try {
+    runScript(container, "0", TRUST_SCRIPT, [trustedPath(folder)]);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    warn(`couldn't have git trust ${folder} in the dev container: ${reason}`);
   }
 }
 
@@ -663,6 +690,7 @@ function prepareHistory(
 function prepareGit(
   container: InContainer,
   github: Pick<GitSetUp, "githubToken" | "githubLogin">,
+  folder: string,
   warn: (text: string) => void,
 ): void {
   try {
@@ -670,8 +698,10 @@ function prepareGit(
     const uid = runScript(container, container.user, "id -u");
     // It becomes part of a script that root runs.
     if (!/^\d+$/.test(uid)) throw new Error(`unexpected user id: ${uid}`);
-    runScript(container, "0", gitSetUpScript({ host, ...github, uid }));
-    startSigner(container.id, container.cwd, "replace", github.githubLogin);
+    const { githubToken, githubLogin } = github;
+    const setUp = { host, githubToken, githubLogin, uid, folder };
+    runScript(container, "0", gitSetUpScript(setUp));
+    startSigner(container.id, container.cwd, "replace", githubLogin);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     warn(
@@ -823,7 +853,7 @@ function setUpContainer(
   // In one go, because each `docker exec` takes a while.
   setUpTerminals(target, { command, input: `${installClis}${input}` }, warn);
   if (started) {
-    prepareGit(started, options, warn);
+    prepareGit(started, options, options.folder, warn);
     prepareHarnesses({ ...started, ...options });
   }
 }
@@ -848,15 +878,19 @@ function startContainer(
   );
   if (!started.ok) throw cliError("up", started);
 
-  const id = startedContainer(started.stdout, worktree)?.id;
-  if (id === undefined) {
+  const container = startedContainer(started.stdout, worktree);
+  if (container === undefined) {
     throw new Error("devcontainer up didn't say which container it started");
   }
+  const { id, workspaceFolder } = container;
   try {
     limitNetwork(id, worktree, limits, warn);
   } catch (error) {
     stopContainers([id], worktree);
     throw error;
+  }
+  if (workspaceFolder !== undefined) {
+    trustWorkspace(container, workspaceFolder, warn);
   }
   const commands = runDevcontainer(
     ["run-user-commands", ...folder, "--container-id", id, ...setupEnv],

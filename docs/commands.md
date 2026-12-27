@@ -259,6 +259,7 @@ Its VS Code window may stay uncoloured until the container is recreated, for exa
 ### Git
 
 Git works inside the container, because Weka mounts the repository's git directory.
+`weka up` also has git trust the workspace, even when another user owns its files.
 
 Don't run `git worktree prune` inside a container.
 It can't see the other worktrees, so it would remove their records.

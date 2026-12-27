@@ -172,6 +172,7 @@ It removes a worktree if its branch is merged, or if the branch's upstream isn't
 The second includes a branch that you made with `weka new` and haven't pushed, but only while it has no work of its own:
 no uncommitted changes, and no commits that aren't on a pushed branch.
 It skips a worktree with uncommitted, unpushed or unmerged work, unless you pass `--force`.
+A never-pushed branch with work of its own is only considered with `--all`.
 Removing a worktree also deletes its ignored files, such as `.env`.
 
 ## `weka up [<branch or name>]`

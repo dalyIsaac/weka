@@ -563,6 +563,30 @@ describe("weka prune", () => {
     assert.ok(exists(ahead));
   });
 
+  it("leaves never-pushed work in a branch that is behind or at the default branch", () => {
+    const fx = freshRepo();
+    const behind = newWorktree(fx, "behind");
+    makeDirty(behind);
+    commitIn(fx.primary, "later");
+    git(fx.primary, ["push", "-q", "origin", "main"]);
+    const tip = newWorktree(fx, "tip");
+    makeDirty(tip);
+    // Hidden from a plain git status, but still work.
+    git(fx.primary, ["config", "status.showUntrackedFiles", "no"]);
+
+    const result = weka(fx.primary, [
+      "prune",
+      "--at-default",
+      "--force",
+      "--yes",
+    ]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Nothing to prune/);
+    assert.ok(exists(behind));
+    assert.ok(exists(tip));
+  });
+
   it("removes a never-pushed branch whose commits are all on a pushed branch, with --force", () => {
     const fx = freshRepo();
     git(fx.primary, ["switch", "-q", "-c", "shared"]);

@@ -34,7 +34,7 @@ export interface BranchState {
   tipIsDefaultTip: boolean;
   /**
    * The branch was never pushed, and has uncommitted changes or commits that
-   * aren't on any remote branch.
+   * are neither in the default branch nor on any remote branch.
    */
   unpublishedWork: boolean;
 }
@@ -245,14 +245,15 @@ function noteBeforePruning(repo: string): void {
   }
 }
 
-/** Whether `branch` has commits that no remote branch has. */
-function hasOwnCommits(repo: string, branch: string): boolean {
+/** Whether `branch` has commits that are neither in `base` nor on any remote branch. */
+function hasOwnCommits(repo: string, branch: string, base: string): boolean {
   const own = git(repo, [
     "rev-list",
     "--count",
     `refs/heads/${branch}`,
     "--not",
     "--remotes",
+    base,
   ]);
   return !own.ok || Number(own.stdout) > 0;
 }
@@ -290,7 +291,9 @@ export function branchState(
   branch: string,
   base?: string,
 ): BranchState {
-  const dirty = git(worktreePath, ["status", "--porcelain"]).stdout !== "";
+  const dirty =
+    git(worktreePath, ["status", "--porcelain", "--untracked-files=normal"])
+      .stdout !== "";
 
   const ref = defaultRef(repo, base ?? defaultBranch(repo));
   const mergedIntoDefault = git(repo, [
@@ -326,7 +329,7 @@ export function branchState(
     git(repo, ["rev-parse", ref]).stdout;
 
   const unpublishedWork =
-    neverPushed(repo, branch) && (dirty || hasOwnCommits(repo, branch));
+    neverPushed(repo, branch) && (dirty || hasOwnCommits(repo, branch, ref));
 
   return {
     dirty,

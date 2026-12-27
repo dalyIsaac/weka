@@ -485,9 +485,16 @@ export function composeBuildContents(
   return contents;
 }
 
-/** Whether `docker` runs Podman. */
+/**
+ * Whether `docker` runs Podman. `docker --version` can't tell, since Podman
+ * names itself there after its executable. Only Podman's info has a `host`.
+ */
 export function isPodman(cwd: string): boolean {
-  return /podman/i.test(exec("docker", ["--version"], { cwd }).stdout);
+  const args = ["info", "--format", "{{json .}}"];
+  return (
+    "host" in
+    z.looseObject({}).parse(JSON.parse(docker(cwd, args, "docker info")))
+  );
 }
 
 /**

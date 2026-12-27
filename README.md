@@ -47,8 +47,8 @@ Uncomment the `devcontainer` section of `weka.json` to give each worktree a dev 
 `weka up`, `weka down`, `weka shell`, `weka exec`, `weka code`, `weka claude` and `weka env` default to the current worktree.
 `weka cd` and `weka path` default to the primary clone.
 In a terminal, Weka [asks for a name](docs/commands.md#prompts) that is missing.
-`weka prune` leaves a pushed branch at the default branch's tip alone, unless you pass `--at-default` or `--all`.
-It also removes a [new branch that you haven't pushed](docs/commands.md#weka-prune), if it has no work of its own.
+`weka prune` [removes](docs/commands.md#weka-prune) a new worktree that you haven't changed or pushed.
+It keeps a pushed branch whose latest commit is also the default branch's latest, unless you pass `--at-default` or `--all`.
 
 See [docs/commands.md](docs/commands.md) for arguments and aliases, or run `weka --help`.
 weka has [tab completion](docs/commands.md#weka-completion-shell) for bash, zsh, fish and PowerShell.

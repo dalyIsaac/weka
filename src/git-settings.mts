@@ -252,23 +252,36 @@ while read -r job <&3; do
 done
 `;
 
+/** The shell lines that add `path`, a shell word, to git's safe.directory. */
+const trust = (path: string): string[] => [
+  `if ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF -- ${path}; then`,
+  `  git config --system --add safe.directory ${path}`,
+  "fi",
+];
+
 /**
  * The root script that has git trust the workspace, $1, whoever owns it. The
  * containerEnv setting isn't enough: a tool can clear `GIT_*` variables before
  * it runs git, and older versions of git ignore safe.directory there.
  */
-export const TRUST_SCRIPT = `set -e
-command -v git >/dev/null || exit 0
-if ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF -- "$1"; then
-  git config --system --add safe.directory "$1"
-fi
-`;
+export const TRUST_SCRIPT = [
+  "set -e",
+  "command -v git >/dev/null || exit 0",
+  ...trust('"$1"'),
+  "",
+].join("\n");
+
+/** A folder as git compares it with safe.directory: without a trailing slash. */
+export const trustedPath = (folder: string): string =>
+  folder.replace(/\/+$/, "") || "/";
 
 export interface GitSetUp {
   host: HostGit;
   githubToken: boolean;
   /** The id of the dev container's user. */
   uid: string;
+  /** The workspace folder in the container. */
+  folder: string;
 }
 
 /**
@@ -276,7 +289,7 @@ export interface GitSetUp {
  * last time. `root` goes before every path, for weka's own tests.
  */
 export function gitSetUpScript(
-  { host, githubToken, uid }: GitSetUp,
+  { host, githubToken, uid, folder }: GitSetUp,
   root = "",
 ): string {
   const { signing, defaults } = host;
@@ -316,6 +329,8 @@ export function gitSetUpScript(
     `  if ! git config --system --get-all include.path 2>/dev/null | grep -qxF ${quote(at(GIT_DEFAULTS))}; then`,
     `    git config --system --add include.path ${quote(at(GIT_DEFAULTS))}`,
     "  fi",
+    // Again, because the config's commands may have installed git.
+    ...trust(quote(trustedPath(folder))),
     "fi",
     "",
   ].join("\n");

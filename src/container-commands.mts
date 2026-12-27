@@ -57,7 +57,12 @@ import {
   type PortMapping,
 } from "./devcontainer-config.mts";
 import { runScript, type InContainer } from "./container-links.mts";
-import { gitSetUpScript, hostGit, TRUST_SCRIPT } from "./git-settings.mts";
+import {
+  gitSetUpScript,
+  hostGit,
+  TRUST_SCRIPT,
+  trustedPath,
+} from "./git-settings.mts";
 import { githubEntry, githubHostEnv, hasGithubToken } from "./github.mts";
 import { allowedHosts, limitNetwork, type NetworkLimits } from "./network.mts";
 import { startSigner } from "./signer.mts";
@@ -652,9 +657,7 @@ function trustWorkspace(
   warn: (text: string) => void,
 ): void {
   try {
-    // git compares safe.directory with the path without a trailing slash.
-    const path = folder.replace(/\/+$/, "") || "/";
-    runScript(container, "0", TRUST_SCRIPT, [path]);
+    runScript(container, "0", TRUST_SCRIPT, [trustedPath(folder)]);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     warn(`couldn't have git trust ${folder} in the dev container: ${reason}`);
@@ -681,6 +684,7 @@ function prepareHistory(
 function prepareGit(
   container: InContainer,
   githubToken: boolean,
+  folder: string,
   warn: (text: string) => void,
 ): void {
   try {
@@ -688,7 +692,11 @@ function prepareGit(
     const uid = runScript(container, container.user, "id -u");
     // It becomes part of a script that root runs.
     if (!/^\d+$/.test(uid)) throw new Error(`unexpected user id: ${uid}`);
-    runScript(container, "0", gitSetUpScript({ host, githubToken, uid }));
+    runScript(
+      container,
+      "0",
+      gitSetUpScript({ host, githubToken, uid, folder }),
+    );
     startSigner(container.id, container.cwd, "replace");
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -836,7 +844,7 @@ function setUpContainer(
   // In one go, because each `docker exec` takes a while.
   setUpTerminals(target, { command, input: `${installClis}${input}` }, warn);
   if (started) {
-    prepareGit(started, options.githubToken, warn);
+    prepareGit(started, options.githubToken, options.folder, warn);
     prepareHarnesses({ ...started, ...options });
   }
 }

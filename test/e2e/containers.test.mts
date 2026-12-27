@@ -22,6 +22,7 @@ import {
   configHash,
 } from "../../src/devcontainer-config.mts";
 import { exec } from "../../src/exec.mts";
+import { TRUST_SCRIPT } from "../../src/git-settings.mts";
 import { canonicalPath } from "../../src/paths.mts";
 import { readRegistry, registryPath, writeRegistry } from "../../src/ports.mts";
 import { makeFakeDocker, type FakeDocker } from "../support/fake-docker.mts";
@@ -662,19 +663,35 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.doesNotMatch(readText(generatedPath(fx.worktree)), /NET_RAW/);
   });
 
-  it("has git trust the workspace before the config's commands run", async () => {
+  it("has git trust the workspace as root, before and after the config's commands", async () => {
     const fx = fixture();
     fx.config(CONFIG);
     await fx.ok(["up"]);
-    const calls = fx.fake.calls();
-    const trust = calls.findIndex(
-      ({ tool, args }) =>
-        tool === "docker" && args.at(-1)?.startsWith("/workspaces/"),
+    const root = ["-i", "-u", "0", fx.container().id, "sh", "-s", "--"];
+    const scripts = readText(join(fx.fake.dataDir, "scripts.jsonl"))
+      .trim()
+      .split("\n")
+      .map((line) =>
+        z
+          .object({ args: z.array(z.string()), input: z.string() })
+          .parse(JSON.parse(line)),
+      );
+    const [first] = scripts;
+    assert.deepEqual(first?.args, [...root, "/workspaces/feat-one"]);
+    assert.equal(first.input, TRUST_SCRIPT);
+    assert.ok(
+      scripts.some(
+        ({ args, input }) =>
+          args.join(" ") === root.join(" ") &&
+          input.includes("safe.directory '/workspaces/feat-one'"),
+      ),
     );
-    const commands = calls.findIndex(
-      ({ args }) => args[0] === "run-user-commands",
+    const calls = fx.fake.calls().map(({ args }) => args);
+    const trusted = calls.findIndex(
+      (args) => args.at(-1) === "/workspaces/feat-one",
     );
-    assert.ok(trust !== -1 && trust < commands);
+    const commands = calls.findIndex((args) => args[0] === "run-user-commands");
+    assert.ok(trusted !== -1 && trusted < commands);
   });
 
   it("warns about unknown hosts in weka.json, but not about default ones", async () => {

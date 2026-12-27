@@ -862,6 +862,13 @@ function dockerExec(rest) {
     console.error("no iptables");
     return 1;
   }
+  // Kept for the tests to look at.
+  if (script !== "") {
+    appendFileSync(
+      join(dir, "scripts.jsonl"),
+      `${JSON.stringify({ args: rest, input: script })}\n`,
+    );
+  }
   if (script.includes("weka_title"))
     return execInside(rest[3], { input: script });
   const runs = (text) => [script, ...rest].some((arg) => arg.includes(text));

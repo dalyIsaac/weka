@@ -88,8 +88,8 @@ Uncomment `devcontainer` and set it up before you run `weka new`, which needs it
 
 If the name matches a local or remote branch, that branch is used.
 Otherwise, a new branch is created from the [default branch](weka-json.md#default-branch).
-Its upstream is the branch of the same name on `origin`, so `git push` and `git pull` need no arguments once it is pushed.
-Until then, `git status` says that the upstream is gone, which is expected.
+Its upstream is the branch of the same name on `origin`, so `git push` and `git pull` need no arguments.
+That branch doesn't exist on `origin` before your first `git push`, so until you push, `git pull` fails and `git status` says that the upstream is gone.
 A repository without an `origin` gets no upstream.
 
 The worktree goes in `worktreesFolder` from `weka.json`, or else in `<repo-name>.worktrees/` beside the clone.

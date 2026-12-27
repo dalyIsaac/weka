@@ -231,14 +231,18 @@ fi
 const tokenScript = (dir: string): string => `#!/bin/sh
 # 'weka up' writes this file.
 ${ALIVE}
+umask 022
 t=\${GH_TOKEN:-$GITHUB_TOKEN}
 pid=$(cat ${dir}/pid 2>/dev/null)
 if [ -n "$t" ] && [ "$t" = "$${FORWARDED_TOKEN}" ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
   trap 'rm -rf "$job"' EXIT
   trap 'exit 130' HUP INT TERM
+  # For root, whose folder the relay's user couldn't read. Only that user and root get here.
+  chmod 777 "$job"
   printf '${TOKEN_REQUEST.replace("\n", "\\n")}' | base64 | tr -d '\\r\\n' > "$job/payload"
   echo "\${job##*/}" > ${dir}/queue
-  while [ ! -e "$job/done" ] && alive "$pid"; do sleep 0.1; done
+  i=0
+  while [ ! -e "$job/done" ] && [ "$i" -lt 600 ] && alive "$pid"; do sleep 0.1; i=$((i + 1)); done
   if [ -s "$job/ok" ]; then t=$(cat "$job/ok"); fi
 fi
 printf %s "$t"
@@ -247,23 +251,31 @@ printf %s "$t"
 /** Runs the image's \`gh\` with the current token. */
 const ghScript = (tokenFile: string, real: string): string => `#!/bin/sh
 ${GH_MARKER}: 'weka up' writes this file.
-t=$(${tokenFile})
-if [ -n "$t" ]; then
-  if [ "$t" != "$GH_TOKEN" ]; then export GH_TOKEN="$t" ${FORWARDED_TOKEN}="$t"; fi
+if [ -x ${tokenFile} ]; then
+  t=$(${tokenFile})
+  # Only a swapped token counts as forwarded, never one that was set here.
+  if [ "$t" != "\${GH_TOKEN:-$GITHUB_TOKEN}" ]; then export GH_TOKEN="$t" ${FORWARDED_TOKEN}="$t"; fi
 fi
 exec ${real} "$@"
 `;
 
-/** Puts ghScript where \`gh\` is, so that it runs whatever PATH a process has. */
+/**
+ * Puts ghScript where \`gh\` is, so that it runs whatever PATH a process has. A
+ * failure leaves \`gh\` as it was, and the rest of the set-up goes on.
+ */
 function wrapGh(tokenFile: string): string[] {
-  const script = ghScript(tokenFile, '"$0.weka-real"');
+  const script = ghScript(tokenFile, '"@REAL@"');
+  const marked = `grep -q ${quote(`^${GH_MARKER}`)} "$gh"`;
   return [
     "gh=$(command -v gh || true)",
-    'if [ -n "$gh" ]; then',
-    `  if ! grep -q ${quote(`^${GH_MARKER}`)} "$gh"; then mv -f "$gh" "$gh.weka-real"; fi`,
-    `  printf %s ${quote(script)} > "$gh.new"`,
-    '  chmod 755 "$gh.new"',
-    '  mv -f "$gh.new" "$gh"',
+    // A link to weka's script works as it is.
+    `if [ -n "$gh" ] && ! { [ -L "$gh" ] && ${marked}; }; then`,
+    // A new name each time: root mustn't write through a link that was put there.
+    '  new=$(mktemp "$gh.XXXXXX") &&',
+    `    printf %s ${quote(script)} | sed "s|@REAL@|$gh.weka-real|" > "$new" &&`,
+    '    chmod 755 "$new" &&',
+    `    { ${marked} || mv -f "$gh" "$gh.weka-real"; } &&`,
+    '    mv -f "$new" "$gh" || rm -f "$new"',
     "fi",
   ];
 }
@@ -354,7 +366,13 @@ export function gitSetUpScript(
       ? [`chmod 755 ${quote(at(TOKEN_SCRIPT))}`]
       : [`rm -f ${quote(at(TOKEN_SCRIPT))}`]),
     ...(!relays
-      ? [`rm -f ${quote(at(SIGN_RELAY))}`]
+      ? [
+          // Ends one that still serves, such as for a login that isn't forwarded now.
+          inRoot(ALIVE),
+          `pid=$(cat ${quote(`${dir}/pid`)} 2>/dev/null || true)`,
+          'if alive "$pid"; then kill "$pid"; fi',
+          `rm -f ${quote(at(SIGN_RELAY))}`,
+        ]
       : [
           `mkdir -p ${quote(dir)}`,
           `chmod 700 ${quote(dir)}`,

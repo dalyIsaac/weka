@@ -41,5 +41,6 @@ export function isolatedGitEnv(
     GH_CONFIG_DIR: NULL_DEVICE,
     GH_TOKEN: "",
     GITHUB_TOKEN: "",
+    WEKA_GH_TOKEN: "",
   };
 }

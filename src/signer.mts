@@ -16,7 +16,7 @@ import {
   hostGit,
   type Signing,
 } from "./git-settings.mts";
-import { hostToken } from "./github.mts";
+import { storedToken } from "./github.mts";
 
 /** Hidden: weka starts itself with it. */
 export const SIGNER_COMMAND = "__sign";
@@ -160,7 +160,7 @@ function serve(
   login: boolean,
 ): Promise<void> {
   // Asked each time: `gh` refreshes a token that has expired.
-  const token = login ? () => hostToken(tmpdir()) : undefined;
+  const token = login ? () => storedToken(tmpdir()) : undefined;
   return new Promise((done) => {
     let buffer = "";
     relay.stdout?.setEncoding("latin1").on("data", (chunk: string) => {

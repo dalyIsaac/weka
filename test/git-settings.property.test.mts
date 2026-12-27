@@ -6,6 +6,8 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -171,7 +173,10 @@ describe("requests for the GitHub token", () => {
 
 /** Runs the container's scripts on this machine, with a `gh` that prints its token. */
 async function withContainerGh(
-  test: (gh: (env: Record<string, string>) => Promise<string>) => Promise<void>,
+  test: (
+    gh: (env: Record<string, string>) => Promise<string>,
+    root: string,
+  ) => Promise<void>,
 ): Promise<void> {
   await withTempDirAsync(async (root) => {
     const bin = join(root, "bin");
@@ -196,6 +201,7 @@ async function withContainerGh(
       const set = spawnSync("sh", ["-s"], { input: script, env });
       assert.equal(set.status, 0, String(set.stderr));
     }
+    symlinkSync(join(bin, "gh"), join(root, "gh"));
     const relay = spawn("sh", [join(root, "etc/weka/sign-relay"), "replace"]);
     relay.stdout.setEncoding("latin1").on("data", (chunk: string) => {
       for (const request of chunk.split("\n").filter(Boolean)) {
@@ -207,18 +213,25 @@ async function withContainerGh(
         if (reply !== undefined) relay.stdin.write(reply);
       }
     });
-    const pid = join(root, "etc/weka/signing/pid");
-    while (!existsSync(pid) || readFileSync(pid, "utf8") === "") {
-      // oxlint-disable-next-line no-await-in-loop -- it polls until the relay is up
-      await setTimeout(20);
-    }
     try {
+      const pid = join(root, "etc/weka/signing/pid");
+      for (
+        let i = 0;
+        !existsSync(pid) || readFileSync(pid, "utf8") === "";
+        i++
+      ) {
+        assert.ok(i < 500, "the relay didn't start");
+        // oxlint-disable-next-line no-await-in-loop -- it polls until the relay is up
+        await setTimeout(20);
+      }
       await test(async (extra) => {
-        const child = spawn(join(bin, "gh"), [], {
+        // Through a link, as some PATHs have it.
+        const child = spawn(join(root, "gh"), [], {
           env: { ...env, ...extra },
+          timeout: 10_000,
         });
         return await readAll(child.stdout);
-      });
+      }, root);
     } finally {
       const closed = once(relay, "close");
       relay.stdin.end();
@@ -240,7 +253,18 @@ describe(
         assert.equal(await gh(forwarded), "new");
         assert.equal(await gh({ ...forwarded, GH_TOKEN: "own" }), "own");
         assert.equal(await gh({ GH_TOKEN: "own" }), "own");
+        // Left unset, so that nothing under it takes it for the forwarded one.
+        assert.equal(await gh({ GITHUB_TOKEN: "own" }), "");
         assert.equal(await gh({}), "");
+      }));
+
+    it("still runs after a set-up without the login", () =>
+      withContainerGh(async (gh, root) => {
+        rmSync(join(root, "etc/weka/github-token"));
+        assert.equal(
+          await gh({ GH_TOKEN: "old", WEKA_GH_TOKEN: "old" }),
+          "old",
+        );
       }));
   },
 );

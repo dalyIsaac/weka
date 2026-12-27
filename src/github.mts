@@ -67,14 +67,34 @@ export function githubEntry(
       };
 }
 
-/** The host's GitHub login. `gh` itself prefers GH_TOKEN and GITHUB_TOKEN to its own login. */
-export function hostToken(cwd: string): string {
+/** The variable of the host's environment that holds a token, if one does. */
+const envToken = (): string | undefined =>
+  TOKEN_NAMES.map((name) => process.env[name]).find(Boolean);
+
+const clean = (token: string | undefined): string =>
+  token !== undefined && /^[\x21-\x7e]+$/.test(token) ? token : "";
+
+/** What `gh auth token` prints. It refreshes an expired token first. */
+function ghToken(cwd: string, env?: NodeJS.ProcessEnv): string | undefined {
   const args = ["auth", "token", "--hostname", "github.com"];
-  const result = exec("gh", args, { cwd, timeoutMs: 10_000 });
-  const token = result.ok
-    ? result.stdout
-    : TOKEN_NAMES.map((name) => process.env[name]).find(Boolean);
-  return token !== undefined && /^[\x21-\x7e]+$/.test(token) ? token : "";
+  // Long, because stopping `gh` while it refreshes can lose the login.
+  const options = { cwd, timeoutMs: 60_000, ...(env && { env }) };
+  const result = exec("gh", args, options);
+  return result.ok ? result.stdout : undefined;
+}
+
+/** The host's GitHub login. `gh` itself prefers GH_TOKEN and GITHUB_TOKEN to its own login. */
+function hostToken(cwd: string): string {
+  return clean(ghToken(cwd) ?? envToken());
+}
+
+/**
+ * The token that `gh auth login` stored, without the environment's variables:
+ * a process that keeps running has old copies of them.
+ */
+export function storedToken(cwd: string): string {
+  const env = { ...process.env, GH_TOKEN: "", GITHUB_TOKEN: "" };
+  return clean(ghToken(cwd, env));
 }
 
 /** What the dev container CLI and VS Code need in their environment for githubEntry. */
@@ -85,9 +105,11 @@ export function githubHostEnv(
 ): Record<string, string> {
   if (ownTokens(devcontainer, declared).length > 0) return {};
   const token = hostToken(cwd);
-  return token === ""
-    ? {}
-    : { [GITHUB_TOKEN]: token, [FORWARDED_TOKEN]: token };
+  if (token === "") return {};
+  // `gh` never refreshes a token from a variable, so there is nothing to ask for.
+  return envToken() === undefined
+    ? { [GITHUB_TOKEN]: token, [FORWARDED_TOKEN]: token }
+    : { [GITHUB_TOKEN]: token };
 }
 
 /** Whether the container gets a token. `hostEnv` is what githubHostEnv returned. */

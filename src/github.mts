@@ -67,9 +67,23 @@ export function githubEntry(
       };
 }
 
-/** The variable of the host's environment that holds a token, if one does. */
-const envToken = (): string | undefined =>
-  TOKEN_NAMES.map((name) => process.env[name]).find(Boolean);
+/**
+ * The host's environment without a token that weka forwarded. A terminal of the
+ * VS Code that `weka code` started has one, and it may have expired.
+ */
+function hostEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const name of TOKEN_NAMES) {
+    if (env[name] === env[FORWARDED_TOKEN]) delete env[name];
+  }
+  return env;
+}
+
+/** The variable of the host's environment that holds a token of the user's, if one does. */
+function envToken(): string | undefined {
+  const env = hostEnvironment();
+  return TOKEN_NAMES.map((name) => env[name]).find(Boolean);
+}
 
 const clean = (token: string | undefined): string =>
   token !== undefined && /^[\x21-\x7e]+$/.test(token) ? token : "";
@@ -85,7 +99,7 @@ function ghToken(cwd: string, env?: NodeJS.ProcessEnv): string | undefined {
 
 /** The host's GitHub login. `gh` itself prefers GH_TOKEN and GITHUB_TOKEN to its own login. */
 function hostToken(cwd: string): string {
-  return clean(ghToken(cwd) ?? envToken());
+  return clean(ghToken(cwd, hostEnvironment()) ?? envToken());
 }
 
 /**

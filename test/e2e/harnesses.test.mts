@@ -349,6 +349,9 @@ describe("the GitHub login", () => {
     assert.equal(fx.weka(marked, stored).stdout, "secret-gh");
     const set = { ...inside, GITHUB_TOKEN: "secret-variable" };
     assert.equal(fx.weka(marked, set).stdout, "");
+    // As in a terminal of the VS Code that `weka code` started.
+    const inherited = { ...stored, GH_TOKEN: "old", WEKA_GH_TOKEN: "old" };
+    assert.equal(fx.weka(marked, inherited).stdout, "secret-gh");
     const variable = { ...seen, GITHUB_TOKEN: "secret-variable" };
     assert.equal(fx.weka(print, variable).stdout, "secret-variable");
 

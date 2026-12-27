@@ -1259,6 +1259,9 @@ function up(rest) {
       outcome: "success",
       containerId: container.id,
       remoteUser: workspace.config.remoteUser ?? "root",
+      remoteWorkspaceFolder:
+        workspace.config.workspaceFolder ??
+        `/workspaces/${basename(workspace.folder)}`,
     }),
   );
   return 0;

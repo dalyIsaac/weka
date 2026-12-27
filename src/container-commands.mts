@@ -57,7 +57,7 @@ import {
   type PortMapping,
 } from "./devcontainer-config.mts";
 import { runScript, type InContainer } from "./container-links.mts";
-import { gitSetUpScript, hostGit } from "./git-settings.mts";
+import { gitSetUpScript, hostGit, TRUST_SCRIPT } from "./git-settings.mts";
 import { githubEntry, githubHostEnv, hasGithubToken } from "./github.mts";
 import { allowedHosts, limitNetwork, type NetworkLimits } from "./network.mts";
 import { startSigner } from "./signer.mts";
@@ -621,20 +621,43 @@ function refuseComposePorts(
 const upResultSchema = z.object({
   containerId: z.string(),
   remoteUser: z.string().default("root"),
+  remoteWorkspaceFolder: z.string().optional(),
 });
 
 /** The container that `devcontainer up` started, and its user, from what it printed. */
 function startedContainer(
   output: string,
   cwd: string,
-): InContainer | undefined {
+): (InContainer & { workspaceFolder: string | undefined }) | undefined {
   try {
-    const { containerId, remoteUser } = upResultSchema.parse(
-      JSON.parse(output.trim().split(/\r?\n/).at(-1) ?? ""),
-    );
-    return { id: containerId, user: remoteUser, cwd };
+    const { containerId, remoteUser, remoteWorkspaceFolder } =
+      upResultSchema.parse(
+        JSON.parse(output.trim().split(/\r?\n/).at(-1) ?? ""),
+      );
+    return {
+      id: containerId,
+      user: remoteUser,
+      cwd,
+      workspaceFolder: remoteWorkspaceFolder,
+    };
   } catch {
     return undefined;
+  }
+}
+
+/** Has git in the container trust the workspace, so that the config's commands can use it. */
+function trustWorkspace(
+  container: InContainer,
+  folder: string,
+  warn: (text: string) => void,
+): void {
+  try {
+    // git compares safe.directory with the path without a trailing slash.
+    const path = folder.replace(/\/+$/, "") || "/";
+    runScript(container, "0", TRUST_SCRIPT, [path]);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    warn(`couldn't have git trust ${folder} in the dev container: ${reason}`);
   }
 }
 
@@ -838,15 +861,19 @@ function startContainer(
   );
   if (!started.ok) throw cliError("up", started);
 
-  const id = startedContainer(started.stdout, worktree)?.id;
-  if (id === undefined) {
+  const container = startedContainer(started.stdout, worktree);
+  if (container === undefined) {
     throw new Error("devcontainer up didn't say which container it started");
   }
+  const { id, workspaceFolder } = container;
   try {
     limitNetwork(id, worktree, limits, warn);
   } catch (error) {
     stopContainers([id], worktree);
     throw error;
+  }
+  if (workspaceFolder !== undefined) {
+    trustWorkspace(container, workspaceFolder, warn);
   }
   const commands = runDevcontainer(
     ["run-user-commands", ...folder, "--container-id", id, ...setupEnv],

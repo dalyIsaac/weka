@@ -662,6 +662,21 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.doesNotMatch(readText(generatedPath(fx.worktree)), /NET_RAW/);
   });
 
+  it("has git trust the workspace before the config's commands run", async () => {
+    const fx = fixture();
+    fx.config(CONFIG);
+    await fx.ok(["up"]);
+    const calls = fx.fake.calls();
+    const trust = calls.findIndex(
+      ({ tool, args }) =>
+        tool === "docker" && args.at(-1)?.startsWith("/workspaces/"),
+    );
+    const commands = calls.findIndex(
+      ({ args }) => args[0] === "run-user-commands",
+    );
+    assert.ok(trust !== -1 && trust < commands);
+  });
+
   it("warns about unknown hosts in weka.json, but not about default ones", async () => {
     const fx = fixture();
     const unknown = async (hosts: string): Promise<string> => {

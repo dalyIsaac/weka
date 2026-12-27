@@ -252,6 +252,18 @@ while read -r job <&3; do
 done
 `;
 
+/**
+ * The root script that has git trust the workspace, $1, whoever owns it. The
+ * containerEnv setting isn't enough: a tool can clear `GIT_*` variables before
+ * it runs git, and older versions of git ignore safe.directory there.
+ */
+export const TRUST_SCRIPT = `set -e
+command -v git >/dev/null || exit 0
+if ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF -- "$1"; then
+  git config --system --add safe.directory "$1"
+fi
+`;
+
 export interface GitSetUp {
   host: HostGit;
   githubToken: boolean;

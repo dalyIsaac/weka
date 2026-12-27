@@ -12,6 +12,7 @@ import {
   gitConfigText,
   gitSetUpScript,
   parseHostGit,
+  TRUST_SCRIPT,
 } from "../src/git-settings.mts";
 import { CREDENTIAL_HELPER } from "../src/github.mts";
 import { answer, isGitObject } from "../src/signer.mts";
@@ -190,6 +191,30 @@ describe(
             );
             spawnSync("sh", ["-s"], { input: off, env });
             assert.equal(existsSync(join(root, "etc/weka/sign")), false);
+          });
+        },
+        { testCases: 20 },
+      );
+    });
+
+    it("has git trust any workspace, once", () => {
+      hegel.test(
+        (tc) => {
+          const folder = `/workspaces/${tc.draw(line)}`;
+          withTempDir((root) => {
+            const system = join(root, "system");
+            const env = { ...process.env, GIT_CONFIG_SYSTEM: system };
+            const options = {
+              input: TRUST_SCRIPT,
+              env,
+              encoding: "utf8",
+            } as const;
+            for (let i = 0; i < 2; i++) {
+              const result = spawnSync("sh", ["-s", "--", folder], options);
+              assert.equal(result.status, 0, result.stderr);
+            }
+            const args = ["config", "-f", system, "--null", "--get-all"];
+            assert.equal(git([...args, "safe.directory"]), `${folder}\0`);
           });
         },
         { testCases: 20 },

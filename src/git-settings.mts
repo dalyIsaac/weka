@@ -195,6 +195,8 @@ case " $* " in
   *' -bsau '*) ;;
   *) exec ${program} "$@" ;;
 esac
+# The folder is its owner's to change, so no other user, root included, may work in it.
+[ -O ${dir} ] || fail "only the dev container's user can sign"
 pid=$(cat ${dir}/pid 2>/dev/null)
 gone="can't sign, because weka isn't running on your machine for this container. Run 'weka up' there."
 alive "$pid" || fail "$gone"

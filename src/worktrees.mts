@@ -420,12 +420,23 @@ export function entryState(
     : branchState(repo, entry.path, entry.branch, current);
 }
 
+/** Why `prune` would remove a worktree in this state, or undefined when it wouldn't. */
+function pruneReason(
+  state: BranchState,
+  { all, atDefault }: { all: boolean; atDefault?: boolean },
+): PruneCandidate["reason"] | undefined {
+  if (isMergedCandidate(state)) return "merged";
+  if (state.goneUpstream && !state.unpublishedWork) return "not on remote";
+  if (atDefault && state.tipIsDefaultTip) return "at default";
+  return all ? "all" : undefined;
+}
+
 /**
  * The worktrees that `prune` would remove, relative to the default branch
  * `base` (default: defaultBranch(repo)).
  * A merged branch is a candidate (see isMergedCandidate), as is one whose
- * upstream isn't on the remote, unless it has unpublished work. With `atDefault`, a branch whose tip is the default
- * branch's tip is too. With `all`, every other worktree is a candidate, and so
+ * upstream isn't on the remote, unless it has unpublished work. With
+ * `atDefault`, a branch whose tip is the default branch's tip is too. With `all`, every other worktree is a candidate, and so
  * are detached ones. The default branch is never a candidate.
  */
 export function pruneCandidates(
@@ -440,12 +451,7 @@ export function pruneCandidates(
 
     const state = entryState(repo, entry, base);
 
-    let reason: PruneCandidate["reason"] | undefined;
-    if (isMergedCandidate(state)) reason = "merged";
-    else if (state.goneUpstream && !state.unpublishedWork)
-      reason = "not on remote";
-    else if (options.atDefault && state.tipIsDefaultTip) reason = "at default";
-    else if (options.all) reason = "all";
+    const reason = pruneReason(state, options);
     if (reason !== undefined) candidates.push({ entry, reason, state });
   }
   return candidates;

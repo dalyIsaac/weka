@@ -1,5 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+
+import { exec } from "./exec.mts";
 
 /** The outcome of a git command. `stdout` and `stderr` are trimmed. */
 export interface GitResult {
@@ -282,6 +285,21 @@ export function deleteBranch(
 }
 
 /**
+ * Whether the worktree at `path` may have uncommitted changes, erring on the side
+ * of yes: a `git status` that fails counts, and so does one with more output than
+ * git() allows. A worktree whose folder is missing has none.
+ */
+function mayBeDirty(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const status = exec(
+    "git",
+    ["status", "--porcelain", "--untracked-files=normal"],
+    { cwd: path },
+  );
+  return !status.ok || status.stdout !== "";
+}
+
+/**
  * The state of `branch`, checked out at `worktreePath`, relative to the default
  * branch `base` (default: defaultBranch(repo)) and its upstream.
  */
@@ -329,7 +347,8 @@ export function branchState(
     git(repo, ["rev-parse", ref]).stdout;
 
   const unpublishedWork =
-    neverPushed(repo, branch) && (dirty || hasOwnCommits(repo, branch, ref));
+    neverPushed(repo, branch) &&
+    (mayBeDirty(worktreePath) || hasOwnCommits(repo, branch, ref));
 
   return {
     dirty,

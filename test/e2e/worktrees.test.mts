@@ -587,6 +587,31 @@ describe("weka prune", () => {
     assert.ok(exists(tip));
   });
 
+  it("keeps a never-pushed branch when git status fails", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "broken");
+    makeDirty(path);
+    const index = git(path, ["rev-parse", "--git-path", "index"]).trim();
+    writeFileSync(index, "not an index");
+
+    const result = weka(fx.primary, ["prune", "--force", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Nothing to prune/);
+    assert.ok(exists(path));
+  });
+
+  it("removes never-pushed work with --all and --force", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "scratch");
+    makeDirty(path);
+
+    const result = weka(fx.primary, ["prune", "--all", "--force", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path));
+  });
+
   it("removes a never-pushed branch whose commits are all on a pushed branch, with --force", () => {
     const fx = freshRepo();
     git(fx.primary, ["switch", "-q", "-c", "shared"]);

@@ -569,12 +569,7 @@ describe("weka prune", () => {
     commitIn(fx.primary, "shared");
     git(fx.primary, ["push", "-q", "origin", "shared"]);
     git(fx.primary, ["switch", "-q", "main"]);
-    const created = weka(fx.primary, [
-      "new",
-      "copy",
-      "--from",
-      "origin/shared",
-    ]);
+    const made = weka(fx.primary, ["new", "copy", "--from", "origin/shared"]);
     assert.equal(made.status, 0, made.stderr);
 
     const result = weka(fx.primary, ["prune", "--force", "--yes"]);

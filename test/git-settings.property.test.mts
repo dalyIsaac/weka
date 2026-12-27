@@ -12,6 +12,8 @@ import {
   gitConfigText,
   gitSetUpScript,
   parseHostGit,
+  TRUST_SCRIPT,
+  trustedPath,
 } from "../src/git-settings.mts";
 import { CREDENTIAL_HELPER } from "../src/github.mts";
 import { answer, isGitObject } from "../src/signer.mts";
@@ -160,7 +162,7 @@ describe(
             } as const;
             const uid = String(process.getuid?.() ?? 0);
             const script = gitSetUpScript(
-              { host, githubToken: true, uid },
+              { host, githubToken: true, uid, folder: `/workspaces/${name}/` },
               root,
             );
             const system = join(root, "system");
@@ -178,6 +180,8 @@ describe(
             assert.deepEqual(run(), run());
             const args = ["config", "--includes", "-f", system, "--null"];
             assert.equal(git([...args, "--get", "user.name"]), `${name}\0`);
+            const trusted = git([...args, "--get-all", "safe.directory"]);
+            assert.equal(trusted, `${trustedPath(`/workspaces/${name}`)}\0`);
 
             // Turning signing off removes the script.
             const off = gitSetUpScript(
@@ -185,11 +189,36 @@ describe(
                 host: { signing: undefined, defaults: {} },
                 githubToken: false,
                 uid,
+                folder: "/workspaces/one",
               },
               root,
             );
             spawnSync("sh", ["-s"], { input: off, env });
             assert.equal(existsSync(join(root, "etc/weka/sign")), false);
+          });
+        },
+        { testCases: 20 },
+      );
+    });
+
+    it("has git trust any workspace, once", () => {
+      hegel.test(
+        (tc) => {
+          const folder = `/workspaces/${tc.draw(line)}`;
+          withTempDir((root) => {
+            const system = join(root, "system");
+            const env = { ...process.env, GIT_CONFIG_SYSTEM: system };
+            const options = {
+              input: TRUST_SCRIPT,
+              env,
+              encoding: "utf8",
+            } as const;
+            for (let i = 0; i < 2; i++) {
+              const result = spawnSync("sh", ["-s", "--", folder], options);
+              assert.equal(result.status, 0, result.stderr);
+            }
+            const args = ["config", "-f", system, "--null", "--get-all"];
+            assert.equal(git([...args, "safe.directory"]), `${folder}\0`);
           });
         },
         { testCases: 20 },

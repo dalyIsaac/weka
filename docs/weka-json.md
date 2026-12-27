@@ -324,6 +324,8 @@ A fresh clone has no copy until you run `weka up` or `weka new`.
 
 In a Node.js project that depends on Weka, you can use `@dalyisaac/weka/schema.json` instead.
 
+In the `devcontainer` section, editors complete and check `customizations.vscode`: `extensions`, `settings`, `devPort` and `mcp`.
+
 The schema and Weka differ in two ways:
 
 - The schema checks every dev container property, so an editor may flag something that Weka passes on to the dev container CLI.

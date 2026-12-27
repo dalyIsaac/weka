@@ -167,6 +167,9 @@ describe("schema and validator equivalence", () => {
 const devcontainerPlain = (value: unknown): boolean =>
   schemaAccepts({ minimumVersion: "0.1.0", devcontainer: value });
 
+const customizationsAccepted = (customizations: unknown): boolean =>
+  devcontainerPlain({ image: "x", customizations });
+
 describe("devcontainer section in the embedded schema", () => {
   it("accepts generated devcontainers", () => {
     hegel.test(
@@ -328,6 +331,41 @@ describe("devcontainer section in the embedded schema", () => {
     );
   });
 
+  it("checks customizations.vscode", () => {
+    assert.equal(
+      customizationsAccepted({
+        vscode: {
+          extensions: [
+            "dbaeumer.vscode-eslint",
+            "-ms-dotnettools.csharp",
+            "ms-python.python@2024.1.0",
+            "rust-lang.rust-analyzer@prerelease",
+          ],
+          settings: { "editor.formatOnSave": true },
+          devPort: 1234,
+          mcp: { servers: {} },
+          other: true,
+        },
+        jetbrains: { backend: "IntelliJ" },
+      }),
+      true,
+    );
+    for (const vscode of [
+      [],
+      { extensions: "dbaeumer.vscode-eslint" },
+      { extensions: ["vscode-eslint"] },
+      { settings: [] },
+      { devPort: "1234" },
+      { mcp: true },
+    ]) {
+      assert.equal(
+        customizationsAccepted({ vscode }),
+        false,
+        JSON.stringify(vscode),
+      );
+    }
+  });
+
   it("has none of the unsupported properties anywhere", () => {
     const defs = packagedSchema["$defs"];
     const found: string[] = [];
@@ -388,6 +426,22 @@ describe("buildSchema on a changed devcontainer schema", () => {
       $ref: "https://example.com/other.json",
     });
     assert.throws(() => buildSchema(version, changed), /unsupported \$ref/);
+  });
+
+  it("throws when customizations is missing from it", () => {
+    const changed = structuredClone(vendoredDevcontainer);
+    const definitions: unknown = changed["definitions"];
+    assert.ok(typeof definitions === "object" && definitions !== null);
+    for (const definition of Object.values(definitions)) {
+      const properties: unknown = Reflect.get(definition, "properties");
+      if (typeof properties === "object" && properties !== null) {
+        Reflect.deleteProperty(properties, "customizations");
+      }
+    }
+    assert.throws(
+      () => buildSchema(version, changed),
+      /'customizations' isn't in the devcontainer schema/,
+    );
   });
 
   it("throws when an unsupported key is missing from it", () => {

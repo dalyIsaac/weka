@@ -1,4 +1,7 @@
-/** Signs commits and tags on the host for a dev container, in a process of its own. */
+/**
+ * Signs commits and tags, and gives the current GitHub token, on the host for a
+ * dev container, in a process of its own.
+ */
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,15 +12,20 @@ import { exec, hideProgramWindows, start, type ExecResult } from "./exec.mts";
 import {
   SIGN_DIR,
   SIGN_RELAY,
+  TOKEN_REQUEST,
   hostGit,
   type Signing,
 } from "./git-settings.mts";
+import { hostToken } from "./github.mts";
 
 /** Hidden: weka starts itself with it. */
 export const SIGNER_COMMAND = "__sign";
 
 /** `replace` ends a signer that runs for the container already, and `keep` leaves it. */
 type Mode = "replace" | "keep";
+
+/** Given to the signer when the container may ask for the host's GitHub login. */
+const LOGIN = "github";
 
 /** Far more than a commit or tag. Stops a container from filling the host's memory. */
 const MAX_REQUEST = 32 * 1024 * 1024;
@@ -111,10 +119,18 @@ function sign(payload: Buffer, signing: Signing): string {
   }
 }
 
+function currentToken(token: (() => string) | undefined): string {
+  if (token === undefined) throw new Error("the GitHub login isn't forwarded");
+  const current = token();
+  if (current === "") throw new Error("there is no GitHub login on the host");
+  return current;
+}
+
 /** The answer to one line from the relay, or undefined when it isn't a request. */
 export function answer(
   line: string,
   signing: () => Signing | undefined,
+  token?: () => string,
 ): string | undefined {
   const [, job, text] =
     /^(job\.[A-Za-z0-9]+) ([A-Za-z0-9+/=]+)$/.exec(line) ?? [];
@@ -122,9 +138,13 @@ export function answer(
   const reply = (status: "ok" | "error", body: string): string =>
     `${job} ${status} ${Buffer.from(body).toString("base64")}\n`;
   try {
+    const payload = Buffer.from(text, "base64");
+    if (payload.toString() === TOKEN_REQUEST) {
+      return reply("ok", currentToken(token));
+    }
     const how = signing();
     if (how === undefined) throw new Error("git isn't set up to sign there");
-    return reply("ok", sign(Buffer.from(text, "base64"), how));
+    return reply("ok", sign(payload, how));
   } catch (error) {
     return reply(
       "error",
@@ -134,7 +154,13 @@ export function answer(
 }
 
 /** Answers the relay's requests until it ends. */
-function serve(relay: ChildProcess, worktree: string): Promise<void> {
+function serve(
+  relay: ChildProcess,
+  worktree: string,
+  login: boolean,
+): Promise<void> {
+  // Asked each time: `gh` refreshes a token that has expired.
+  const token = login ? () => hostToken(tmpdir()) : undefined;
   return new Promise((done) => {
     let buffer = "";
     relay.stdout?.setEncoding("latin1").on("data", (chunk: string) => {
@@ -144,7 +170,8 @@ function serve(relay: ChildProcess, worktree: string): Promise<void> {
       buffer = lines.pop() ?? "";
       for (const line of lines) {
         // Read again each time, so that a new key works straight away.
-        const reply = answer(line, () => hostGit(worktree).signing);
+        const signing = () => hostGit(worktree).signing;
+        const reply = answer(line, signing, token);
         if (reply !== undefined) relay.stdin?.write(reply);
       }
     });
@@ -162,7 +189,7 @@ function serve(relay: ChildProcess, worktree: string): Promise<void> {
 /** Runs in the background until the container stops. Its arguments are startSigner's. */
 export async function runSigner(args: readonly string[]): Promise<void> {
   hideProgramWindows();
-  const [id, worktree, mode] = args;
+  const [id, worktree, mode, login] = args;
   if (id === undefined || worktree === undefined || mode === undefined) return;
   // The relay runs as the dev container's user, who owns this folder.
   const owner = exec("docker", [
@@ -187,20 +214,25 @@ export async function runSigner(args: readonly string[]): Promise<void> {
     mode,
   ];
   const relay = start("docker", command);
-  if (relay !== undefined) await serve(relay, worktree);
+  if (relay !== undefined) await serve(relay, worktree, login === LOGIN);
 }
 
 /**
- * Starts a background process that signs for the container until it stops, if the
- * host is set up to sign.
+ * Starts a background process that serves the container until it stops, if the
+ * host is set up to sign or `login` says that it gets the host's GitHub login.
  */
-export function startSigner(id: string, worktree: string, mode: Mode): void {
-  if (hostGit(worktree).signing === undefined) return;
+export function startSigner(
+  id: string,
+  worktree: string,
+  mode: Mode,
+  login: boolean,
+): void {
+  if (!login && hostGit(worktree).signing === undefined) return;
   const cli = import.meta.url.endsWith(".mts") ? "cli.mts" : "cli.mjs";
   const program = fileURLToPath(new URL(cli, import.meta.url));
   const child = spawn(
     process.execPath,
-    [program, SIGNER_COMMAND, id, worktree, mode],
+    [program, SIGNER_COMMAND, id, worktree, mode, ...(login ? [LOGIN] : [])],
     {
       // Windows can't remove a folder that a process runs in, such as the worktree.
       cwd: tmpdir(),

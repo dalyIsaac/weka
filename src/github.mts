@@ -7,6 +7,15 @@ import type { DeclaredVariable } from "./env.mts";
 /** The variable that gives `gh`, and git through CREDENTIAL_HELPER, the GitHub login. */
 const GITHUB_TOKEN = "GH_TOKEN";
 
+/**
+ * A copy of the token that weka forwards. While GH_TOKEN still equals it,
+ * nothing in the container has chosen another, so a fresh one can take its place.
+ */
+export const FORWARDED_TOKEN = "WEKA_GH_TOKEN";
+
+/** Prints the token to use in the container. 'weka up' writes it. */
+export const TOKEN_SCRIPT = "/etc/weka/github-token";
+
 /** `gh` reads the second one when the first isn't set. */
 const TOKEN_NAMES = [GITHUB_TOKEN, "GITHUB_TOKEN"];
 
@@ -18,7 +27,7 @@ type Section = Readonly<Record<string, unknown>>;
  */
 export const CREDENTIAL_HELPER: readonly [key: string, value: string] = [
   "credential.https://github.com.helper",
-  `!f() { t=$GH_TOKEN; if [ -z "$t" ]; then t=$GITHUB_TOKEN; fi; if [ "$1" = get ] && [ -n "$t" ]; then printf 'username=x-access-token\\npassword=%s\\n' "$t"; fi; }; f`,
+  `!f() { t=$GH_TOKEN; if [ -z "$t" ]; then t=$GITHUB_TOKEN; fi; if [ "$1" = get ] && [ -x ${TOKEN_SCRIPT} ]; then t=$(${TOKEN_SCRIPT}); fi; if [ "$1" = get ] && [ -n "$t" ]; then printf 'username=x-access-token\\npassword=%s\\n' "$t"; fi; }; f`,
 ];
 
 /** The token variables that weka.json sets itself, with their values. An unset one has none. */
@@ -42,7 +51,7 @@ function ownTokens(
 }
 
 /**
- * The remoteEnv entry for the login, unless weka.json sets one of its variables.
+ * The remoteEnv entries for the login, unless weka.json sets one of its variables.
  * It is the same with and without a login, so that logging in on the host doesn't
  * recreate the container.
  */
@@ -52,11 +61,14 @@ export function githubEntry(
 ): Record<string, string> {
   return ownTokens(devcontainer, declared).length > 0
     ? {}
-    : { [GITHUB_TOKEN]: `\${localEnv:${GITHUB_TOKEN}}` };
+    : {
+        [GITHUB_TOKEN]: `\${localEnv:${GITHUB_TOKEN}}`,
+        [FORWARDED_TOKEN]: `\${localEnv:${FORWARDED_TOKEN}}`,
+      };
 }
 
 /** The host's GitHub login. `gh` itself prefers GH_TOKEN and GITHUB_TOKEN to its own login. */
-function hostToken(cwd: string): string {
+export function hostToken(cwd: string): string {
   const args = ["auth", "token", "--hostname", "github.com"];
   const result = exec("gh", args, { cwd, timeoutMs: 10_000 });
   const token = result.ok
@@ -73,7 +85,9 @@ export function githubHostEnv(
 ): Record<string, string> {
   if (ownTokens(devcontainer, declared).length > 0) return {};
   const token = hostToken(cwd);
-  return token === "" ? {} : { [GITHUB_TOKEN]: token };
+  return token === ""
+    ? {}
+    : { [GITHUB_TOKEN]: token, [FORWARDED_TOKEN]: token };
 }
 
 /** Whether the container gets a token. `hostEnv` is what githubHostEnv returned. */

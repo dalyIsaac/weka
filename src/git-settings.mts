@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { exec } from "./exec.mts";
+import { FORWARDED_TOKEN, TOKEN_SCRIPT } from "./github.mts";
 import { quote } from "./title-bar.mts";
 
 /** Where weka's files are in the container. */
@@ -13,10 +14,15 @@ export const GIT_SETTINGS = `${DIR}/gitconfig`;
 const GIT_DEFAULTS = `${DIR}/gitconfig-defaults`;
 /** What git runs to sign. */
 const SIGN = `${DIR}/sign`;
-/** Passes requests to sign on to the host. See signer.mts. */
+/** Passes requests to sign, and for the GitHub token, on to the host. See signer.mts. */
 export const SIGN_RELAY = `${DIR}/sign-relay`;
 /** Holds the requests. It belongs to the dev container's user. */
 export const SIGN_DIR = `${DIR}/signing`;
+
+/** What a request holds when it asks for the GitHub token rather than a signature. */
+export const TOKEN_REQUEST = "weka github-token\n";
+/** Marks the `gh` that weka writes, so that it is never taken for the real one. */
+const GH_MARKER = "# weka-gh-wrapper";
 
 export type Format = "openpgp" | "ssh" | "x509";
 
@@ -218,6 +224,51 @@ fi
 `;
 
 /**
+ * Prints GH_TOKEN, or GITHUB_TOKEN without it. In place of the token that weka
+ * forwarded, which stops working once the host's \`gh\` refreshes it, it asks the
+ * relay for the current one. It keeps the old one when weka can't answer.
+ */
+const tokenScript = (dir: string): string => `#!/bin/sh
+# 'weka up' writes this file.
+${ALIVE}
+t=\${GH_TOKEN:-$GITHUB_TOKEN}
+pid=$(cat ${dir}/pid 2>/dev/null)
+if [ -n "$t" ] && [ "$t" = "$${FORWARDED_TOKEN}" ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
+  trap 'rm -rf "$job"' EXIT
+  trap 'exit 130' HUP INT TERM
+  printf '${TOKEN_REQUEST.replace("\n", "\\n")}' | base64 | tr -d '\\r\\n' > "$job/payload"
+  echo "\${job##*/}" > ${dir}/queue
+  while [ ! -e "$job/done" ] && alive "$pid"; do sleep 0.1; done
+  if [ -s "$job/ok" ]; then t=$(cat "$job/ok"); fi
+fi
+printf %s "$t"
+`;
+
+/** Runs the image's \`gh\` with the current token. */
+const ghScript = (tokenFile: string, real: string): string => `#!/bin/sh
+${GH_MARKER}: 'weka up' writes this file.
+t=$(${tokenFile})
+if [ -n "$t" ]; then
+  if [ "$t" != "$GH_TOKEN" ]; then export GH_TOKEN="$t" ${FORWARDED_TOKEN}="$t"; fi
+fi
+exec ${real} "$@"
+`;
+
+/** Puts ghScript where \`gh\` is, so that it runs whatever PATH a process has. */
+function wrapGh(tokenFile: string): string[] {
+  const script = ghScript(tokenFile, '"$0.weka-real"');
+  return [
+    "gh=$(command -v gh || true)",
+    'if [ -n "$gh" ]; then',
+    `  if ! grep -q ${quote(`^${GH_MARKER}`)} "$gh"; then mv -f "$gh" "$gh.weka-real"; fi`,
+    `  printf %s ${quote(script)} > "$gh.new"`,
+    '  chmod 755 "$gh.new"',
+    '  mv -f "$gh.new" "$gh"',
+    "fi",
+  ];
+}
+
+/**
  * Prints each request as `<job> <payload>`, and reads `<job> ok|error <text>`
  * back, with the payload and the text in base64. It stops when weka on the host
  * does, which closes its stdin. With `keep`, it leaves one that runs already.
@@ -255,6 +306,8 @@ done
 export interface GitSetUp {
   host: HostGit;
   githubToken: boolean;
+  /** Whether that token is the host's own login, which the container can ask for again. */
+  githubLogin: boolean;
   /** The id of the dev container's user. */
   uid: string;
 }
@@ -264,7 +317,7 @@ export interface GitSetUp {
  * last time. `root` goes before every path, for weka's own tests.
  */
 export function gitSetUpScript(
-  { host, githubToken, uid }: GitSetUp,
+  { host, githubToken, githubLogin, uid }: GitSetUp,
   root = "",
 ): string {
   const { signing, defaults } = host;
@@ -276,12 +329,14 @@ export function gitSetUpScript(
     [GIT_SETTINGS, inRoot(gitConfigText(settingsFor(signing, githubToken)))],
     [GIT_DEFAULTS, gitConfigText(Object.entries(defaults))],
   ];
+  const relays = signing !== undefined || githubLogin;
   if (signing !== undefined) {
-    files.push(
-      [SIGN, inRoot(signScript(SIGN_DIR, PROGRAMS[signing.format]))],
-      [SIGN_RELAY, inRoot(relayScript(SIGN_DIR))],
-    );
+    files.push([SIGN, inRoot(signScript(SIGN_DIR, PROGRAMS[signing.format]))]);
   }
+  if (githubLogin) {
+    files.push([TOKEN_SCRIPT, inRoot(tokenScript(SIGN_DIR))]);
+  }
+  if (relays) files.push([SIGN_RELAY, inRoot(relayScript(SIGN_DIR))]);
   const write = files.map(([path, text]) => {
     const target = quote(at(path));
     // Moved into place, because a shell reads a script while it runs it.
@@ -293,9 +348,14 @@ export function gitSetUpScript(
     `mkdir -p ${quote(at(DIR))}`,
     ...write,
     ...(signing === undefined
-      ? [`rm -f ${quote(at(SIGN))} ${quote(at(SIGN_RELAY))}`]
+      ? [`rm -f ${quote(at(SIGN))}`]
+      : [`chmod 755 ${quote(at(SIGN))}`]),
+    ...(githubLogin
+      ? [`chmod 755 ${quote(at(TOKEN_SCRIPT))}`]
+      : [`rm -f ${quote(at(TOKEN_SCRIPT))}`]),
+    ...(!relays
+      ? [`rm -f ${quote(at(SIGN_RELAY))}`]
       : [
-          `chmod 755 ${quote(at(SIGN))}`,
           `mkdir -p ${quote(dir)}`,
           `chmod 700 ${quote(dir)}`,
           `chown ${uid} ${quote(dir)}`,
@@ -305,6 +365,7 @@ export function gitSetUpScript(
     `    git config --system --add include.path ${quote(at(GIT_DEFAULTS))}`,
     "  fi",
     "fi",
+    ...(githubLogin ? wrapGh(at(TOKEN_SCRIPT)) : []),
     "",
   ].join("\n");
 }

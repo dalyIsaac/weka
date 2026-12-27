@@ -57,8 +57,13 @@ import {
   type PortMapping,
 } from "./devcontainer-config.mts";
 import { runScript, type InContainer } from "./container-links.mts";
-import { gitSetUpScript, hostGit } from "./git-settings.mts";
-import { githubEntry, githubHostEnv, hasGithubToken } from "./github.mts";
+import { gitSetUpScript, hostGit, type GitSetUp } from "./git-settings.mts";
+import {
+  FORWARDED_TOKEN,
+  githubEntry,
+  githubHostEnv,
+  hasGithubToken,
+} from "./github.mts";
 import { allowedHosts, limitNetwork, type NetworkLimits } from "./network.mts";
 import { startSigner } from "./signer.mts";
 import {
@@ -657,7 +662,7 @@ function prepareHistory(
 /** Gives the container the host's git identity, and a way to sign and to use GitHub. */
 function prepareGit(
   container: InContainer,
-  githubToken: boolean,
+  github: Pick<GitSetUp, "githubToken" | "githubLogin">,
   warn: (text: string) => void,
 ): void {
   try {
@@ -665,8 +670,8 @@ function prepareGit(
     const uid = runScript(container, container.user, "id -u");
     // It becomes part of a script that root runs.
     if (!/^\d+$/.test(uid)) throw new Error(`unexpected user id: ${uid}`);
-    runScript(container, "0", gitSetUpScript({ host, githubToken, uid }));
-    startSigner(container.id, container.cwd, "replace");
+    runScript(container, "0", gitSetUpScript({ host, ...github, uid }));
+    startSigner(container.id, container.cwd, "replace", github.githubLogin);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     warn(
@@ -709,6 +714,8 @@ export interface Session {
   options: readonly string[];
   /** What to add to the environment of the dev container CLI or VS Code. */
   env: Readonly<Record<string, string>>;
+  /** Whether `env` holds the host's own GitHub login. */
+  githubLogin: boolean;
   /** What to add to the environment of `devcontainer exec`, but not of VS Code. */
   execEnv: Readonly<Record<string, string>>;
 }
@@ -716,7 +723,9 @@ export interface Session {
 export function sessionFor(config: Config, worktree: string): Session {
   const declared = declaredVariables(config.env, process.env);
   const devcontainer = config.devcontainer ?? {};
+  const github = githubHostEnv(devcontainer, declared, worktree);
   return {
+    githubLogin: FORWARDED_TOKEN in github,
     limits: {
       hosts: allowedHosts(config.network, devcontainer),
       compose: composeFilesOf(devcontainer) !== undefined,
@@ -724,7 +733,7 @@ export function sessionFor(config: Config, worktree: string): Session {
     options: remoteEnvOptions(declared, "session"),
     env: {
       ...sessionHostEnv(declared),
-      ...githubHostEnv(devcontainer, declared, worktree),
+      ...github,
     },
     execEnv: claudeTokenEnv(
       resolveHarnesses(config.harnesses),
@@ -793,6 +802,7 @@ function setUpContainer(
   options: Omit<SetUp, keyof InContainer> & {
     title: string;
     githubToken: boolean;
+    githubLogin: boolean;
     /** The script that installs the custom CLIs. */
     installClis: string;
   },
@@ -813,7 +823,7 @@ function setUpContainer(
   // In one go, because each `docker exec` takes a while.
   setUpTerminals(target, { command, input: `${installClis}${input}` }, warn);
   if (started) {
-    prepareGit(started, options.githubToken, warn);
+    prepareGit(started, options, warn);
     prepareHarnesses({ ...started, ...options });
   }
 }
@@ -1180,6 +1190,7 @@ export async function up(
     harnesses,
     signedIn: isSignedIn(harnesses, devcontainer, declared, env),
     githubToken: hasGithubToken(devcontainer, declared, github),
+    githubLogin: FORWARDED_TOKEN in github,
     folder,
     warn,
   });

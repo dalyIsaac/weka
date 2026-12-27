@@ -54,7 +54,7 @@
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",
-    "@devcontainers/cli": "0.92.0",
+    "@devcontainers/cli": "0.93.0",
     "cross-spawn": "8.0.0",
     "jsonc-parser": "3.3.1",
     "zod": "4.6.7"
@@ -62,10 +62,10 @@
   "devDependencies": {
     "@hegeldev/hegel": "0.6.8",
     "@types/node": "22.20.8",
-    "@xterm/headless": "5.5.0",
+    "@xterm/headless": "6.0.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
-    "fallow": "3.58.0",
+    "fallow": "3.59.1",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",

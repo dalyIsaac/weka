@@ -692,9 +692,11 @@ export async function removeWorktreeCommand(
   const yes = parsed.flags.includes("--yes");
   const input = parsed.positionals[0];
   if (input === undefined) return fail("weka rm needs a branch or name");
-  try {
+  let fetched = "";
+  const run = async (): Promise<RunResult> => {
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
+    fetched = fetchWarning(repo);
 
     const entry = entryToRemove(repo, input, parsed.worktree, options);
     if (typeof entry === "string") return fail(`weka rm: ${entry}`);
@@ -719,9 +721,14 @@ export async function removeWorktreeCommand(
     // The question already showed the plan's warnings.
     const unseen = yes ? warningLines(plan.warnings) : "";
     return removalResult(entry, removal, options, unseen);
+  };
+  let result: RunResult;
+  try {
+    result = await run();
   } catch (error) {
-    return fail(`weka rm: ${errorMessage(error)}`);
+    result = fail(`weka rm: ${errorMessage(error)}`);
   }
+  return { ...result, stderr: `${fetched}${result.stderr}` };
 }
 
 /** The line that says a pruned worktree's branch is still there, if it is. */

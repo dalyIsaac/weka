@@ -708,6 +708,32 @@ describe("weka prune", () => {
     assert.ok(!exists(path));
   });
 
+  it("rm fetches, so it sees a merge made on origin", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "landed");
+    commitIn(path, "landed");
+    git(path, ["push", "-q", "-u", "origin", "landed"]);
+    // As GitHub does: nothing here hears of it until rm fetches.
+    git(fx.origin, ["update-ref", "refs/heads/main", "refs/heads/landed"]);
+
+    const result = weka(fx.primary, ["rm", "landed", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("rm warns and carries on when it can't fetch", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "offline");
+    git(fx.primary, ["remote", "set-url", "origin", `${fx.origin}-missing`]);
+
+    const result = weka(fx.primary, ["rm", "offline", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /couldn't fetch from origin/);
+    assert.ok(!exists(path));
+  });
+
   it("skips an unmerged branch whose upstream was deleted, unless --force", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "abandoned");

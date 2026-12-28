@@ -78,6 +78,21 @@ Use an agent, or a program that opens a window.
 To check signatures in the container, it needs the public keys.
 For SSH, that is also `gpg.ssh.allowedSignersFile`.
 
+## Git settings in the container
+
+`weka up` writes these files for git to `/etc/weka/` in the container, not to `~/.gitconfig` or the repository's config:
+
+- `gitconfig-defaults` has your name, email, and whether to sign.
+  The system config includes it, so your own settings in the container override it.
+- `gitconfig` has what signing needs, which overrides your git config files in the container.
+  With a GitHub token, it also rewrites SSH remotes to HTTPS, but your own rewrite of the same address wins.
+- When your machine signs, `sign`, `sign-relay` and `signing/` send each commit or tag to it.
+
+Weka replaces the two config files each time `weka up` runs, so don't edit them.
+
+The `title` and `title-plain` files there aren't for git.
+They hold the worktree's name for the [top of the terminal](commands.md#colours-and-title).
+
 ## What is protected
 
 - Your signing key and SSH keys stay on your machine.

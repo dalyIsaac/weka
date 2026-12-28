@@ -312,6 +312,8 @@ function patchIds(repo: string, range: string): string[] | undefined {
       cwd: repo,
       input,
       maxBuffer: 1024 * 1024 * 1024,
+      // As git() does: a partial clone fetches what the diff needs.
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
     });
     return result.status === 0 ? result.stdout : undefined;
   };
@@ -346,6 +348,8 @@ function mergesAddNothing(repo: string, range: string): boolean {
     "log",
     "--merges",
     "--remerge-diff",
+    // log.showSignature would add output to a signed merge.
+    "--no-show-signature",
     "--ignore-submodules=none",
     "--format=",
     range,

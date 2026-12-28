@@ -100,6 +100,14 @@ The dev container is named after the folder, and the branch keeps its own name.
 Other commands accept either name, and `weka ls` lists the worktree under its folder name.
 `weka new` refuses a `--name` that is taken, or that can't be used as a folder and container name, such as one with a `/`.
 
+`--code` opens the worktree in VS Code once its dev container has started, as [`weka code`](#weka-code-branch-or-name) does:
+
+```sh
+weka new my-branch --code
+```
+
+Without VS Code's `code` command on `PATH`, `weka new --code` fails before it creates anything.
+
 When the dev container has started, `weka new` lists commands to run next.
 They include one for each [harness](harnesses.md) in the new worktree's `weka.json`, and `weka claude`, which is built in.
 

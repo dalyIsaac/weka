@@ -130,7 +130,9 @@ export const COMMANDS: readonly Command[] = [
     summary:
       "Create a worktree from a branch, or from the default branch, and start its dev container",
     maxPositionals: 1,
-    flags: {},
+    flags: {
+      "--code": "Open it in VS Code once its dev container has started",
+    },
     valueFlags: {
       "--from": {
         value: "<branch>",

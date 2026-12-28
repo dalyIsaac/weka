@@ -503,6 +503,27 @@ describe("weka code", () => {
     refused({ WEKA_FAKE_DOCKER_DOWN: "1" }, /container engine isn't running/);
   });
 
+  it("opens a new worktree with weka new --code", () => {
+    const fx = fixture();
+    const result = fx.weka(["new", "two", "--code"], { cwd: fx.primary });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\nOpened two in VS Code\.\n\nNext:\n/);
+    const opens = fx.calls("code");
+    assert.equal(opens.length, 1);
+    assert.equal(opens[0]?.[0], "--folder-uri");
+  });
+
+  it("keeps the new worktree when weka new --code can't open it", () => {
+    const fx = fixture();
+    const result = fx.weka(["new", "two", "--code"], {
+      cwd: fx.primary,
+      fake: { WEKA_FAKE_FAIL: "code:--folder-uri" },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /^Created worktree /);
+    assert.match(result.stderr, /weka code: code failed: exit code 1/);
+  });
+
   it("explains a missing code command, a failing one and a missing config", () => {
     const fx = fixture();
     // A PATH with git and the fake Docker tools, and nothing else.

@@ -307,17 +307,22 @@ export async function runHarness(
   }
 }
 
+/** Throws when VS Code's `code` command can't be run. */
+export function requireCode(): void {
+  if (!defaultRunner("code", ["--version"]).ok) {
+    throw new Error(
+      "VS Code's 'code' command isn't on PATH. Install VS Code (https://code.visualstudio.com). On macOS, then run 'Shell Command: Install 'code' command in PATH' from its Command Palette.",
+    );
+  }
+}
+
 export async function codeWorktree(
   parsed: Parsed,
   context: Context,
 ): Promise<RunResult> {
   let warnings = "";
   try {
-    if (!defaultRunner("code", ["--version"]).ok) {
-      throw new Error(
-        "VS Code's 'code' command isn't on PATH. Install VS Code (https://code.visualstudio.com). On macOS, then run 'Shell Command: Install 'code' command in PATH' from its Command Palette.",
-      );
-    }
+    requireCode();
     const target = openTarget(context, parsed);
     const { entry, key } = target;
     const { container, started } = await ensureRunning(

@@ -10,6 +10,7 @@ import { askWhatElse, askYesNo, type Extra } from "./confirm.mts";
 import { canonicalPath, cliTempFolder } from "./paths.mts";
 import { heldPorts, releasePorts } from "./ports.mts";
 import { recordedName } from "./recorded-name.mts";
+import { codeWorktree, requireCode } from "./session-commands.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
   describeResources,
@@ -92,7 +93,10 @@ export async function newWorktree(
   const input = parsed.positionals[0];
   if (input === undefined) return fail("weka new needs a branch or name");
   const from = parsed.values?.["--from"];
+  const code = parsed.flags.includes("--code");
   try {
+    // Before anything is created, because starting a container takes a while.
+    if (code) requireCode();
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
 
@@ -131,7 +135,17 @@ export async function newWorktree(
         entry,
         resolveHarnesses(config.harnesses).keys(),
       );
-      return ok(`${stdout}${started}${next}`, warnings);
+      if (!code) return ok(`${stdout}${started}${next}`, warnings);
+      // It prints its own errors, which say what failed.
+      const opened = await codeWorktree(
+        { positionals: [entry.name], flags: [], rest: [] },
+        context,
+      );
+      return {
+        exitCode: opened.exitCode,
+        stdout: `${stdout}${started}${opened.stdout}${next}`,
+        stderr: `${warnings}${opened.stderr}`,
+      };
     } catch (error) {
       return {
         exitCode: 1,

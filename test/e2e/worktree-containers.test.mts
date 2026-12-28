@@ -933,14 +933,19 @@ describe("Podman", () => {
     );
     const mapped =
       process.platform === "win32" ? "keep-id:uid=1000,gid=1000" : "keep-id";
+    const text = readText(override);
+    // Podman's SELinux option shows that it was detected on Linux as root too,
+    // which maps no ids. macOS needs nothing from weka.
+    assert.equal(
+      text.includes('"label=disable"'),
+      process.platform !== "darwin",
+      text,
+    );
     // macOS maps nothing, and on Linux root has no Podman without root.
     const expected =
       process.platform === "win32" ||
       (process.platform === "linux" && process.getuid?.() !== 0);
-    assert.equal(
-      readText(override).includes(`userns_mode: "${mapped}"`),
-      expected,
-    );
+    assert.equal(text.includes(`userns_mode: "${mapped}"`), expected, text);
   });
 
   it("gives the container's user the files on a Windows drive, unless Podman runs as root", () => {

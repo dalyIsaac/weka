@@ -26,8 +26,8 @@
 //   WEKA_FAKE_CLASSIC_STORE  "1" makes the engine one without the containerd
 //                          image store, which can't fix the times.
 //   WEKA_FAKE_PODMAN       "1" prints what Podman does where weka reads something
-//                          that differs: the keys of `network inspect`, and
-//                          localhost/ before the names of built images. It
+//                          that differs: the `host` in `info`, the keys of
+//                          `network inspect`, and localhost/ before the names of built images. It
 //                          also has no containerd image store, and `--version`
 //                          says "docker", as when it is installed as docker.
 //   WEKA_FAKE_ROOTFUL      "1" makes `docker info` say that Podman runs as root.

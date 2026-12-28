@@ -511,6 +511,7 @@ describe("weka code", () => {
     const opens = fx.calls("code");
     assert.equal(opens.length, 1);
     assert.equal(opens[0]?.[0], "--folder-uri");
+    assert.doesNotMatch(result.stdout, /weka code two/);
   });
 
   it("keeps the new worktree when weka new --code can't open it", () => {
@@ -522,6 +523,22 @@ describe("weka code", () => {
     assert.equal(result.status, 1);
     assert.match(result.stdout, /^Created worktree /);
     assert.match(result.stderr, /weka code: code failed: exit code 1/);
+    assert.match(result.stderr, /kept\. .*'weka code two'/);
+    assert.match(result.stdout, /\n {2}weka code two /);
+    assert.ok(existsSync(join(`${fx.primary}.worktrees`, "two")));
+    assert.equal(fx.fake.state().containers[0]?.running, true);
+  });
+
+  it("points to weka code when weka new --code can't start the container", () => {
+    const fx = fixture();
+    const result = fx.weka(["new", "two", "--code"], {
+      cwd: fx.primary,
+      fake: { WEKA_FAKE_FAIL: "devcontainer:up" },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /kept\. .*'weka code two'/);
+    assert.ok(existsSync(join(`${fx.primary}.worktrees`, "two")));
+    assert.deepEqual(fx.calls("code"), []);
   });
 
   it("explains a missing code command, a failing one and a missing config", () => {
@@ -550,6 +567,22 @@ describe("weka code", () => {
       /weka code: VS Code's 'code' command isn't on/,
     );
     assert.deepEqual(fx.fake.state().containers, [], "nothing was started");
+
+    const made = fx.weka(["new", "two", "--code"], {
+      cwd: fx.primary,
+      env: { ...Object.fromEntries(others), PATH: path },
+    });
+    assert.equal(made.status, 1);
+    assert.match(made.stderr, /weka new: VS Code's 'code' command isn't on/);
+    assert.ok(!existsSync(join(`${fx.primary}.worktrees`, "two")));
+    assert.equal(
+      execFileSync("git", ["branch", "--list", "two"], {
+        cwd: fx.primary,
+        env: isolatedGitEnv(),
+        encoding: "utf8",
+      }),
+      "",
+    );
 
     fx.ok(["up"]);
     const failed = fx.weka(["code"], {

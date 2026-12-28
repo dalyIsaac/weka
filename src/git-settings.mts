@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { exec } from "./exec.mts";
+import { FORWARDED_TOKEN, TOKEN_SCRIPT } from "./github.mts";
 import { quote } from "./title-bar.mts";
 
 /** Where weka's files are in the container. */
@@ -13,10 +14,15 @@ export const GIT_SETTINGS = `${DIR}/gitconfig`;
 const GIT_DEFAULTS = `${DIR}/gitconfig-defaults`;
 /** What git runs to sign. */
 const SIGN = `${DIR}/sign`;
-/** Passes requests to sign on to the host. See signer.mts. */
+/** Passes requests to sign, and for the GitHub token, on to the host. See signer.mts. */
 export const SIGN_RELAY = `${DIR}/sign-relay`;
 /** Holds the requests. It belongs to the dev container's user. */
 export const SIGN_DIR = `${DIR}/signing`;
+
+/** What a request holds when it asks for the GitHub token rather than a signature. */
+export const TOKEN_REQUEST = "weka github-token\n";
+/** Marks the `gh` that weka writes, so that it is never taken for the real one. */
+const GH_MARKER = "# weka-gh-wrapper";
 
 export type Format = "openpgp" | "ssh" | "x509";
 
@@ -220,6 +226,62 @@ fi
 `;
 
 /**
+ * Prints GH_TOKEN, or GITHUB_TOKEN without it. In place of the token that weka
+ * forwarded, which stops working once the host's \`gh\` refreshes it, it asks the
+ * relay for the current one. It keeps the old one when weka can't answer.
+ */
+const tokenScript = (dir: string): string => `#!/bin/sh
+# 'weka up' writes this file.
+${ALIVE}
+umask 022
+t=\${GH_TOKEN:-$GITHUB_TOKEN}
+pid=$(cat ${dir}/pid 2>/dev/null)
+# Only the folder's owner: root mustn't write where another user can put links.
+if [ -n "$t" ] && [ "$t" = "$${FORWARDED_TOKEN}" ] && [ -O ${dir} ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
+  trap 'rm -rf "$job"' EXIT
+  trap 'exit 130' HUP INT TERM
+  printf '${TOKEN_REQUEST.replace("\n", "\\n")}' | base64 | tr -d '\\r\\n' > "$job/payload"
+  echo "\${job##*/}" > ${dir}/queue
+  i=0
+  while [ ! -e "$job/done" ] && [ "$i" -lt 600 ] && alive "$pid"; do sleep 0.1; i=$((i + 1)); done
+  if [ -s "$job/ok" ]; then t=$(cat "$job/ok"); fi
+fi
+printf %s "$t"
+`;
+
+/** Runs the image's \`gh\` with the current token. */
+const ghScript = (tokenFile: string): string => `#!/bin/sh
+${GH_MARKER}: 'weka up' writes this file.
+if [ -x ${tokenFile} ]; then
+  t=$(${tokenFile})
+  # Only a swapped token counts as forwarded, never one that was set here.
+  if [ "$t" != "\${GH_TOKEN:-$GITHUB_TOKEN}" ]; then export GH_TOKEN="$t" ${FORWARDED_TOKEN}="$t"; fi
+fi
+exec "$(readlink -f "$0").weka-real" "$@"
+`;
+
+/**
+ * Puts ghScript where \`gh\` is, so that it runs whatever PATH a process has. A
+ * failure leaves \`gh\` as it was, and the rest of the set-up goes on.
+ */
+function wrapGh(tokenFile: string): string[] {
+  const script = ghScript(tokenFile);
+  const marked = `grep -q ${quote(`^${GH_MARKER}`)} "$gh"`;
+  return [
+    "gh=$(command -v gh || true)",
+    // A link to weka's script works as it is.
+    `if [ -n "$gh" ] && ! { [ -L "$gh" ] && ${marked}; }; then`,
+    // A new name each time: root mustn't write through a link that was put there.
+    '  new=$(mktemp "$gh.XXXXXX") &&',
+    `    printf %s ${quote(script)} > "$new" &&`,
+    '    chmod 755 "$new" &&',
+    `    { ${marked} || mv -f "$gh" "$gh.weka-real"; } &&`,
+    '    mv -f "$new" "$gh" || rm -f "$new"',
+    "fi",
+  ];
+}
+
+/**
  * Prints each request as `<job> <payload>`, and reads `<job> ok|error <text>`
  * back, with the payload and the text in base64. It stops when weka on the host
  * does, which closes its stdin. With `keep`, it leaves one that runs already.
@@ -280,6 +342,8 @@ export const trustedPath = (folder: string): string =>
 export interface GitSetUp {
   host: HostGit;
   githubToken: boolean;
+  /** Whether that token is the host's own login, which the container can ask for again. */
+  githubLogin: boolean;
   /** The id of the dev container's user. */
   uid: string;
   /** The workspace folder in the container. */
@@ -291,7 +355,7 @@ export interface GitSetUp {
  * last time. `root` goes before every path, for weka's own tests.
  */
 export function gitSetUpScript(
-  { host, githubToken, uid, folder }: GitSetUp,
+  { host, githubToken, githubLogin, uid, folder }: GitSetUp,
   root = "",
 ): string {
   const { signing, defaults } = host;
@@ -303,12 +367,14 @@ export function gitSetUpScript(
     [GIT_SETTINGS, inRoot(gitConfigText(settingsFor(signing, githubToken)))],
     [GIT_DEFAULTS, gitConfigText(Object.entries(defaults))],
   ];
+  const relays = signing !== undefined || githubLogin;
   if (signing !== undefined) {
-    files.push(
-      [SIGN, inRoot(signScript(SIGN_DIR, PROGRAMS[signing.format]))],
-      [SIGN_RELAY, inRoot(relayScript(SIGN_DIR))],
-    );
+    files.push([SIGN, inRoot(signScript(SIGN_DIR, PROGRAMS[signing.format]))]);
   }
+  if (githubLogin) {
+    files.push([TOKEN_SCRIPT, inRoot(tokenScript(SIGN_DIR))]);
+  }
+  if (relays) files.push([SIGN_RELAY, inRoot(relayScript(SIGN_DIR))]);
   const write = files.map(([path, text]) => {
     const target = quote(at(path));
     // Moved into place, because a shell reads a script while it runs it.
@@ -320,9 +386,20 @@ export function gitSetUpScript(
     `mkdir -p ${quote(at(DIR))}`,
     ...write,
     ...(signing === undefined
-      ? [`rm -f ${quote(at(SIGN))} ${quote(at(SIGN_RELAY))}`]
+      ? [`rm -f ${quote(at(SIGN))}`]
+      : [`chmod 755 ${quote(at(SIGN))}`]),
+    ...(githubLogin
+      ? [`chmod 755 ${quote(at(TOKEN_SCRIPT))}`]
+      : [`rm -f ${quote(at(TOKEN_SCRIPT))}`]),
+    ...(!relays
+      ? [
+          // Ends one that still serves, such as for a login that isn't forwarded now.
+          inRoot(ALIVE),
+          `pid=$(cat ${quote(`${dir}/pid`)} 2>/dev/null || true)`,
+          'if alive "$pid"; then kill "$pid"; fi',
+          `rm -f ${quote(at(SIGN_RELAY))}`,
+        ]
       : [
-          `chmod 755 ${quote(at(SIGN))}`,
           `mkdir -p ${quote(dir)}`,
           `chmod 700 ${quote(dir)}`,
           `chown ${uid} ${quote(dir)}`,
@@ -334,6 +411,7 @@ export function gitSetUpScript(
     // Again, because the config's commands may have installed git.
     ...trust(quote(trustedPath(folder))),
     "fi",
+    ...(githubLogin ? wrapGh(at(TOKEN_SCRIPT)) : []),
     "",
   ].join("\n");
 }

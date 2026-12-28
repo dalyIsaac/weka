@@ -18,8 +18,22 @@ That starts after `postCreateCommand`.
 Without `gh`, Weka uses `GH_TOKEN` or `GITHUB_TOKEN` from your machine's environment.
 It only supports github.com, not GitHub Enterprise Server.
 
-Logging in or out works the next time you run a Weka command, without recreating the container.
-Programs that already run keep the old token.
+`gh` on your machine can refresh its token every few hours, which stops the old one from working.
+So git and `gh` in the container ask your machine for the current token each time they need it.
+`weka up` puts a script where `gh` is in the container for that, and moves the real one to `gh.weka-real` beside it.
+It only finds a `gh` that is on root's `PATH`, so run `weka up` again after you install one.
+Other programs that read `GH_TOKEN` themselves keep the old token until you start them again.
+If you set `GH_TOKEN` in the container yourself, git and `gh` use yours.
+Only the container's user gets refreshed tokens, so `sudo -E gh` keeps the old one, unless that user is root.
+Don't run `gh auth setup-git` in the container, because git then keeps the old token.
+
+Weka's process on your machine hands out the token.
+A token that comes from `GH_TOKEN` or `GITHUB_TOKEN` on your machine isn't refreshed.
+After your machine restarts, run `weka up` to start it again.
+
+Logging in works the next time you run a Weka command, without recreating the container.
+Run `weka up` after you log in, so that the container can also get refreshed tokens.
+Programs that already run don't get a token if they started without one.
 VS Code gets the token from its own environment, so use `weka code` to open it, and close its other windows first if the token has changed.
 
 ### Limit what the token can do
@@ -68,11 +82,13 @@ For SSH, that is also `gpg.ssh.allowedSignersFile`.
 
 - Your signing key and SSH keys stay on your machine.
 - The GitHub token isn't in the generated files, or in what `docker inspect` shows.
+  While git or `gh` asks for it, it is briefly in a file in the container that only the container's user can read.
 - The container can only send the token to [allowed hosts](network.md), but that includes GitHub.
 - Weka signs only commits and tags, so a signature can't be used to log in somewhere.
 
 What isn't protected:
 
-- **Code in the container can read the GitHub token**, and can use it after the container is gone, until you revoke it.
+- **Code in the container can read the GitHub token**, and can use it after the container is gone, until it expires or you revoke it.
+  While the container runs, it can also get each new token.
 - **Code in the container can sign any commit or tag as you** while the container runs.
   If your signing program asks you to confirm, as 1Password does, that also applies here.

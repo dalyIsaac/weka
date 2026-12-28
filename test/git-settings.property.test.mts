@@ -1,8 +1,19 @@
 /** The git settings and signing scripts for a container, run on this machine. */
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { once } from "node:events";
+import { text as readAll } from "node:stream/consumers";
+import { setTimeout } from "node:timers/promises";
 import { describe, it } from "node:test";
 
 import * as hegel from "@hegeldev/hegel";
@@ -18,7 +29,7 @@ import {
 import { CREDENTIAL_HELPER } from "../src/github.mts";
 import { answer, isGitObject } from "../src/signer.mts";
 import { isolatedGitEnv } from "./support/git-env.mts";
-import { withTempDir } from "./support/temp.mts";
+import { withTempDir, withTempDirAsync } from "./support/temp.mts";
 
 const value = gs.text({ maxSize: 20 }).filter((t) => !t.includes("\0"));
 const line = gs.text({ maxSize: 20 }).filter((t) => !/[\0\n]/.test(t));
@@ -142,6 +153,125 @@ describe("requests to sign", () => {
   });
 });
 
+describe("requests for the GitHub token", () => {
+  const request = `job.a1 ${Buffer.from("weka github-token\n").toString("base64")}`;
+  const reply = (token?: () => string) => {
+    const [, status, body = ""] =
+      answer(request, () => undefined, token)
+        ?.trim()
+        .split(" ") ?? [];
+    return [status, Buffer.from(body, "base64").toString()];
+  };
+
+  it("get the current one, only when the login is forwarded", () => {
+    assert.deepEqual(
+      reply(() => "new"),
+      ["ok", "new"],
+    );
+    assert.equal(reply(() => "")[0], "error");
+    assert.equal(reply()[0], "error");
+  });
+});
+
+/** Runs the container's scripts on this machine, with a `gh` that prints its token. */
+async function withContainerGh(
+  test: (
+    gh: (env: Record<string, string>) => Promise<string>,
+    root: string,
+  ) => Promise<void>,
+): Promise<void> {
+  await withTempDirAsync(async (root) => {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), '#!/bin/sh\nprintf %s "$GH_TOKEN"\n');
+    chmodSync(join(bin, "gh"), 0o755);
+    const env = {
+      PATH: `${bin}:${process.env["PATH"]}`,
+      GIT_CONFIG_SYSTEM: join(root, "system"),
+    };
+    const script = gitSetUpScript(
+      {
+        host: { signing: undefined, defaults: {} },
+        githubToken: true,
+        githubLogin: true,
+        uid: String(process.getuid?.() ?? 0),
+        folder: "/workspaces/one",
+      },
+      root,
+    );
+    // Twice, which must not take weka's own script for the real `gh`.
+    for (let i = 0; i < 2; i++) {
+      const set = spawnSync("sh", ["-s"], { input: script, env });
+      assert.equal(set.status, 0, String(set.stderr));
+    }
+    symlinkSync(join(bin, "gh"), join(root, "gh"));
+    const relay = spawn("sh", [join(root, "etc/weka/sign-relay"), "replace"]);
+    relay.stdout.setEncoding("latin1").on("data", (chunk: string) => {
+      for (const request of chunk.split("\n").filter(Boolean)) {
+        const reply = answer(
+          request,
+          () => undefined,
+          () => "new",
+        );
+        if (reply !== undefined) relay.stdin.write(reply);
+      }
+    });
+    try {
+      const pid = join(root, "etc/weka/signing/pid");
+      for (
+        let i = 0;
+        !existsSync(pid) || readFileSync(pid, "utf8") === "";
+        i++
+      ) {
+        assert.ok(i < 500, "the relay didn't start");
+        // oxlint-disable-next-line no-await-in-loop -- it polls until the relay is up
+        await setTimeout(20);
+      }
+      await test(async (extra) => {
+        // Through a link, as some PATHs have it.
+        const child = spawn(join(root, "gh"), [], {
+          env: { ...env, ...extra },
+          timeout: 10_000,
+        });
+        return await readAll(child.stdout);
+      }, root);
+    } finally {
+      const closed = once(relay, "close");
+      relay.stdin.end();
+      await closed;
+    }
+  });
+}
+
+describe(
+  "the container's gh",
+  {
+    skip: process.platform === "linux" ? false : "needs /proc",
+    timeout: 60_000,
+  },
+  () => {
+    it("gets a fresh token in place of the forwarded one, and keeps any other", () =>
+      withContainerGh(async (gh) => {
+        const forwarded = { GH_TOKEN: "old", WEKA_GH_TOKEN: "old" };
+        assert.equal(await gh(forwarded), "new");
+        assert.equal(await gh({ ...forwarded, GH_TOKEN: "own" }), "own");
+        assert.equal(await gh({ GH_TOKEN: "own" }), "own");
+        // Left unset, so that nothing under it takes it for the forwarded one.
+        assert.equal(await gh({ GITHUB_TOKEN: "own" }), "");
+        assert.equal(await gh({}), "");
+      }));
+
+    it("still runs after a set-up without the login", () =>
+      withContainerGh(async (gh, root) => {
+        rmSync(join(root, "etc/weka/github-token"));
+        assert.equal(
+          await gh({ GH_TOKEN: "old", WEKA_GH_TOKEN: "old" }),
+          "old",
+        );
+      }));
+  },
+);
+
 describe(
   "the container's git set-up",
   { skip: process.platform === "win32" ? "needs a POSIX sh" : false },
@@ -162,7 +292,13 @@ describe(
             } as const;
             const uid = String(process.getuid?.() ?? 0);
             const script = gitSetUpScript(
-              { host, githubToken: true, uid, folder: `/workspaces/${name}/` },
+              {
+                host,
+                githubToken: true,
+                githubLogin: false,
+                uid,
+                folder: `/workspaces/${name}/`,
+              },
               root,
             );
             const system = join(root, "system");
@@ -188,6 +324,7 @@ describe(
               {
                 host: { signing: undefined, defaults: {} },
                 githubToken: false,
+                githubLogin: false,
                 uid,
                 folder: "/workspaces/one",
               },

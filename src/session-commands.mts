@@ -136,14 +136,10 @@ function runInside(
           : `the dev container for ${entry.label} isn't running. Start it with 'weka up ${entry.label}'.`,
       );
     }
-    startSigner(container.id, entry.path, "keep");
     const { config } = loadTarget(entry, context);
-    return runIn(
-      target,
-      container,
-      sessionFor(config, entry.path),
-      args(target),
-    );
+    const session = sessionFor(config, entry.path);
+    startSigner(container.id, entry.path, "keep", session.githubLogin);
+    return runIn(target, container, session, args(target));
   } catch (error) {
     return failure(command, error);
   }
@@ -285,18 +281,19 @@ export async function runHarness(
       context,
       warnNow,
     );
+    const session = sessionFor(config, target.entry.path);
     if (started !== undefined) {
       // Not on stdout, which is the harness's own.
       process.stderr.write(started);
     } else {
-      startSigner(container.id, target.entry.path, "keep");
+      const { path } = target.entry;
+      startSigner(container.id, path, "keep", session.githubLogin);
       if (name === "claude") {
-        signClaudeIn(container, target.entry.path, config, harnesses);
+        signClaudeIn(container, path, config, harnesses);
       }
     }
     const program = harness.command[0] ?? name;
     const missing = `weka ${name}: '${program}' isn't in the dev container. Install it in the image that ${file} uses, then run 'weka up'.`;
-    const session = sessionFor(config, target.entry.path);
     return runIn(target, container, session, [
       "sh",
       "-c",
@@ -331,9 +328,11 @@ export async function codeWorktree(
         warnings += `warning: ${text}\n`;
       },
     );
-    if (started === undefined) startSigner(container.id, entry.path, "keep");
     const { config } = loadTarget(entry, context);
     const session = sessionFor(config, entry.path);
+    if (started === undefined) {
+      startSigner(container.id, entry.path, "keep", session.githubLogin);
+    }
     keepNetworkLimited(container.id, entry.path, session.limits, warnNow);
     const uri = devContainerUri(entry.path, workspaceFolder(entry.path));
     const result = exec("code", ["--folder-uri", uri], {

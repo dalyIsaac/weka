@@ -14,9 +14,12 @@
 import { mkdirSync } from "node:fs";
 import os from "node:os";
 
+import { replayPodmanEvents } from "./devcontainer-events.mts";
 import { cliTempFolder } from "./paths.mts";
 
 const folder = cliTempFolder(process.cwd());
 // Only for this user, because the CLI's Compose files hold variables' values.
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 os.tmpdir = () => folder;
+
+replayPodmanEvents();

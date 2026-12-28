@@ -263,31 +263,31 @@ function hasOwnCommits(repo: string, branch: string, base: string): boolean {
 }
 
 /**
- * Whether the changes of `commit` are in `ref`: it is an ancestor of `ref`, or
- * merging it wouldn't change `ref`'s files, as after a squash merge or a rebase.
- * A conflict counts as not merged, and so does git older than 2.38.
+ * Whether merging `commit` into `ref` would leave `ref`'s files as they are. A
+ * conflict counts as a change, and so does git older than 2.38.
  */
-export function isMergedInto(
+function mergeChangesNothing(
   repo: string,
   commit: string,
   ref: string,
 ): boolean {
-  if (git(repo, ["merge-base", "--is-ancestor", commit, ref]).ok) return true;
-  // Commits that change no files, such as an empty one, are in no other commit.
-  const changes = git(repo, ["diff", "--quiet", `${ref}...${commit}`]);
-  if (changes.ok) return false;
-  // A custom merge driver can drop the commit's changes, so make each one conflict.
+  // Settings that can drop the commit's changes without a conflict.
   const drivers = git(repo, [
     "config",
     "--name-only",
     "--get-regexp",
     "^merge\\..*\\.driver$",
   ]).stdout;
-  const merged = git(repo, [
+  const settings = [
     ...drivers
       .split("\n")
       .filter(Boolean)
-      .flatMap((key) => ["-c", `${key}=false`]),
+      .map((key) => `${key}=false`),
+    "merge.union.driver=false",
+    "merge.renormalize=false",
+  ];
+  const merged = git(repo, [
+    ...settings.flatMap((setting) => ["-c", setting]),
     "merge-tree",
     "--write-tree",
     ref,
@@ -296,6 +296,64 @@ export function isMergedInto(
   return (
     merged.ok &&
     merged.stdout === git(repo, ["rev-parse", `${ref}^{tree}`]).stdout
+  );
+}
+
+/**
+ * Whether `ref` has the patches of `commit`: one for each of its commits, as
+ * after a rebase, or one for all of them together, as after a squash merge.
+ */
+function hasPatches(repo: string, commit: string, ref: string): boolean {
+  // For each commit on `head` since `ref`, whether `ref` has its patch.
+  const found = (head: string): boolean[] | undefined => {
+    const cherry = git(repo, ["cherry", ref, head]);
+    if (!cherry.ok) return undefined;
+    const lines = cherry.stdout.split("\n").filter(Boolean);
+    return lines.map((line) => line.startsWith("-"));
+  };
+  const each = found(commit);
+  if (each === undefined) return false;
+  // git cherry leaves out merge commits, which can have changes of their own.
+  const merges = git(repo, ["rev-list", "--merges", `${ref}..${commit}`]);
+  if (merges.ok && merges.stdout === "" && !each.includes(false)) return true;
+  // With some commits there on their own, the net patch can match one of them
+  // although a later commit undid another, so it says nothing.
+  if (each.includes(true)) return false;
+
+  const base = git(repo, ["merge-base", ref, commit]);
+  if (!base.ok) return false;
+  const squashed = git(repo, [
+    // commit-tree needs an identity, which the user may not have set.
+    "-c",
+    "user.name=weka",
+    "-c",
+    "user.email=weka@localhost",
+    "commit-tree",
+    `${commit}^{tree}`,
+    "-p",
+    base.stdout,
+    "-m",
+    "squashed",
+  ]);
+  return squashed.ok && found(squashed.stdout)?.includes(false) === false;
+}
+
+/**
+ * Whether the changes of `commit` are in `ref`: it is an ancestor of `ref`, or
+ * it was squash-merged or rebased onto it. Both checks of the second are needed.
+ * The patches alone miss a revert on `ref`, and the merge alone misses a later
+ * commit that puts a line back to how it was.
+ */
+export function isMergedInto(
+  repo: string,
+  commit: string,
+  ref: string,
+): boolean {
+  if (git(repo, ["merge-base", "--is-ancestor", commit, ref]).ok) return true;
+  // Commits that change no files, such as an empty one, are in no other commit.
+  if (git(repo, ["diff", "--quiet", `${ref}...${commit}`]).ok) return false;
+  return (
+    mergeChangesNothing(repo, commit, ref) && hasPatches(repo, commit, ref)
   );
 }
 

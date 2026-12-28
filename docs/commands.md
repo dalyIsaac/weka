@@ -163,10 +163,15 @@ If they don't, pass `--force` to remove only the worktree.
 
 `weka rm` and `weka prune` count a branch as merged when its changes are in the default branch.
 This includes squash merges and rebases.
-Weka checks that merging the branch wouldn't change any files of the default branch.
+Weka checks two things:
+
+- the default branch has the branch's patches, one for each commit or one for all of them together
+- merging the branch wouldn't change any files of the default branch
+
 This needs git 2.38 or later.
 With an older git, only a branch whose commits are in the default branch is merged.
-If the default branch later changes the same lines, Weka can't tell that the branch was merged, so removing it needs `--force`.
+Weka can't always tell that a branch was merged, for example when a conflict was resolved during the merge, or the default branch later changed the same lines.
+Removing it then needs `--force`.
 
 ## `weka prune`
 

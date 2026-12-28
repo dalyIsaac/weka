@@ -62,6 +62,8 @@ function squash(clone: string): void {
   run(clone, ["commit", "-q", "-m", "Squash"]);
 }
 
+const content = gs.sampledFrom(["one\n", "two\n"]);
+
 /** Changes to a few files: new content, or null to delete. */
 const changes = gs.arrays(
   gs.tuples(
@@ -72,26 +74,46 @@ const changes = gs.arrays(
 );
 
 describe("isMergedInto properties", () => {
-  it("counts a squashed branch as merged exactly when it changed files, also after unrelated commits", () =>
+  it("counts a squashed branch of separate commits as merged, also after unrelated commits", () =>
     hegel.test(
       (tc) => {
-        const commits = tc.draw(gs.arrays(changes, { maxSize: 3, minSize: 1 }));
+        const contents = tc.draw(
+          gs.arrays(content, { minSize: 1, maxSize: 3 }),
+        );
         const later = tc.draw(gs.booleans());
         withBranch((clone) => {
-          for (const files of commits) commit(clone, new Map(files));
-          const changed =
-            run(clone, ["diff", "--name-only", "main", "feat"]) !== "";
-
-          run(clone, ["switch", "-q", "main"]);
+          for (const [i, text] of contents.entries()) {
+            commit(clone, new Map([[`${i}.txt`, text]]));
+          }
           assert.equal(isMergedInto(clone, "feat", "main"), false);
-          run(clone, ["merge", "--squash", "-q", "feat"]);
-          run(clone, ["commit", "-q", "--allow-empty", "-m", "Squash"]);
+          squash(clone);
           if (later) commit(clone, new Map([["later.txt", "later\n"]]));
 
-          assert.equal(isMergedInto(clone, "feat", "main"), changed);
+          assert.equal(isMergedInto(clone, "feat", "main"), true);
         });
       },
-      { testCases: 20 },
+      { testCases: 15 },
+    ));
+
+  it("doesn't count a branch that changed files again after the squash merge", () =>
+    hegel.test(
+      (tc) => {
+        const before = tc.draw(gs.arrays(changes, { minSize: 1, maxSize: 3 }));
+        const after = tc.draw(changes);
+        withBranch((clone) => {
+          for (const files of before) commit(clone, new Map(files));
+          run(clone, ["switch", "-q", "main"]);
+          run(clone, ["merge", "--squash", "-q", "feat"]);
+          run(clone, ["commit", "-q", "--allow-empty", "-m", "Squash"]);
+          run(clone, ["switch", "-q", "feat"]);
+          const squashed = run(clone, ["rev-parse", "feat^{tree}"]);
+          commit(clone, new Map(after));
+          tc.assume(run(clone, ["rev-parse", "feat^{tree}"]) !== squashed);
+
+          assert.equal(isMergedInto(clone, "feat", "main"), false);
+        });
+      },
+      { testCases: 25 },
     ));
 });
 
@@ -101,6 +123,45 @@ describe("isMergedInto", () => {
       commit(clone, new Map([["a.txt", "a\n"]]));
       squash(clone);
       run(clone, ["revert", "--no-edit", "HEAD"]);
+      assert.equal(isMergedInto(clone, "feat", "main"), false);
+    });
+  });
+
+  it("doesn't count a later commit that puts a line back", () => {
+    withBranch((clone) => {
+      commit(clone, new Map([["shared.txt", "one\n2\n3\n"]]));
+      commit(clone, new Map([["a.txt", "a\n"]]));
+      squash(clone);
+      run(clone, ["switch", "-q", "feat"]);
+      commit(clone, new Map([["shared.txt", "1\n2\n3\n"]]));
+      assert.equal(isMergedInto(clone, "feat", "main"), false);
+    });
+  });
+
+  it("counts a rebased branch, but not with a later commit that removes a file", () => {
+    withBranch((clone) => {
+      commit(clone, new Map([["a.txt", "a\n"]]));
+      commit(clone, new Map([["b.txt", "b\n"]]));
+      run(clone, ["switch", "-q", "main"]);
+      commit(clone, new Map([["later.txt", "later\n"]]));
+      run(clone, ["cherry-pick", "main..feat"]);
+      assert.equal(isMergedInto(clone, "feat", "main"), true);
+
+      run(clone, ["switch", "-q", "feat"]);
+      commit(clone, new Map([["a.txt", null]]));
+      assert.equal(isMergedInto(clone, "feat", "main"), false);
+    });
+  });
+
+  it("doesn't count changes that the union merge driver would drop", () => {
+    withBranch((clone) => {
+      writeFileSync(
+        join(clone, ".git", "info", "attributes"),
+        "shared.txt merge=union\n",
+      );
+      commit(clone, new Map([["shared.txt", "1\n3\n"]]));
+      run(clone, ["switch", "-q", "main"]);
+      commit(clone, new Map([["shared.txt", "1\ntwo\n3\n"]]));
       assert.equal(isMergedInto(clone, "feat", "main"), false);
     });
   });

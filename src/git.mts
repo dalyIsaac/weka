@@ -28,16 +28,17 @@ export interface BranchState {
   dirty: boolean;
   /** Commits that aren't on the branch's upstream (or, without one, that aren't merged). */
   unpushed: boolean;
-  /** Commits that aren't reachable from the default branch. */
+  /** Changes that aren't in the default branch. */
   unmerged: boolean;
+  /** See isMergedInto. */
   mergedIntoDefault: boolean;
   /** The branch's upstream isn't on the remote: deleted there, or never pushed. */
   goneUpstream: boolean;
   /** The branch's tip is the same commit as the default branch's tip. */
   tipIsDefaultTip: boolean;
   /**
-   * The branch was never pushed, and has uncommitted changes or commits that
-   * are neither in the default branch nor on any remote branch.
+   * The branch was never pushed, and has uncommitted changes, or is unmerged
+   * with commits that aren't on any remote branch.
    */
   unpublishedWork: boolean;
 }
@@ -261,6 +262,43 @@ function hasOwnCommits(repo: string, branch: string, base: string): boolean {
   return !own.ok || Number(own.stdout) > 0;
 }
 
+/**
+ * Whether the changes of `commit` are in `ref`: it is an ancestor of `ref`, or
+ * merging it wouldn't change `ref`'s files, as after a squash merge or a rebase.
+ * A conflict counts as not merged, and so does git older than 2.38.
+ */
+export function isMergedInto(
+  repo: string,
+  commit: string,
+  ref: string,
+): boolean {
+  if (git(repo, ["merge-base", "--is-ancestor", commit, ref]).ok) return true;
+  // Commits that change no files, such as an empty one, are in no other commit.
+  const changes = git(repo, ["diff", "--quiet", `${ref}...${commit}`]);
+  if (changes.ok) return false;
+  // A custom merge driver can drop the commit's changes, so make each one conflict.
+  const drivers = git(repo, [
+    "config",
+    "--name-only",
+    "--get-regexp",
+    "^merge\\..*\\.driver$",
+  ]).stdout;
+  const merged = git(repo, [
+    ...drivers
+      .split("\n")
+      .filter(Boolean)
+      .flatMap((key) => ["-c", `${key}=false`]),
+    "merge-tree",
+    "--write-tree",
+    ref,
+    commit,
+  ]);
+  return (
+    merged.ok &&
+    merged.stdout === git(repo, ["rev-parse", `${ref}^{tree}`]).stdout
+  );
+}
+
 /** Removes the worktree at `path`. `force` also removes one with local changes. */
 export function removeWorktree(
   repo: string,
@@ -314,12 +352,7 @@ export function branchState(
       .stdout !== "";
 
   const ref = defaultRef(repo, base ?? defaultBranch(repo));
-  const mergedIntoDefault = git(repo, [
-    "merge-base",
-    "--is-ancestor",
-    `refs/heads/${branch}`,
-    ref,
-  ]).ok;
+  const mergedIntoDefault = isMergedInto(repo, `refs/heads/${branch}`, ref);
   const unmerged = !mergedIntoDefault;
 
   const goneUpstream = git(repo, [
@@ -348,7 +381,8 @@ export function branchState(
 
   const unpublishedWork =
     neverPushed(repo, branch) &&
-    (mayBeDirty(worktreePath) || hasOwnCommits(repo, branch, ref));
+    (mayBeDirty(worktreePath) ||
+      (!mergedIntoDefault && hasOwnCommits(repo, branch, ref)));
 
   return {
     dirty,

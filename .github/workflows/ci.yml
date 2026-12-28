@@ -187,11 +187,11 @@ jobs:
       - name: Install Podman
         shell: pwsh
         run: |
-          $url = "https://github.com/podman-container-tools/podman/releases/download/v6.2.0/podman-remote-release-windows_amd64.zip"
+          $url = "https://github.com/podman-container-tools/podman/releases/download/v6.2.1/podman-remote-release-windows_amd64.zip"
           $zip = "$env:RUNNER_TEMP/podman.zip"
           Invoke-WebRequest $url -OutFile $zip
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-          if ($hash -ne "c085a4860cadf8957aaee0b4693ea98117a908ce960aeb2a74d1570eba76aa88") { throw "podman.zip has the hash $hash" }
+          if ($hash -ne "a42468966997bade4e161b8a5aac96f757f4f88e5d5aa8a4ccaa4e3c089bd55d") { throw "podman.zip has the hash $hash" }
           Expand-Archive $zip "$env:RUNNER_TEMP/podman"
           $exe = Get-ChildItem "$env:RUNNER_TEMP/podman" -Recurse -Filter podman.exe | Select-Object -First 1
           if (-not $exe) { throw "podman.exe isn't in the archive" }

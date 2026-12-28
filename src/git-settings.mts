@@ -374,6 +374,7 @@ function includeFirst(path: string): string[] {
     "      sleep 0.1",
     "    done",
     `    trap 'rm -f "$system.lock"' EXIT`,
+    "    trap 'exit 130' HUP INT TERM",
     // For its mode, which the next line keeps.
     '    if [ -e "$system" ]; then cp -p "$system" "$system.lock"; fi',
     `    { printf ${block}; if [ -e "$system" ]; then sed -e ${bom} -e ${earlier} "$system"; fi; } > "$system.lock"`,

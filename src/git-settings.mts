@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { exec } from "./exec.mts";
-import { FORWARDED_TOKEN, TOKEN_SCRIPT } from "./github.mts";
+import { CREDENTIAL_HELPER, FORWARDED_TOKEN, TOKEN_SCRIPT } from "./github.mts";
 import { quote } from "./title-bar.mts";
 
 /** Where weka's files are in the container. */
@@ -12,6 +12,8 @@ const DIR = "/etc/weka";
 export const GIT_SETTINGS = `${DIR}/gitconfig`;
 /** Settings that the container user's own files win over. */
 const GIT_DEFAULTS = `${DIR}/gitconfig-defaults`;
+/** The GitHub login, which the system config includes first. Empty without one. */
+const GIT_LOGIN = `${DIR}/gitconfig-login`;
 /** What git runs to sign. */
 const SIGN = `${DIR}/sign`;
 /** Passes requests to sign, and for the GitHub token, on to the host. See signer.mts. */
@@ -351,6 +353,25 @@ export interface GitSetUp {
 }
 
 /**
+ * The shell lines that have the system config include `path` before anything
+ * else. git asks credential helpers in the order it reads them, so this puts
+ * weka's before those of VS Code. `git config` can only append, but it can name
+ * the file, by giving it to an editor.
+ */
+function includeFirst(path: string): string[] {
+  const block = quote(`[include]\n\tpath = ${path}\n`);
+  return [
+    "  system=$(GIT_EDITOR=echo git config --system --edit)",
+    `  if [ "$(head -n 2 "$system" 2>/dev/null)" != "$(printf ${block})" ]; then`,
+    `    { printf ${block}; cat "$system" 2>/dev/null || true; } > "$system.new"`,
+    // Written over, so that the file keeps its mode, and stays a link if it is one.
+    '    cat "$system.new" > "$system"',
+    '    rm "$system.new"',
+    "  fi",
+  ];
+}
+
+/**
  * The root script that gives the container its settings. It replaces those of the
  * last time. `root` goes before every path, for weka's own tests.
  */
@@ -366,6 +387,7 @@ export function gitSetUpScript(
   const files: [path: string, text: string][] = [
     [GIT_SETTINGS, inRoot(gitConfigText(settingsFor(signing, githubToken)))],
     [GIT_DEFAULTS, gitConfigText(Object.entries(defaults))],
+    [GIT_LOGIN, inRoot(gitConfigText(githubToken ? [CREDENTIAL_HELPER] : []))],
   ];
   const relays = signing !== undefined || githubLogin;
   if (signing !== undefined) {
@@ -408,6 +430,7 @@ export function gitSetUpScript(
     `  if ! git config --system --get-all include.path 2>/dev/null | grep -qxF ${quote(at(GIT_DEFAULTS))}; then`,
     `    git config --system --add include.path ${quote(at(GIT_DEFAULTS))}`,
     "  fi",
+    ...includeFirst(at(GIT_LOGIN)),
     // Again, because the config's commands may have installed git.
     ...trust(quote(trustedPath(folder))),
     "fi",

@@ -24,6 +24,7 @@ So git and `gh` in the container ask your machine for the current token each tim
 It only finds a `gh` that is on root's `PATH`, so run `weka up` again after you install one.
 Other programs that read `GH_TOKEN` themselves keep the old token until you start them again.
 If you set `GH_TOKEN` in the container yourself, git and `gh` use yours.
+Git asks Weka for the token before it asks other credential helpers, such as VS Code's, which it only uses without a token.
 Only the container's user gets refreshed tokens, so `sudo -E gh` keeps the old one, unless that user is root.
 Don't run `gh auth setup-git` in the container, because git then keeps the old token.
 
@@ -82,13 +83,15 @@ For SSH, that is also `gpg.ssh.allowedSignersFile`.
 
 `weka up` writes these files for git to `/etc/weka/` in the container, not to `~/.gitconfig` or the repository's config:
 
+- `gitconfig-login` has the credential helper for the GitHub login.
+  The system config includes it first, so that git asks it before other helpers.
 - `gitconfig-defaults` has your name, email, and whether to sign.
   The system config includes it, so your own settings in the container override it.
 - `gitconfig` has what signing needs, which overrides your git config files in the container.
   With a GitHub token, it also rewrites SSH remotes to HTTPS, but your own rewrite of the same address wins.
 - When your machine signs, `sign`, `sign-relay` and `signing/` send each commit or tag to it.
 
-Weka replaces the two config files each time `weka up` runs, so don't edit them.
+Weka replaces these config files each time `weka up` runs, so don't edit them.
 
 The `title` and `title-plain` files there aren't for git.
 They hold the worktree's name for the [top of the terminal](commands.md#colours-and-title).

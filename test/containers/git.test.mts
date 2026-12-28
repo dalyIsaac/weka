@@ -224,6 +224,10 @@ describe(
       ];
       const fake = `printf '#!/bin/sh\\nprintf %%s "$GH_TOKEN"\\n' > /usr/local/bin/gh; chmod 755 /usr/local/bin/gh`;
       run("docker", [...root, "sh", "-c", fake]);
+      // As VS Code does, with a helper that only has the old token.
+      const stale = "!f() { echo username=vscode; echo password=stale; }; f";
+      const system = ["git", "config", "--system", "credential.helper", stale];
+      run("docker", [...root, ...system]);
       up();
       writeText(join(dir, "token"), "weka-new-token");
       // As in a shell that started before the refresh.

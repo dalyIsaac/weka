@@ -98,16 +98,16 @@ describe("isMergedInto properties", () => {
   it("doesn't count a branch that changed files again after the squash merge", () =>
     hegel.test(
       (tc) => {
-        const before = tc.draw(gs.arrays(changes, { minSize: 1, maxSize: 3 }));
-        const after = tc.draw(changes);
+        const first = tc.draw(gs.arrays(changes, { minSize: 1, maxSize: 3 }));
+        const then = tc.draw(changes);
         withBranch((clone) => {
-          for (const files of before) commit(clone, new Map(files));
+          for (const files of first) commit(clone, new Map(files));
           run(clone, ["switch", "-q", "main"]);
           run(clone, ["merge", "--squash", "-q", "feat"]);
           run(clone, ["commit", "-q", "--allow-empty", "-m", "Squash"]);
           run(clone, ["switch", "-q", "feat"]);
           const squashed = run(clone, ["rev-parse", "feat^{tree}"]);
-          commit(clone, new Map(after));
+          commit(clone, new Map(then));
           tc.assume(run(clone, ["rev-parse", "feat^{tree}"]) !== squashed);
 
           assert.equal(isMergedInto(clone, "feat", "main"), false);

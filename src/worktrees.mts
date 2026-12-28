@@ -10,6 +10,7 @@ import {
   defaultRef,
   deleteBranch,
   git,
+  isMergedInto,
   listWorktrees,
   removeWorktree,
   type AddWorktreeMode,
@@ -387,12 +388,7 @@ function detachedState(repo: string, entry: Entry, base: string): BranchState {
     git(entry.path, ["status", "--porcelain", "--untracked-files=normal"])
       .stdout !== "";
   const ref = defaultRef(repo, base);
-  const mergedIntoDefault = git(repo, [
-    "merge-base",
-    "--is-ancestor",
-    entry.head,
-    ref,
-  ]).ok;
+  const mergedIntoDefault = isMergedInto(repo, entry.head, ref);
   return {
     dirty,
     unpushed: !mergedIntoDefault,
@@ -405,8 +401,8 @@ function detachedState(repo: string, entry: Entry, base: string): BranchState {
 }
 
 /**
- * Whether prune counts a worktree as merged: its commits are in the default
- * branch, and its tip is strictly behind it. A tip equal to the default
+ * Whether prune counts a worktree as merged: its changes are in the default
+ * branch (see isMergedInto), and its tip is strictly behind it. A tip equal to the default
  * branch's tip (a new branch with no commits, or one fast-forwarded in) is not
  * merged. Prune removes it if its upstream isn't on the remote, or else with `atDefault` or `all`.
  */

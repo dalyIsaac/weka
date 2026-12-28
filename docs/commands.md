@@ -159,6 +159,20 @@ It also removes the temporary folder that the dev container CLI used for the wor
 If they belong to the worktree, run `weka up` to record them, then run `weka rm` again.
 If they don't, pass `--force` to remove only the worktree.
 
+### Merged branches
+
+`weka rm` and `weka prune` count a branch as merged when its changes are in the default branch.
+This includes squash merges and rebases.
+Weka checks two things:
+
+- the default branch has the branch's patches, one for each commit or one for all of them together
+- merging the branch wouldn't change any files of the default branch
+
+This needs git 2.39 or later.
+With an older git, only a branch whose commits are in the default branch is merged.
+Weka can't always tell that a branch was merged, for example when a conflict was resolved during the merge, or the default branch later changed the same lines.
+Removing it then needs `--force`.
+
 ## `weka prune`
 
 `weka prune` fetches from `origin` first, and **deletes the branches** of the worktrees it removes.

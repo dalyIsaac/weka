@@ -133,6 +133,13 @@ function commitIn(dir: string, name: string): void {
   git(dir, ["commit", "-q", "-m", `Add ${name}`]);
 }
 
+/** Squashes `branch` into main in the primary clone, and pushes main. */
+function squashIntoMain(fx: Fixture, branch: string): void {
+  git(fx.primary, ["merge", "--squash", "-q", branch]);
+  git(fx.primary, ["commit", "-q", "-m", "Squash"]);
+  git(fx.primary, ["push", "-q", "origin", "main"]);
+}
+
 /** Leaves an untracked file in `dir`, so it has uncommitted changes. */
 function makeDirty(dir: string): void {
   writeFileSync(join(dir, "untracked.txt"), "uncommitted");
@@ -313,6 +320,24 @@ describe("weka ls", () => {
 });
 
 describe("weka rm", () => {
+  it("removes a squash-merged worktree and its branch", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "squashed");
+    commitIn(path, "squashed");
+    squashIntoMain(fx, "squashed");
+
+    const result = weka(fx.primary, [
+      "rm",
+      "squashed",
+      "--yes",
+      "--delete-branch",
+    ]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path), "the worktree is gone");
+    assert.ok(!branches(fx.primary).includes("squashed"));
+  });
+
   it("refuses a dirty worktree, and --force removes it", () => {
     const fx = freshRepo();
     const path = newWorktree(fx, "dirty");
@@ -508,6 +533,19 @@ describe("weka rm", () => {
 });
 
 describe("weka prune", () => {
+  it("removes a squash-merged worktree and its branch", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "squashed");
+    commitIn(path, "squashed");
+    squashIntoMain(fx, "squashed");
+
+    const result = weka(fx.primary, ["prune", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path), "the worktree is gone");
+    assert.ok(!branches(fx.primary).includes("squashed"));
+  });
+
   it("removes a worktree merged into origin's default branch when the primary clone is behind", () => {
     const fx = freshRepo();
     const path = mergedIntoOriginOnly(fx, "shipped");

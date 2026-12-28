@@ -621,7 +621,6 @@ function entryToRemove(
   repo: Repo,
   input: string,
   chosen: Entry | undefined,
-  options: RemovalOptions,
 ): Entry | string {
   // A managed worktree wins, even when its name matches the primary clone's.
   const entry = resolveEntry(repo.primary, input, chosen);
@@ -633,11 +632,20 @@ function entryToRemove(
   if (isInside(repo.cwd, entry.path)) {
     return `you're inside ${entry.label} (${entry.path}). cd out of it first, then run weka rm again.`;
   }
+  return entry;
+}
+
+/** Why `weka rm` won't remove a worktree in its current state, if it won't. */
+function stateRefusal(
+  repo: Repo,
+  entry: Entry,
+  options: RemovalOptions,
+): string | undefined {
   const { allowed, reasons } = decideRemoval(
     entryState(repo.primary, entry, repo.base),
     options,
   );
-  if (allowed) return entry;
+  if (allowed) return undefined;
   return [
     `${entry.label} has ${reasons.join(", ")}.`,
     ...reasons.map((reason) => `  - ${reason}`),
@@ -692,12 +700,17 @@ export async function removeWorktreeCommand(
   const yes = parsed.flags.includes("--yes");
   const input = parsed.positionals[0];
   if (input === undefined) return fail("weka rm needs a branch or name");
-  try {
+  let fetched = "";
+  const run = async (): Promise<RunResult> => {
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
 
-    const entry = entryToRemove(repo, input, parsed.worktree, options);
+    const entry = entryToRemove(repo, input, parsed.worktree);
     if (typeof entry === "string") return fail(`weka rm: ${entry}`);
+
+    fetched = fetchWarning(repo);
+    const refusal = stateRefusal(repo, entry, options);
+    if (refusal !== undefined) return fail(`weka rm: ${refusal}`);
 
     let plan = planRemoval(repo.primary, entry, options);
     if (plan.problem !== undefined) {
@@ -706,10 +719,12 @@ export async function removeWorktreeCommand(
 
     if (!yes) {
       const answers = await askToRemove(context, options, [{ entry, plan }], {
-        before: warningLines(plan.warnings),
+        before: `${fetched}${warningLines(plan.warnings)}`,
         after: "",
         branchDecided: options.deleteBranch,
       });
+      // The question showed it.
+      fetched = "";
       if (answers === undefined) return fail("Aborted");
       options = answers;
       plan = keepingImages(plan, options);
@@ -719,9 +734,14 @@ export async function removeWorktreeCommand(
     // The question already showed the plan's warnings.
     const unseen = yes ? warningLines(plan.warnings) : "";
     return removalResult(entry, removal, options, unseen);
+  };
+  let result: RunResult;
+  try {
+    result = await run();
   } catch (error) {
-    return fail(`weka rm: ${errorMessage(error)}`);
+    result = fail(`weka rm: ${errorMessage(error)}`);
   }
+  return { ...result, stderr: `${fetched}${result.stderr}` };
 }
 
 /** The line that says a pruned worktree's branch is still there, if it is. */
@@ -907,12 +927,14 @@ export async function pruneWorktrees(
       stderr += `${blockedLines}${planWarnings}`;
     } else {
       const answers = await askToRemove(context, options, removable, {
-        before: `${planWarnings}${blockedLines}`,
+        before: `${stderr}${planWarnings}${blockedLines}`,
         after: skippedNote,
         branchDecided: false,
       });
+      // The question showed the fetch warning.
+      stderr = "";
       if (answers === undefined) {
-        return { exitCode: 1, stdout: "", stderr: `${stderr}Aborted\n` };
+        return { exitCode: 1, stdout: "", stderr: "Aborted\n" };
       }
       options = answers;
       removable = removable.map((c) => ({

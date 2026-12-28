@@ -530,6 +530,54 @@ describe("weka rm", () => {
     assert.equal(unknown.status, 1);
     assert.match(unknown.stderr, /no worktree named nope/);
   });
+
+  it("fetches, so it sees a merge made on origin", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "landed");
+    commitIn(path, "landed");
+    git(path, ["push", "-q", "-u", "origin", "landed"]);
+    // As GitHub does: nothing here hears of it until rm fetches.
+    git(fx.origin, ["update-ref", "refs/heads/main", "refs/heads/landed"]);
+
+    const result = weka(fx.primary, ["rm", "landed", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!exists(path));
+  });
+
+  it("warns and carries on when it can't fetch", () => {
+    const fx = freshRepo();
+    const path = newWorktree(fx, "offline");
+    git(fx.primary, ["remote", "set-url", "origin", `${fx.origin}-missing`]);
+
+    const result = weka(fx.primary, ["rm", "offline", "--yes"]);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /couldn't fetch from origin/);
+    assert.ok(!exists(path));
+  });
+
+  it("warns that it couldn't fetch before it asks or refuses", () => {
+    const fx = freshRepo();
+    newWorktree(fx, "asked");
+    const dirty = newWorktree(fx, "unclean");
+    makeDirty(dirty);
+    git(fx.primary, ["remote", "set-url", "origin", `${fx.origin}-missing`]);
+
+    const asked = weka(fx.primary, ["rm", "asked"], "n\n");
+    const output = `${asked.stdout}${asked.stderr}`;
+    const warnings = output.split("couldn't fetch from origin").length - 1;
+    assert.equal(warnings, 1, output);
+    assert.ok(
+      output.indexOf("couldn't fetch") < output.indexOf("Remove the worktree"),
+      output,
+    );
+
+    const refused = weka(fx.primary, ["rm", "unclean", "--yes"]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /couldn't fetch from origin/);
+    assert.match(refused.stderr, /uncommitted changes/);
+  });
 });
 
 describe("weka prune", () => {

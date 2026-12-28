@@ -132,6 +132,9 @@ cd "$(weka path try-a)"
 
 ## `weka rm <branch or name>`
 
+`weka rm` fetches from `origin` first, so that it judges the worktree's branch against the remote as it is now.
+If the fetch fails, it warns and carries on.
+
 By default, Weka won't remove:
 
 - the primary clone

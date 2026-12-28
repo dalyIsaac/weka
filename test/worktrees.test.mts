@@ -8,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 // node --test runs each test file in its own process, so this doesn't leak.
 Object.assign(process.env, isolatedGitEnv());
 
-import { branchExists } from "../src/git.mts";
+import { branchExists, fetchPrune } from "../src/git.mts";
 import { shortHash } from "../src/names.mts";
 import {
   createWorktree,
@@ -318,9 +318,9 @@ describe("removeEntry", () => {
 });
 
 describe("pruneCandidates", () => {
-  it("finds merged and gone-upstream worktrees, and every worktree with all", () =>
+  it("finds merged worktrees, those not on the remote, and every worktree with all", () =>
     withTempDir((base) => {
-      const { clone } = cloneWithOrigin(base);
+      const { origin, clone } = cloneWithOrigin(base);
       const worktrees = join(base, "worktrees");
 
       // Committed, pushed and merged into main, so it is merged.
@@ -330,19 +330,23 @@ describe("pruneCandidates", () => {
       run(clone, ["merge", "--no-ff", "-q", "-m", "Merge", "merged-one"]);
       run(clone, ["push", "-q", "origin", "main"]);
 
-      // Pushed, then deleted on origin, so its upstream is gone.
+      // Pushed, then deleted on origin, so its upstream isn't on the remote.
       const gone = created(createWorktree(clone, worktrees, "gone-one"));
       commitFile(gone.entry.path, "gone.txt");
       run(gone.entry.path, ["push", "-q", "-u", "origin", "gone-one"]);
-      run(clone, ["push", "-q", "origin", "--delete", "gone-one"]);
-      run(clone, ["fetch", "-q", "--prune", "origin"]);
+      run(origin, ["branch", "-D", "gone-one"]);
+      assert.equal(fetchPrune(clone).ok, true);
 
-      // Unpushed and unmerged, so it is only a candidate with all.
+      // Never pushed and has a commit of its own, so it is only a candidate with all.
       const open = created(createWorktree(clone, worktrees, "open-one"));
       commitFile(open.entry.path, "open.txt");
 
-      // No commits, so its tip is main's tip. It is not merged, only a candidate with all.
+      // No commits, so its tip is main's tip. It is not merged, but never pushed.
       created(createWorktree(clone, worktrees, "fresh-one"));
+
+      // Made without weka, with no upstream, so it is only a candidate with all.
+      const local = join(worktrees, "local-one");
+      run(clone, ["worktree", "add", "-q", "-b", "local-one", local]);
 
       const names = (all: boolean) =>
         pruneCandidates(clone, { all })
@@ -350,12 +354,14 @@ describe("pruneCandidates", () => {
           .toSorted((a, b) => (a[0] ?? "").localeCompare(b[0] ?? ""));
 
       assert.deepEqual(names(false), [
-        ["gone-one", "gone upstream"],
+        ["fresh-one", "not on remote"],
+        ["gone-one", "not on remote"],
         ["merged-one", "merged"],
       ]);
       assert.deepEqual(names(true), [
-        ["fresh-one", "all"],
-        ["gone-one", "gone upstream"],
+        ["fresh-one", "not on remote"],
+        ["gone-one", "not on remote"],
+        ["local-one", "all"],
         ["merged-one", "merged"],
         ["open-one", "all"],
       ]);
@@ -373,8 +379,9 @@ describe("pruneCandidates", () => {
       run(clone, ["merge", "--ff-only", "-q", "ff-one"]);
       run(clone, ["push", "-q", "origin", "main"]);
 
-      // Made from main and never pushed, so its tip is main's tip too.
-      created(createWorktree(clone, worktrees, "no-commits"));
+      // Made from main without weka, with no upstream, so its tip is main's tip too.
+      const local = join(worktrees, "no-commits");
+      run(clone, ["worktree", "add", "-q", "-b", "no-commits", local]);
 
       const named = (atDefault: boolean) =>
         pruneCandidates(clone, { all: false, atDefault }).map((c) => [
@@ -417,17 +424,16 @@ describe("pruneCandidates", () => {
       run(dev.entry.path, ["reset", "-q", "--hard", "feat"]);
       commitFile(dev.entry.path, "develop.txt");
 
+      const merged = (target: string) =>
+        pruneCandidates(clone, { all: false, base: target }).filter(
+          (c) => c.reason === "merged",
+        );
       assert.deepEqual(
-        pruneCandidates(clone, { all: false, base: "main" }).map(
-          (c) => c.entry.name,
-        ),
+        merged("main").map((c) => c.entry.name),
         [],
       );
       assert.deepEqual(
-        pruneCandidates(clone, { all: false, base: "develop" }).map((c) => [
-          c.entry.name,
-          c.reason,
-        ]),
+        merged("develop").map((c) => [c.entry.name, c.reason]),
         [["feat", "merged"]],
       );
     }));

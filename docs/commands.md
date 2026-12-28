@@ -32,8 +32,8 @@ weka
 │   │   ├── --delete-branch                 Also delete the branch
 │   │   └── --keep-images                   Keep the images that were built for the worktree
 │   │
-│   └── prune                               Remove worktrees whose branches are merged or gone upstream, and their dev containers
-│       ├── --all                           Also consider worktrees that aren't merged or gone upstream (never the default branch's worktree)
+│   └── prune                               Remove worktrees whose branches are merged or not on the remote, and their dev containers
+│       ├── --all                           Also consider every other worktree, including never-pushed work (never the default branch's worktree)
 │       ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
 │       ├── --dry-run                       List what would be removed and change nothing
 │       ├── --yes                           Ask nothing: remove the worktrees with their containers, volumes, images and branches
@@ -167,6 +167,13 @@ It removes the same [containers and volumes](#containers-and-volumes) as `weka r
 It lists all the worktrees it will remove or skip, then asks once whether to remove the worktrees, their branches and their images.
 
 The worktree you are in is always skipped.
+
+It removes a worktree if its branch is merged, or if the branch's upstream isn't on the remote.
+The second includes a new branch from `weka new` that you haven't pushed, if the repository has an `origin`, but only while it has no work of its own:
+no uncommitted changes, and no commits outside the default branch and the pushed branches.
+It skips a worktree with uncommitted, unpushed or unmerged work, unless you pass `--force`.
+A never-pushed branch with work of its own is only considered with `--all`.
+Removing a worktree also deletes its ignored files, such as `.env`.
 
 ## `weka up [<branch or name>]`
 

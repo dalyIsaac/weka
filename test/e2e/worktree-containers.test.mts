@@ -958,8 +958,11 @@ const runAnswering = (
   parsed: { positionals: string[]; flags: string[] },
   answers: Record<string, boolean>,
   interactive = true,
+  /** A file to make while the first question waits. */
+  meanwhile?: string,
 ) => {
   const script = `
+    import { writeFileSync } from "node:fs";
     import { ${command} } from ${source("worktree-commands.mts")};
     const answers = ${JSON.stringify(answers)};
     const asked = [];
@@ -974,7 +977,11 @@ const runAnswering = (
           const about = Object.keys(answers).find((word) =>
             question.endsWith("Remove " + word + "?"));
           // The first question, which Enter would answer with no.
-          if (/Remove (the|\\d+) worktree/.test(question)) return true;
+          if (/Remove (the|\\d+) worktree/.test(question)) {
+            const file = ${JSON.stringify(meanwhile ?? "")};
+            if (file) writeFileSync(file, "");
+            return true;
+          }
           return about === undefined ? fallback : answers[about];
         },
       },
@@ -995,7 +1002,7 @@ const runAnswering = (
     stdout: string;
     stderr: string;
   } = JSON.parse(result.stdout);
-  assert.equal(answered.exitCode, 0, answered.stderr);
+  assert.equal(answered.exitCode, meanwhile ? 1 : 0, answered.stderr);
   return answered;
 };
 const imageFixture = () => {
@@ -1058,6 +1065,18 @@ describe("asking what to remove", () => {
     assert.deepEqual([fx.hasBranch("c"), fx.hasImage("c")], [false, true]);
   });
 
+  it("keeps a never-pushed branch that gets work while weka prune asks", () => {
+    const fx = imageFixture();
+    fx.ok("new", "a");
+    const file = join(fx.path("a"), "new.txt");
+    const forced = { positionals: [], flags: ["--force"] };
+
+    const result = runAnswering(fx, "pruneWorktrees", forced, {}, true, file);
+
+    assert.match(result.stderr, /it now has work that was never pushed/);
+    assert.deepEqual([fx.hasBranch("a"), fx.hasImage("a")], [true, true]);
+  });
+
   it("asks weka prune's questions once for all worktrees", () => {
     const fx = imageFixture();
     const all = { positionals: [], flags: ["--all"] };
@@ -1071,7 +1090,7 @@ describe("asking what to remove", () => {
     assert.equal(kept.asked.length, 3);
     // Everything is listed once, before the first question.
     const [first = "", ...others] = kept.asked;
-    assert.match(first, /^Worktrees to remove:\n {2}a \(all\)/);
+    assert.match(first, /^Worktrees to remove:\n {2}a \(not on remote\)/);
     for (const name of ["a", "b"]) {
       assert.ok(first.includes(`    image ${fx.image(name)}\n`), first);
     }

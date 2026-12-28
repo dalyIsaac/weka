@@ -384,13 +384,16 @@ function planAgain(
   entry: Entry,
   options: RemovalOptions,
   before: Plan,
+  reason: PruneCandidate["reason"] | undefined,
 ): Plan {
-  const { allowed, reasons } = decideRemoval(
-    entryState(repo.primary, entry, repo.base),
-    options,
-  );
+  const state = entryState(repo.primary, entry, repo.base);
+  const { allowed, reasons } = decideRemoval(state, options);
   if (!allowed) {
     return { ...before, problem: `it now has ${reasons.join(", ")}` };
+  }
+  // prune listed it without such work, which --force mustn't remove.
+  if (reason !== undefined && reason !== "all" && state.unpublishedWork) {
+    return { ...before, problem: "it now has work that was never pushed" };
   }
   const now = planRemoval(repo.primary, entry, options);
   if (now.problem === undefined && hasMore(now.resources, before.resources)) {
@@ -581,10 +584,10 @@ type Removal =
  */
 async function removeOne(
   repo: Repo,
-  { entry, plan }: Removable,
+  { entry, plan, reason }: Removable,
   options: RemovalOptions,
 ): Promise<Removal> {
-  const latest = planAgain(repo, entry, options, plan);
+  const latest = planAgain(repo, entry, options, plan, reason);
   if (latest.problem !== undefined) {
     return { status: "refused", problem: latest.problem };
   }

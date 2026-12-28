@@ -56,7 +56,7 @@ export interface RemoveResult {
 
 export interface PruneCandidate {
   entry: Entry;
-  reason: "merged" | "gone upstream" | "at default" | "all";
+  reason: "merged" | "not on remote" | "at default" | "all";
   state: BranchState;
 }
 
@@ -318,7 +318,11 @@ export function removalBlocker(
   }
   // Again, although decideRemoval has the answer: that reads output too large
   // for git(), and a git status that fails, as no changes.
-  const status = exec("git", ["status", "--porcelain"], { cwd: entry.path });
+  const status = exec(
+    "git",
+    ["status", "--porcelain", "--untracked-files=normal"],
+    { cwd: entry.path },
+  );
   if (!status.ok) return `git status failed: ${status.stderr}`;
   return status.stdout === "" ? undefined : "it has uncommitted changes";
 }
@@ -379,7 +383,9 @@ export function removeEntry(
 
 /** The state of a detached worktree, judged by its commit alone, relative to `base`. */
 function detachedState(repo: string, entry: Entry, base: string): BranchState {
-  const dirty = git(entry.path, ["status", "--porcelain"]).stdout !== "";
+  const dirty =
+    git(entry.path, ["status", "--porcelain", "--untracked-files=normal"])
+      .stdout !== "";
   const ref = defaultRef(repo, base);
   const mergedIntoDefault = git(repo, [
     "merge-base",
@@ -394,6 +400,7 @@ function detachedState(repo: string, entry: Entry, base: string): BranchState {
     mergedIntoDefault,
     goneUpstream: false,
     tipIsDefaultTip: git(repo, ["rev-parse", ref]).stdout === entry.head,
+    unpublishedWork: false,
   };
 }
 
@@ -401,7 +408,7 @@ function detachedState(repo: string, entry: Entry, base: string): BranchState {
  * Whether prune counts a worktree as merged: its commits are in the default
  * branch, and its tip is strictly behind it. A tip equal to the default
  * branch's tip (a new branch with no commits, or one fast-forwarded in) is not
- * merged. Prune only removes that with `atDefault`.
+ * merged. Prune removes it if its upstream isn't on the remote, or else with `atDefault` or `all`.
  */
 export function isMergedCandidate(state: BranchState): boolean {
   return state.mergedIntoDefault && !state.tipIsDefaultTip;
@@ -419,12 +426,25 @@ export function entryState(
     : branchState(repo, entry.path, entry.branch, current);
 }
 
+/** Why `prune` would remove a worktree in this state, or undefined when it wouldn't. */
+function pruneReason(
+  state: BranchState,
+  { all, atDefault }: { all: boolean; atDefault?: boolean },
+): PruneCandidate["reason"] | undefined {
+  // Only --all considers work that was never pushed.
+  if (state.unpublishedWork) return all ? "all" : undefined;
+  if (isMergedCandidate(state)) return "merged";
+  if (state.goneUpstream) return "not on remote";
+  if (atDefault && state.tipIsDefaultTip) return "at default";
+  return all ? "all" : undefined;
+}
+
 /**
  * The worktrees that `prune` would remove, relative to the default branch
  * `base` (default: defaultBranch(repo)).
  * A merged branch is a candidate (see isMergedCandidate), as is one whose
- * upstream is gone. With `atDefault`, a branch whose tip is the default
- * branch's tip is too. With `all`, every other worktree is a candidate, and so
+ * upstream isn't on the remote. With `atDefault`, a branch whose tip is the
+ * default branch's tip is too. One with unpublished work is none of these. With `all`, every other worktree is a candidate, and so
  * are detached ones. The default branch is never a candidate.
  */
 export function pruneCandidates(
@@ -439,11 +459,7 @@ export function pruneCandidates(
 
     const state = entryState(repo, entry, base);
 
-    let reason: PruneCandidate["reason"] | undefined;
-    if (isMergedCandidate(state)) reason = "merged";
-    else if (state.goneUpstream) reason = "gone upstream";
-    else if (options.atDefault && state.tipIsDefaultTip) reason = "at default";
-    else if (options.all) reason = "all";
+    const reason = pruneReason(state, options);
     if (reason !== undefined) candidates.push({ entry, reason, state });
   }
   return candidates;

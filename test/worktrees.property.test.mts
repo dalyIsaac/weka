@@ -17,6 +17,7 @@ describe("decideRemoval properties", () => {
         mergedIntoDefault: tc.draw(gs.booleans()),
         goneUpstream: tc.draw(gs.booleans()),
         tipIsDefaultTip: tc.draw(gs.booleans()),
+        unpublishedWork: tc.draw(gs.booleans()),
       };
       const force = tc.draw(gs.booleans());
 
@@ -48,6 +49,7 @@ describe("isMergedCandidate properties", () => {
         mergedIntoDefault: tc.draw(gs.booleans()),
         goneUpstream: tc.draw(gs.booleans()),
         tipIsDefaultTip: tc.draw(gs.booleans()),
+        unpublishedWork: tc.draw(gs.booleans()),
       };
       // Merged means strictly behind the default branch: in it, and not at its tip.
       assert.equal(

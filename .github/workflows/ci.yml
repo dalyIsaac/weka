@@ -115,8 +115,8 @@ jobs:
         run: |
           sudo apt-get remove --yes podman crun conmon netavark aardvark-dns passt
           curl -fsSL -o "$RUNNER_TEMP/podman.tar.gz" \
-            https://github.com/mgoltzsche/podman-static/releases/download/v6.2.0/podman-linux-amd64.tar.gz
-          echo "981bcee9ff6a07b3a3e22b9ea98c9aa10bcf67bac2abdc3049595267122378be  $RUNNER_TEMP/podman.tar.gz" | sha256sum --check
+            https://github.com/mgoltzsche/podman-static/releases/download/v6.2.1/podman-linux-amd64.tar.gz
+          echo "e95435d3ad37be41ec00a6b10ea5063563c9f8b485da47fbb1cbc21eb102464f  $RUNNER_TEMP/podman.tar.gz" | sha256sum --check
           sudo tar -xzf "$RUNNER_TEMP/podman.tar.gz" -C /usr/local --strip-components=3 \
             --no-same-owner podman-linux-amd64/usr/local
           # Ubuntu's own file sets root's storage folder, which Podman 6 also uses

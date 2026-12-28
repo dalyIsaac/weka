@@ -20,12 +20,55 @@ const PODMAN = `#!/bin/sh
 if [ "$1" = info ]; then echo "$REMOTE"; else printf '%s\\n' "$@"; fi
 `;
 
-/** The arguments that Podman gets, when the CLI starts it with `args`. */
-const started = (args: string[], remote = "false"): string[] =>
+/** Waits for the line `wanted`, as the CLI waits for the start of a container. */
+const WAITING_CLI = `
+const { spawn } = require("node:child_process");
+const events = spawn("./podman", JSON.parse(process.env.ARGS));
+let output = "";
+// So that a test fails, and doesn't hang, if the line never comes.
+setTimeout(() => {
+  events.kill("SIGKILL");
+  process.exit(1);
+}, 20_000).unref();
+events.stdout.on("data", (data) => {
+  output += data;
+  if (!output.includes("wanted\\n")) return;
+  process.stdout.write(output);
+  events.kill("SIGKILL");
+});
+`;
+
+/**
+ * Follows the log without ever seeing `wanted`, as when Podman rotates it. The
+ * first time it reads the log again, it writes a lot of errors and is cut off.
+ * The second time, it finds `wanted`.
+ */
+const ROTATING_PODMAN = `#!/bin/sh
+case "$*" in
+  info*) echo false ;;
+  *--stream=false*)
+    if [ -e read ]; then printf 'seen\\nfirst\\nwanted\\n'; exit; fi
+    touch read
+    head -c 1000000 /dev/zero >&2
+    printf 'seen\\nfirst\\nwan' ;;
+  *) echo seen; exec sleep 60 ;;
+esac
+`;
+
+/**
+ * What `cli` prints after starting `podman` with `args`: by default, the
+ * arguments that Podman gets.
+ */
+const started = (
+  args: string[],
+  remote = "false",
+  cli = CLI,
+  podman = PODMAN,
+): string[] =>
   withTempDir((dir) => {
     const script = join(dir, "cli.cjs");
-    writeFileSync(script, CLI);
-    writeFileSync(join(dir, "podman"), PODMAN);
+    writeFileSync(script, cli);
+    writeFileSync(join(dir, "podman"), podman);
     chmodSync(join(dir, "podman"), 0o755);
     const env = {
       ...process.env,
@@ -60,6 +103,14 @@ describe(
       );
       const time = Date.parse(since!);
       assert.ok(time >= before && time <= Date.now(), since);
+    });
+
+    it("is given what the log has and following it missed, once", () => {
+      assert.deepEqual(started(EVENTS, "false", WAITING_CLI, ROTATING_PODMAN), [
+        "seen",
+        "first",
+        "wanted",
+      ]);
     });
 
     it("is left as it is for Docker", () => {

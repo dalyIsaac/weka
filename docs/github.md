@@ -55,6 +55,8 @@ Weka reads these from your git config:
 Weka reads the signing programs only from your own config, never from the repository's, because code in the container can change that one.
 Run `weka up` after you change the format, your name or your email.
 Another key works straight away.
+Only the dev container's user can sign.
+Git that runs as another user there, such as root, fails to make a signed commit or tag.
 
 The Weka process has no terminal, so your signing program can't ask for a passphrase in one.
 Use an agent, or a program that opens a window.

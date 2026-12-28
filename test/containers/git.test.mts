@@ -164,7 +164,9 @@ describe(
       const id = run("docker", filter);
       const commit = ["git", "commit", "--allow-empty", "-m", "as root"];
       const args = ["exec", "-u", "0", "-w", `/workspaces/${slug}`, id];
-      const result = exec("docker", [...args, ...commit], { cwd: worktree });
+      // Without the check, the script would wait for an answer for good.
+      const options = { cwd: worktree, timeoutMs: 60_000 };
+      const result = exec("docker", [...args, ...commit], options);
       assert.equal(result.ok, false);
       assert.match(result.stderr, /only the dev container's user can sign/);
     });

@@ -153,6 +153,58 @@ describe("isMergedInto", () => {
     });
   });
 
+  it("counts one commit that was squashed after main was merged into the branch", () => {
+    withBranch((clone) => {
+      commit(clone, new Map([["a.txt", "a\n"]]));
+      run(clone, ["switch", "-q", "main"]);
+      commit(clone, new Map([["later.txt", "later\n"]]));
+      run(clone, ["switch", "-q", "feat"]);
+      run(clone, ["merge", "-q", "--no-edit", "main"]);
+      squash(clone);
+      assert.equal(isMergedInto(clone, "feat", "main"), true);
+    });
+  });
+
+  it("doesn't count a later commit that only undoes whitespace", () => {
+    withBranch((clone) => {
+      commit(clone, new Map([["a.txt", "a\n"]]));
+      commit(clone, new Map([["shared.txt", "1\n  2\n3\n"]]));
+      run(clone, ["switch", "-q", "main"]);
+      commit(clone, new Map([["later.txt", "later\n"]]));
+      run(clone, ["cherry-pick", "main..feat"]);
+      run(clone, ["switch", "-q", "feat"]);
+      commit(clone, new Map([["shared.txt", "1\n2\n3\n"]]));
+      assert.equal(isMergedInto(clone, "feat", "main"), false);
+    });
+  });
+
+  it("doesn't count a later submodule change that .gitmodules ignores", () => {
+    withBranch((clone) => {
+      // A submodule's entry in the index is a commit id, so no clone is needed.
+      const point = (commitId: string): void => {
+        const entry = `160000,${commitId},sm`;
+        run(clone, ["update-index", "--add", "--cacheinfo", entry]);
+        run(clone, ["commit", "-q", "-m", "submodule"]);
+      };
+      run(clone, ["switch", "-q", "main"]);
+      writeFileSync(
+        join(clone, ".gitmodules"),
+        '[submodule "sm"]\n\tpath = sm\n\turl = ./sm\n\tignore = all\n',
+      );
+      run(clone, ["add", ".gitmodules"]);
+      point("1".repeat(40));
+      run(clone, ["switch", "-q", "-C", "feat"]);
+      writeFileSync(join(clone, "a.txt"), "a\n");
+      run(clone, ["add", "a.txt"]);
+      run(clone, ["commit", "-q", "-m", "a"]);
+      point("2".repeat(40));
+      squash(clone);
+      run(clone, ["switch", "-q", "feat"]);
+      point("1".repeat(40));
+      assert.equal(isMergedInto(clone, "feat", "main"), false);
+    });
+  });
+
   it("doesn't count changes that the union merge driver would drop", () => {
     withBranch((clone) => {
       writeFileSync(

@@ -300,28 +300,69 @@ function mergeChangesNothing(
 }
 
 /**
- * Whether `ref` has the patches of `commit`: one for each of its commits, as
- * after a rebase, or one for all of them together, as after a squash merge.
+ * The patch ids of the commits in `range` that change files, without merge
+ * commits. Undefined when git fails, as `--verbatim` does before git 2.39.
+ * `git cherry` won't do: it ignores whitespace, and the submodules that
+ * .gitmodules says to ignore.
  */
-function hasPatches(repo: string, commit: string, ref: string): boolean {
-  // For each commit on `head` since `ref`, whether `ref` has its patch.
-  const found = (head: string): boolean[] | undefined => {
-    const cherry = git(repo, ["cherry", ref, head]);
-    if (!cherry.ok) return undefined;
-    const lines = cherry.stdout.split("\n").filter(Boolean);
-    return lines.map((line) => line.startsWith("-"));
+function patchIds(repo: string, range: string): string[] | undefined {
+  const run = (args: string[], input?: Buffer): Buffer | undefined => {
+    // Not as text: two changes in another encoding would read the same.
+    const result = spawnSync("git", args, {
+      cwd: repo,
+      input,
+      maxBuffer: 1024 * 1024 * 1024,
+    });
+    return result.status === 0 ? result.stdout : undefined;
   };
-  const each = found(commit);
-  if (each === undefined) return false;
-  // git cherry leaves out merge commits, which can have changes of their own.
-  const merges = git(repo, ["rev-list", "--merges", `${ref}..${commit}`]);
-  if (merges.ok && merges.stdout === "" && !each.includes(false)) return true;
-  // With some commits there on their own, the net patch can match one of them
-  // although a later commit undid another, so it says nothing.
-  if (each.includes(true)) return false;
+  const commits = run(["rev-list", "--no-merges", range]);
+  const patches =
+    commits &&
+    run(
+      [
+        "diff-tree",
+        "--stdin",
+        "-p",
+        "--full-index",
+        "--ignore-submodules=none",
+      ],
+      commits,
+    );
+  const ids = patches && run(["patch-id", "--verbatim"], patches);
+  return ids
+    ?.toString()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.slice(0, line.indexOf(" ")));
+}
 
+/**
+ * Whether the merge commits in `range` only merge, without changes of their own
+ * such as a resolved conflict. A merge of more than two commits can't be checked.
+ */
+function mergesAddNothing(repo: string, range: string): boolean {
+  const octopus = git(repo, ["rev-list", "--min-parents=3", range]);
+  const changes = git(repo, [
+    "log",
+    "--merges",
+    "--remerge-diff",
+    "--ignore-submodules=none",
+    "--format=",
+    range,
+  ]);
+  return (
+    octopus.ok && octopus.stdout === "" && changes.ok && changes.stdout === ""
+  );
+}
+
+/** A commit with all the changes of `commit` since it left `ref`, on no branch. */
+function squashOf(
+  repo: string,
+  commit: string,
+  ref: string,
+): string | undefined {
   const base = git(repo, ["merge-base", ref, commit]);
-  if (!base.ok) return false;
+  if (!base.ok) return undefined;
   const squashed = git(repo, [
     // commit-tree needs an identity, which the user may not have set.
     "-c",
@@ -335,7 +376,30 @@ function hasPatches(repo: string, commit: string, ref: string): boolean {
     "-m",
     "squashed",
   ]);
-  return squashed.ok && found(squashed.stdout)?.includes(false) === false;
+  return squashed.ok ? squashed.stdout : undefined;
+}
+
+/**
+ * Whether `ref` has the patches of `commit`: one for each of its commits, as
+ * after a rebase, or one for all of them together, as after a squash merge.
+ */
+function hasPatches(repo: string, commit: string, ref: string): boolean {
+  const there = patchIds(repo, `${commit}..${ref}`);
+  const own = patchIds(repo, `${ref}..${commit}`);
+  if (there === undefined || own === undefined) return false;
+  const known = new Set(there);
+  const isThere = (id: string): boolean => known.has(id);
+  if (own.every(isThere) && mergesAddNothing(repo, `${ref}..${commit}`)) {
+    return true;
+  }
+  // With some commits there on their own, the net patch can match one of them
+  // although a later commit undid another, so it says nothing.
+  if (own.some(isThere)) return false;
+
+  const squashed = squashOf(repo, commit, ref);
+  if (squashed === undefined) return false;
+  const all = patchIds(repo, `${ref}..${squashed}`);
+  return all?.every(isThere) === true;
 }
 
 /**

@@ -4,9 +4,11 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -346,8 +348,17 @@ describe(
           const place = tc.draw(places);
           const times = tc.draw(gs.integers({ minValue: 1, maxValue: 3 }));
           const token = tc.draw(gs.booleans());
+          const bom = tc.draw(gs.booleans());
+          const linked = process.platform !== "win32" && tc.draw(gs.booleans());
           withTempDir((root) => {
             const system = join(root, "system");
+            const real = linked ? join(root, "real") : system;
+            writeFileSync(
+              real,
+              `${bom ? "\uFEFF" : ""}[user]\n\tname = kept\n`,
+            );
+            chmodSync(real, 0o640);
+            if (linked) symlinkSync(real, system);
             const env = {
               ...isolatedGitEnv(),
               GIT_CONFIG_SYSTEM: system,
@@ -378,6 +389,9 @@ describe(
             for (let i = 0; i < times; i++) {
               const set = spawnSync("sh", ["-s"], { input: script, env });
               assert.equal(set.status, 0, String(set.stderr));
+              // As another tool might, which puts weka's include second.
+              const written = readFileSync(system, "utf8");
+              writeFileSync(system, `# mine\n${written}`);
             }
             if (place === "after") addOther();
             const filled = execFileSync("git", ["credential", "fill"], {
@@ -391,6 +405,12 @@ describe(
             );
             const written = readFileSync(system, "utf8");
             assert.equal(written.split("gitconfig-login").length, 2, written);
+            const name = ["config", "--system", "user.name"];
+            const kept = execFileSync("git", name, { env, encoding: "utf8" });
+            assert.equal(kept, "kept\n");
+            assert.equal(statSync(real).mode & 0o777, 0o640);
+            assert.equal(lstatSync(system).isSymbolicLink(), linked);
+            assert.equal(existsSync(`${real}.lock`), false);
           });
         },
         { testCases: 20 },

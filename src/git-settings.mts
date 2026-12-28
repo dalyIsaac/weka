@@ -356,17 +356,30 @@ export interface GitSetUp {
  * The shell lines that have the system config include `path` before anything
  * else. git asks credential helpers in the order it reads them, so this puts
  * weka's before those of VS Code. `git config` can only append, but it can name
- * the file, by giving it to an editor.
+ * the file, past any link, by giving it to an editor.
  */
 function includeFirst(path: string): string[] {
-  const block = quote(`[include]\n\tpath = ${path}\n`);
+  const block = quote(`[include]\\n\\tpath = ${path}\\n`);
+  // git only takes a byte order mark at the start of a file, so it goes.
+  const bom = `"1s/^$(printf '\\357\\273\\277')//"`;
+  const earlier = quote(`\\|^\tpath = ${path}$|d`);
   return [
     "  system=$(GIT_EDITOR=echo git config --system --edit)",
     `  if [ "$(head -n 2 "$system" 2>/dev/null)" != "$(printf ${block})" ]; then`,
-    `    { printf ${block}; cat "$system" 2>/dev/null || true; } > "$system.new"`,
-    // Written over, so that the file keeps its mode, and stays a link if it is one.
-    '    cat "$system.new" > "$system"',
-    '    rm "$system.new"',
+    // git's own lock, so that no `git config` writes at the same time.
+    "    tries=0",
+    '    until (set -C; : > "$system.lock") 2>/dev/null; do',
+    "      tries=$((tries + 1))",
+    `      [ "$tries" -lt 50 ] || { echo "weka: can't lock $system" >&2; exit 1; }`,
+    "      sleep 0.1",
+    "    done",
+    `    trap 'rm -f "$system.lock"' EXIT`,
+    // For its mode, which the next line keeps.
+    '    if [ -e "$system" ]; then cp -p "$system" "$system.lock"; fi',
+    `    { printf ${block}; if [ -e "$system" ]; then sed -e ${bom} -e ${earlier} "$system"; fi; } > "$system.lock"`,
+    // In one step, so that a failure or a reader never gets part of the file.
+    '    mv -f "$system.lock" "$system"',
+    "    trap - EXIT",
     "  fi",
   ];
 }

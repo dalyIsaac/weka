@@ -25,6 +25,7 @@ It only finds a `gh` that is on root's `PATH`, so run `weka up` again after you 
 Other programs that read `GH_TOKEN` themselves keep the old token until you start them again.
 If you set `GH_TOKEN` in the container yourself, git and `gh` use yours.
 Git asks Weka for the token before it asks other credential helpers, such as VS Code's, which it only uses without a token.
+An empty `helper =` in a git config file in the container clears the helpers before it, Weka's included, so git can then ask another helper first.
 Only the container's user gets refreshed tokens, so `sudo -E gh` keeps the old one, unless that user is root.
 Don't run `gh auth setup-git` in the container, because git then keeps the old token.
 

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -48,7 +48,7 @@ describe(
       GIT_CONFIG_GLOBAL: join(dir, "gitconfig"),
       GIT_CONFIG_COUNT: "0",
       GNUPGHOME: join(dir, "gpg"),
-      GH_TOKEN: TOKEN,
+      PATH: `${join(dir, "bin")}:${process.env["PATH"]}`,
       WEKA_STATE_DIR: join(dir, "state"),
     });
 
@@ -96,6 +96,11 @@ describe(
     before(() => {
       ensureBuilt();
       dir = makeTempDir("weka-real-");
+      // The host's login, which a test changes as a refresh would.
+      writeText(join(dir, "token"), TOKEN);
+      const gh = join(dir, "bin", "gh");
+      writeText(gh, `#!/bin/sh\ncat '${join(dir, "token")}'\n`);
+      chmodSync(gh, 0o755);
       const template = createRepoTemplate({ fixture: FIXTURE_REPO });
       const { clone } = template.cloneTemplate(dir);
       template.dispose();
@@ -159,6 +164,18 @@ describe(
       for (const commit of commits) run("git", ["verify-commit", commit]);
     });
 
+    it("signs for no user but the dev container's", () => {
+      const filter = ["ps", "-q", "--filter", `label=${repoLabel}`];
+      const id = run("docker", filter);
+      const commit = ["git", "commit", "--allow-empty", "-m", "as root"];
+      const args = ["exec", "-u", "0", "-w", `/workspaces/${slug}`, id];
+      // Without the check, the script would wait for an answer for good.
+      const options = { cwd: worktree, timeoutMs: 60_000 };
+      const result = exec("docker", [...args, ...commit], options);
+      assert.equal(result.ok, false);
+      assert.match(result.stderr, /only the dev container's user can sign/);
+    });
+
     it("signs nothing but commits and tags", () => {
       const { status, stderr } = weka(
         "exec",
@@ -196,6 +213,32 @@ describe(
       up();
       inside("git commit -q --allow-empty -m gpg");
       run("git", ["verify-commit", "HEAD"]);
+    });
+
+    it("gives a running process the token that the host has now", () => {
+      const root = [
+        "exec",
+        "-u",
+        "0",
+        run("docker", ["ps", "-q", "--filter", `label=${repoLabel}`]),
+      ];
+      const fake = `printf '#!/bin/sh\\nprintf %%s "$GH_TOKEN"\\n' > /usr/local/bin/gh; chmod 755 /usr/local/bin/gh`;
+      run("docker", [...root, "sh", "-c", fake]);
+      up();
+      writeText(join(dir, "token"), "weka-new-token");
+      // As in a shell that started before the refresh.
+      const old = `export GH_TOKEN=${TOKEN} WEKA_GH_TOKEN=${TOKEN};`;
+      assert.equal(inside(`${old} gh`), "weka-new-token");
+      const filled = inside(
+        `${old} printf 'protocol=https\\nhost=github.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill`,
+      );
+      assert.match(filled, /^password=weka-new-token$/m);
+      const variables = [`GH_TOKEN=${TOKEN}`, `WEKA_GH_TOKEN=${TOKEN}`];
+      const asRoot = variables.flatMap((variable) => ["-e", variable]);
+      const args = ["exec", ...asRoot, "-u", "0", root.at(-1)!, "gh"];
+      // Root isn't this container's user, so it keeps the token that it has.
+      assert.equal(run("docker", args), TOKEN);
+      writeText(join(dir, "token"), TOKEN);
     });
 
     it("gives gh and git the GitHub login, and keeps it out of files", () => {

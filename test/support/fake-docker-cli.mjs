@@ -26,10 +26,10 @@
 //   WEKA_FAKE_CLASSIC_STORE  "1" makes the engine one without the containerd
 //                          image store, which can't fix the times.
 //   WEKA_FAKE_PODMAN       "1" prints what Podman does where weka reads something
-//                          that differs: the keys of `network inspect`, and
-//                          localhost/ before the names of built images. It
+//                          that differs: the `host` in `info`, the keys of
+//                          `network inspect`, and localhost/ before the names of built images. It
 //                          also has no containerd image store, and `--version`
-//                          names Podman.
+//                          says "docker", as when it is installed as docker.
 //   WEKA_FAKE_ROOTFUL      "1" makes `docker info` say that Podman runs as root.
 //   WEKA_FAKE_EXEC         What the command given to `docker exec` or `devcontainer exec` does, as
 //                          JSON: {"status","stdout","stderr","stdin","env"}. All
@@ -838,7 +838,11 @@ function resource(kind, [sub, ...rest]) {
 }
 
 function info(format) {
-  if (format?.includes("DriverStatus")) {
+  if (format === "{{json .}}") {
+    console.log(
+      PODMAN ? '{"host":{},"store":{}}' : '{"ServerVersion":"0.0.0-fake"}',
+    );
+  } else if (format?.includes("DriverStatus")) {
     console.log(
       PODMAN || process.env.WEKA_FAKE_CLASSIC_STORE === "1"
         ? '[["Backing Filesystem","extfs"]]'
@@ -893,7 +897,8 @@ function dockerCp([source]) {
 
 /** `docker --version` */
 function version() {
-  console.log(`${PODMAN ? "podman" : "Docker"} version 0.0.0-fake`);
+  // Podman installed as docker.exe calls itself docker.
+  console.log(`${PODMAN ? "docker" : "Docker"} version 0.0.0-fake`);
   return 0;
 }
 

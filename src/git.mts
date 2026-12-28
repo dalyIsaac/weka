@@ -1,5 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+
+import { exec } from "./exec.mts";
 
 /** The outcome of a git command. `stdout` and `stderr` are trimmed. */
 export interface GitResult {
@@ -28,10 +31,15 @@ export interface BranchState {
   /** Commits that aren't reachable from the default branch. */
   unmerged: boolean;
   mergedIntoDefault: boolean;
-  /** The branch's upstream has been deleted on the remote. */
+  /** The branch's upstream isn't on the remote: deleted there, or never pushed. */
   goneUpstream: boolean;
   /** The branch's tip is the same commit as the default branch's tip. */
   tipIsDefaultTip: boolean;
+  /**
+   * The branch was never pushed, and has uncommitted changes or commits that
+   * are neither in the default branch nor on any remote branch.
+   */
+  unpublishedWork: boolean;
 }
 
 export type BranchLocation = "local" | "remote" | "none";
@@ -160,6 +168,7 @@ export function fetchPrune(repo: string): { ok: boolean; stderr: string } {
   if (!git(repo, ["remote", "get-url", "origin"]).ok) {
     return { ok: true, stderr: "" };
   }
+  noteBeforePruning(repo);
   const result = git(repo, ["fetch", "--prune", "origin"]);
   return { ok: result.ok, stderr: result.stderr };
 }
@@ -196,7 +205,60 @@ export function addWorktree(
     args = ["worktree", "add", "--no-track", "-b", branch, target, commit];
   }
   const result = git(repo, args);
+  if (result.ok && mode === "new") trackOrigin(repo, branch);
   return { ok: result.ok, stderr: result.stderr };
+}
+
+/**
+ * Makes origin's branch of the same name the upstream of a new branch, so that
+ * `git push` and `git pull` need no arguments. It is done now, on the host,
+ * because git in a dev container can't always write the config: on Windows,
+ * the mounted file refuses the chmod that git does. The upstream isn't on the
+ * remote until the branch is pushed.
+ */
+function trackOrigin(repo: string, branch: string): void {
+  if (!git(repo, ["remote", "get-url", "origin"]).ok) return;
+  git(repo, ["config", unpushedKey(branch), "true"]);
+  git(repo, ["config", `branch.${branch}.remote`, "origin"]);
+  git(repo, ["config", `branch.${branch}.merge`, `refs/heads/${branch}`]);
+}
+
+/** Set on a branch until origin is seen to have it. */
+const unpushedKey = (branch: string): string => `branch.${branch}.wekaUnpushed`;
+
+/** Whether `branch` has never been on origin. Notes it once it is. */
+function neverPushed(repo: string, branch: string): boolean {
+  const key = unpushedKey(branch);
+  if (!git(repo, ["config", "--get", key]).ok) return false;
+  if (!refExists(repo, `refs/remotes/origin/${branch}`)) return true;
+  git(repo, ["config", "--unset", key]);
+  return false;
+}
+
+/** Notes every branch that origin has now, before a fetch forgets the deleted ones. */
+function noteBeforePruning(repo: string): void {
+  const marked = git(repo, [
+    "config",
+    "--name-only",
+    "--get-regexp",
+    "^branch\\..*\\.wekaunpushed$",
+  ]).stdout;
+  for (const key of marked.split("\n").filter(Boolean)) {
+    neverPushed(repo, key.slice("branch.".length, key.lastIndexOf(".")));
+  }
+}
+
+/** Whether `branch` has commits that are neither in `base` nor on any remote branch. */
+function hasOwnCommits(repo: string, branch: string, base: string): boolean {
+  const own = git(repo, [
+    "rev-list",
+    "--count",
+    `refs/heads/${branch}`,
+    "--not",
+    "--remotes",
+    base,
+  ]);
+  return !own.ok || Number(own.stdout) > 0;
 }
 
 /** Removes the worktree at `path`. `force` also removes one with local changes. */
@@ -223,6 +285,21 @@ export function deleteBranch(
 }
 
 /**
+ * Whether the worktree at `path` may have uncommitted changes, erring on the side
+ * of yes: a `git status` that fails counts, and so does one with more output than
+ * git() allows. A worktree whose folder is missing has none.
+ */
+function mayBeDirty(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const status = exec(
+    "git",
+    ["status", "--porcelain", "--untracked-files=normal"],
+    { cwd: path },
+  );
+  return !status.ok || status.stdout !== "";
+}
+
+/**
  * The state of `branch`, checked out at `worktreePath`, relative to the default
  * branch `base` (default: defaultBranch(repo)) and its upstream.
  */
@@ -232,7 +309,9 @@ export function branchState(
   branch: string,
   base?: string,
 ): BranchState {
-  const dirty = git(worktreePath, ["status", "--porcelain"]).stdout !== "";
+  const dirty =
+    git(worktreePath, ["status", "--porcelain", "--untracked-files=normal"])
+      .stdout !== "";
 
   const ref = defaultRef(repo, base ?? defaultBranch(repo));
   const mergedIntoDefault = git(repo, [
@@ -249,7 +328,7 @@ export function branchState(
     `refs/heads/${branch}`,
   ]).stdout.includes("[gone]");
 
-  // A gone upstream has nothing to compare against, so it counts as no upstream.
+  // A missing upstream has nothing to compare against, so it counts as no upstream.
   const upstream = goneUpstream
     ? undefined
     : git(repo, ["rev-parse", "--abbrev-ref", `${branch}@{upstream}`]);
@@ -267,6 +346,10 @@ export function branchState(
     git(repo, ["rev-parse", `refs/heads/${branch}`]).stdout ===
     git(repo, ["rev-parse", ref]).stdout;
 
+  const unpublishedWork =
+    neverPushed(repo, branch) &&
+    (mayBeDirty(worktreePath) || hasOwnCommits(repo, branch, ref));
+
   return {
     dirty,
     unpushed,
@@ -274,5 +357,6 @@ export function branchState(
     mergedIntoDefault,
     goneUpstream,
     tipIsDefaultTip,
+    unpublishedWork,
   };
 }

@@ -342,6 +342,16 @@ describe("the GitHub login", () => {
     assert.equal(fx.weka(["up"], login).status, 0);
     assert.equal(fx.weka(print, login).stdout, "secret-gh");
     assert.equal(fx.weka(print, seen).stdout, "");
+    // Only the login that \`gh\` stored can be refreshed.
+    const marked = ["exec", "--", "printenv", "WEKA_GH_TOKEN"];
+    const inside = { WEKA_FAKE_EXEC: '{"inside":"WEKA_GH_TOKEN"}' };
+    const stored = { ...inside, WEKA_FAKE_GH_TOKEN: "secret-gh" };
+    assert.equal(fx.weka(marked, stored).stdout, "secret-gh");
+    const set = { ...inside, GITHUB_TOKEN: "secret-variable" };
+    assert.equal(fx.weka(marked, set).stdout, "");
+    // As in a terminal of the VS Code that `weka code` started.
+    const inherited = { ...stored, GH_TOKEN: "old", WEKA_GH_TOKEN: "old" };
+    assert.equal(fx.weka(marked, inherited).stdout, "secret-gh");
     const variable = { ...seen, GITHUB_TOKEN: "secret-variable" };
     assert.equal(fx.weka(print, variable).stdout, "secret-variable");
 

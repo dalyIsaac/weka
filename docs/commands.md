@@ -13,12 +13,12 @@ The **primary clone** is the original clone of the repository, which the worktre
 
 ```text
 weka
-├── Set up a repository
+├── # Set up a repository
 │   ├── init                                Create weka.json and the schema copy in this repository
 │   └── setup [<url> [<dir>]]               Clone or adopt the primary clone, create its worktrees folder and set up your shell
 │
 │
-├── Manage worktrees
+├── # Manage worktrees
 │   ├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
 │   │   ├── --from <branch>                 Create the branch from this one, instead of from the default branch
 │   │   ├── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
@@ -42,7 +42,7 @@ weka
 │       └── --keep-images                   Keep the images that were built for the worktrees
 │
 │
-├── Use the dev container
+├── # Use the dev container
 │   ├── up [<branch or name>]               Start the worktree's dev container
 │   │   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
 │   │   └── --yes                           Don't ask before recreating a running container

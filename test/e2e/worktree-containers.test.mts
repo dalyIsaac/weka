@@ -916,6 +916,38 @@ describe("Podman", () => {
     assert.deepEqual(images(fx), ["base:1", "db:1"]);
   });
 
+  it("is detected when it calls itself docker, and maps the container user's ids", () => {
+    const fx = fixture({
+      "weka.json": {
+        ...COMPOSE_CONFIG,
+        devcontainer: { ...COMPOSE_CONFIG.devcontainer, remoteUser: "node" },
+      },
+      "compose.json": COMPOSE,
+    });
+    const result = fx.weka(["new", "a"], { fake: { WEKA_FAKE_PODMAN: "1" } });
+    assert.equal(result.status, 0, result.stderr);
+    const override = join(
+      fx.path("a"),
+      ".devcontainer",
+      "weka.compose.override.yml",
+    );
+    const mapped =
+      process.platform === "win32" ? "keep-id:uid=1000,gid=1000" : "keep-id";
+    const text = readText(override);
+    // Podman's SELinux option shows that it was detected on Linux as root too,
+    // which maps no ids. macOS needs nothing from weka.
+    assert.equal(
+      text.includes('"label=disable"'),
+      process.platform !== "darwin",
+      text,
+    );
+    // macOS maps nothing, and on Linux root has no Podman without root.
+    const expected =
+      process.platform === "win32" ||
+      (process.platform === "linux" && process.getuid?.() !== 0);
+    assert.equal(text.includes(`userns_mode: "${mapped}"`), expected, text);
+  });
+
   it("gives the container's user the files on a Windows drive, unless Podman runs as root", () => {
     const windows = process.platform === "win32";
     const mapped = "keep-id:uid=1001,gid=1001";

@@ -11,53 +11,66 @@ When you leave it out, the command uses:
 
 The **primary clone** is the original clone of the repository, which the worktrees are created from.
 
+## All commands
+
+### Set up a repository
+
 ```text
 weka
-├── # Set up a repository
-│   ├── init                                Create weka.json and the schema copy in this repository
-│   └── setup [<url> [<dir>]]               Clone or adopt the primary clone, create its worktrees folder and set up your shell
+├── init                                Create weka.json and the schema copy in this repository
+└── setup [<url> [<dir>]]               Clone or adopt the primary clone, create its worktrees folder and set up your shell
+```
+
+### Manage worktrees
+
+```text
+weka
+├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
+│   ├── --from <branch>                 Create the branch from this one, instead of from the default branch
+│   ├── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
+│   └── --code                          Open it in VS Code once its dev container has started
 │
+├── ls                                  List worktrees, with their dev containers and ports (alias list)
+├── cd [<branch or name>]               Change to a worktree's folder (needs a shell function)
+├── path [<branch or name>]             Print a worktree's folder
+├── rm <branch or name>                 Remove a worktree and its dev container (alias remove)
+│   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes, or when its container can't be removed
+│   ├── --yes                           Ask nothing: remove the worktree with its containers, volumes and images, and keep the branch
+│   ├── --delete-branch                 Also delete the branch
+│   └── --keep-images                   Keep the images that were built for the worktree
 │
-├── # Manage worktrees
-│   ├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
-│   │   ├── --from <branch>                 Create the branch from this one, instead of from the default branch
-│   │   ├── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
-│   │   └── --code                          Open it in VS Code once its dev container has started
-│   │
-│   ├── ls                                  List worktrees, with their dev containers and ports (alias list)
-│   ├── cd [<branch or name>]               Change to a worktree's folder (needs a shell function)
-│   ├── path [<branch or name>]             Print a worktree's folder
-│   ├── rm <branch or name>                 Remove a worktree and its dev container (alias remove)
-│   │   ├── --force                         Remove it even with unmerged, unpushed or uncommitted changes, or when its container can't be removed
-│   │   ├── --yes                           Ask nothing: remove the worktree with its containers, volumes and images, and keep the branch
-│   │   ├── --delete-branch                 Also delete the branch
-│   │   └── --keep-images                   Keep the images that were built for the worktree
-│   │
-│   └── prune                               Remove worktrees whose branches are merged or not on the remote, and their dev containers
-│       ├── --all                           Also consider every other worktree, including never-pushed work (never the default branch's worktree)
-│       ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
-│       ├── --dry-run                       List what would be removed and change nothing
-│       ├── --yes                           Ask nothing: remove the worktrees with their containers, volumes, images and branches
-│       ├── --force                         Remove worktrees that would be skipped as unsafe, or whose container can't be removed
-│       └── --keep-images                   Keep the images that were built for the worktrees
+└── prune                               Remove worktrees whose branches are merged or not on the remote, and their dev containers
+    ├── --all                           Also consider every other worktree, including never-pushed work (never the default branch's worktree)
+    ├── --at-default                    Also remove worktrees whose branch is at the default branch's tip
+    ├── --dry-run                       List what would be removed and change nothing
+    ├── --yes                           Ask nothing: remove the worktrees with their containers, volumes, images and branches
+    ├── --force                         Remove worktrees that would be skipped as unsafe, or whose container can't be removed
+    └── --keep-images                   Keep the images that were built for the worktrees
+```
+
+### Use the dev container
+
+```text
+weka
+├── up [<branch or name>]               Start the worktree's dev container
+│   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
+│   └── --yes                           Don't ask before recreating a running container
 │
-│
-├── # Use the dev container
-│   ├── up [<branch or name>]               Start the worktree's dev container
-│   │   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
-│   │   └── --yes                           Don't ask before recreating a running container
-│   │
-│   ├── down [<branch or name>]             Stop the dev container
-│   ├── shell [<branch or name>]            Open a shell in the dev container
-│   ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
-│   ├── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
-│   ├── env [<branch or name>]              List the environment variables that the dev container gets
-│   │   └── --reveal                        Show the values that come from the host, instead of ********
-│   └── claude [<branch or name>] [-- <args>]  Run Claude Code, or another harness by its name, starting the container if needed
-│
-│
-├── completion <shell>                      Print a script that adds tab completion and `weka cd` to bash, zsh, fish or PowerShell
-└── about [--laser]                         Print the weka logo, version and install location
+├── down [<branch or name>]             Stop the dev container
+├── shell [<branch or name>]            Open a shell in the dev container
+├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
+├── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
+├── env [<branch or name>]              List the environment variables that the dev container gets
+│   └── --reveal                        Show the values that come from the host, instead of ********
+└── claude [<branch or name>] [-- <args>]  Run Claude Code, or another harness by its name, starting the container if needed
+```
+
+### Other commands
+
+```text
+weka
+├── completion <shell>                  Print a script that adds tab completion and `weka cd` to bash, zsh, fish or PowerShell
+└── about [--laser]                     Print the weka logo, version and install location
 ```
 
 ## Prompts

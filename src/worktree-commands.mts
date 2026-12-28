@@ -10,6 +10,7 @@ import { askWhatElse, askYesNo, type Extra } from "./confirm.mts";
 import { canonicalPath, cliTempFolder } from "./paths.mts";
 import { heldPorts, releasePorts } from "./ports.mts";
 import { recordedName } from "./recorded-name.mts";
+import { codeWorktree, requireCode } from "./session-commands.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
   describeResources,
@@ -64,18 +65,20 @@ function table(rows: readonly (readonly string[])[]): string {
 
 /**
  * What to run next in a new worktree, by a name that no shell needs quoted.
- * `harnesses` are the names of those in its weka.json.
+ * `harnesses` are the names of those in its weka.json. `opened` says that VS
+ * Code has the worktree open already.
  */
 function nextCommands(
   entry: Pick<Entry, "label" | "slug">,
   harnesses: Iterable<string>,
+  opened: boolean,
 ): string {
   const name = /^[\w.][\w./+-]*$/.test(entry.label) ? entry.label : entry.slug;
   const rows = [
     [`weka cd ${name}`, "Go to its folder"],
     [`weka shell ${name}`, "Open a shell in the dev container"],
     [`weka exec ${name} -- <command>`, "Run a command in it"],
-    [`weka code ${name}`, "Open it in VS Code"],
+    ...(opened ? [] : [[`weka code ${name}`, "Open it in VS Code"]]),
     ...[...harnesses]
       .toSorted()
       .map((harness) => [`weka ${harness} ${name}`, `Run ${harness} in it`]),
@@ -85,6 +88,48 @@ function nextCommands(
   return `\nNext:\n${table(rows.map(([command, about]) => [`  ${command}`, about ?? ""]))}`;
 }
 
+/**
+ * Starts the dev container of a worktree that `weka new` made, and with `code`
+ * opens it in VS Code. `created` says what was made, and is printed either way.
+ */
+async function startNew(
+  entry: Entry,
+  context: Context,
+  created: string,
+  code: boolean,
+): Promise<RunResult> {
+  const only = { positionals: [entry.name], flags: [], rest: [] };
+  let warnings = "";
+  try {
+    const started = await up(only, context, (text) => {
+      warnings += `warning: ${text}\n`;
+    });
+    const { config } = loadTarget(entry, context);
+    const harnesses = resolveHarnesses(config.harnesses).keys();
+    // It prints its own errors, which say what failed.
+    const opened = code ? await codeWorktree(only, context) : undefined;
+    const exitCode = opened?.exitCode ?? 0;
+    const retry =
+      exitCode === 0
+        ? ""
+        : `The worktree and its dev container were kept. Fix the problem, then run 'weka code ${entry.label}'.\n`;
+    const next = nextCommands(entry, harnesses, opened?.exitCode === 0);
+    return {
+      exitCode,
+      stdout: `${created}${started}${opened?.stdout ?? ""}${next}`,
+      stderr: `${warnings}${opened?.stderr ?? ""}${retry}`,
+    };
+  } catch (error) {
+    return {
+      exitCode: 1,
+      stdout: created,
+      stderr:
+        `${warnings}weka new: ${errorMessage(error)}\n` +
+        `The worktree was kept. Fix the problem, then run 'weka ${code ? "code" : "up"} ${entry.label}'.\n`,
+    };
+  }
+}
+
 export async function newWorktree(
   parsed: Parsed,
   context: Context,
@@ -92,7 +137,10 @@ export async function newWorktree(
   const input = parsed.positionals[0];
   if (input === undefined) return fail("weka new needs a branch or name");
   const from = parsed.values?.["--from"];
+  const code = parsed.flags.includes("--code");
   try {
+    // Before anything is created, because starting a container takes a while.
+    if (code) requireCode();
     const repo = locate(context);
     if (typeof repo === "string") return fail(repo);
 
@@ -117,30 +165,7 @@ export async function newWorktree(
           ? `tracked the existing remote branch origin/${branch}`
           : `created from ${from ?? repo.base}`;
     const stdout = `Created worktree ${entry.path}\n  Branch ${branch}: ${origin}.\n`;
-    let warnings = "";
-    try {
-      const started = await up(
-        { positionals: [entry.name], flags: [], rest: [] },
-        context,
-        (text) => {
-          warnings += `warning: ${text}\n`;
-        },
-      );
-      const { config } = loadTarget(entry, context);
-      const next = nextCommands(
-        entry,
-        resolveHarnesses(config.harnesses).keys(),
-      );
-      return ok(`${stdout}${started}${next}`, warnings);
-    } catch (error) {
-      return {
-        exitCode: 1,
-        stdout,
-        stderr:
-          `${warnings}weka new: ${errorMessage(error)}\n` +
-          `The worktree was kept. Fix the problem, then run 'weka up ${entry.label}'.\n`,
-      };
-    }
+    return await startNew(entry, context, stdout, code);
   } catch (error) {
     return fail(`weka new: ${errorMessage(error)}`);
   }

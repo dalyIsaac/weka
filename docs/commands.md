@@ -21,7 +21,8 @@ weka
 ├── Manage worktrees
 │   ├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
 │   │   ├── --from <branch>                 Create the branch from this one, instead of from the default branch
-│   │   └── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
+│   │   ├── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
+│   │   └── --code                          Open it in VS Code once its dev container has started
 │   │
 │   ├── ls                                  List worktrees, with their dev containers and ports (alias list)
 │   ├── cd [<branch or name>]               Change to a worktree's folder (needs a shell function)
@@ -100,11 +101,20 @@ The dev container is named after the folder, and the branch keeps its own name.
 Other commands accept either name, and `weka ls` lists the worktree under its folder name.
 `weka new` refuses a `--name` that is taken, or that can't be used as a folder and container name, such as one with a `/`.
 
+`--code` opens the worktree in VS Code once its dev container has started, as [`weka code`](#weka-code-branch-or-name) does:
+
+```sh
+weka new my-branch --code
+```
+
+Without VS Code's `code` command on `PATH`, `weka new --code` fails before it creates anything.
+If VS Code fails to open, the worktree and its running dev container are kept, so run `weka code` to try again.
+
 When the dev container has started, `weka new` lists commands to run next.
 They include one for each [harness](harnesses.md) in the new worktree's `weka.json`, and `weka claude`, which is built in.
 
 If the dev container can't start, the worktree is kept.
-Fix the problem, then run [`weka up`](#weka-up-branch-or-name).
+Fix the problem, then run [`weka up`](#weka-up-branch-or-name), or `weka code` if you passed `--code`.
 
 ## `weka cd [<branch or name>]`
 

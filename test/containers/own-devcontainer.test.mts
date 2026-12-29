@@ -108,7 +108,6 @@ describe(
       const script = `set -e; ${WAIT_FOR_ENGINE}; docker run --rm hello-world`;
       const run = weka(worktree, "exec", "--", "sh", "-c", script);
       assert.equal(run.status, 0, `${run.stderr}\n${logs()}`);
-      console.log(logs());
       assert.match(run.stdout, /Hello from Docker!/);
     });
   },

@@ -135,7 +135,7 @@ async function setUpFish(
   const about = `weka can add tab completion and 'weka cd' to fish, in this file:\n  ${path}\n`;
   if (
     old === undefined &&
-    !(await askYesNo(context, about, "Set up tab completion for fish?"))
+    !(await askYesNo(context, about, "Set up tab completion for fish?", true))
   ) {
     return NOTHING;
   }

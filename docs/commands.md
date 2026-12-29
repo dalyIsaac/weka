@@ -445,7 +445,7 @@ It needs `git`, Node.js 22.18.0 or later, and Docker or [Podman](#podman).
 
 ### Your shell
 
-In a terminal, `weka setup` offers to add [tab completion](#weka-completion-shell) and [`weka cd`](#weka-cd-branch-or-name) to your shell:
+In a terminal, `weka setup` offers to add [tab completion](#weka-completion-shell) and [`weka cd`](#weka-cd-branch-or-name) to your shell, and pressing Enter says yes:
 
 | Shell                                         | What it changes                                                                                         |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |

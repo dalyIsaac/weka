@@ -436,14 +436,14 @@ describe("weka setup in a terminal", () => {
 
       const no = setup();
       await no.waitFor(new RegExp(`Set up tab completion for ${shell}\\?`));
-      await no.waitFor(/○ Yes \/ ● No/);
-      no.type(KEYS.enter);
+      await no.waitFor(/● Yes \/ ○ No/);
+      no.type("n");
       assert.equal((await no.exit()).status, 0);
       assert.equal(readText(join(home, file)), text);
 
       const yes = setup();
-      await yes.waitFor(/○ Yes \/ ● No/);
-      yes.type("y");
+      await yes.waitFor(/● Yes \/ ○ No/);
+      yes.type(KEYS.enter);
       const result = await yes.exit();
       assert.equal(result.status, 0, result.output);
       assert.match(result.output, /Open a new terminal to use it/);

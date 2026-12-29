@@ -50,7 +50,8 @@ describe(
 
     it("ends a command that hangs, and what it started, and logs it", (t) => {
       // The `sleep` holds the caller's pipes, so this ends only if it dies too.
-      const { status, signal, error, log } = run(t, "sleep 600; true", 1);
+      // Where `sh` is bash, it ignores SIGQUIT, so exit with the status of `sleep`.
+      const { status, signal, error, log } = run(t, "sleep 600; exit", 1);
       assert.equal(error, undefined);
       assert.ok(status !== 0 || signal !== null);
       assert.match(log, /^docker ps --all: still running after 1 seconds/);

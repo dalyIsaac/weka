@@ -27,7 +27,7 @@ function drawSituation(tc: hegel.TestCase): Situation {
     terminal: tc.draw(gs.booleans()),
     quiet: tc.draw(gs.booleans()),
     inWorktree: tc.draw(gs.booleans()),
-    primary: tc.draw(gs.booleans()) ? "/repos/widget" : undefined,
+    inPrimary: tc.draw(gs.booleans()),
     choices: tc.draw(gs.integers({ minValue: 0, maxValue: 5 })),
   };
 }
@@ -39,7 +39,8 @@ describe("a <branch or name> that was left out", () => {
       const { command, need, given, terminal, quiet, choices } = situation;
       const decision = decideMissing(situation);
 
-      const needed = !given && !(need === "worktree" && situation.inWorktree);
+      const inOne = situation.inWorktree || situation.inPrimary;
+      const needed = !given && !(need === "worktree" && inOne);
       if (!needed) {
         assert.deepEqual(decision, { action: "run" });
       } else if (!terminal || quiet) {

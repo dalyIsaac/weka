@@ -27,10 +27,20 @@ export const VERSION_OPTIONS = ["-v", "--version"];
 /** What `weka` accepts without a command. */
 const ROOT_OPTIONS = [...HELP_OPTIONS, ...VERSION_OPTIONS];
 
+interface WorktreeName {
+  name: string;
+  slug: string;
+  current: boolean;
+  primary?: boolean;
+}
+
 /** The names a repository offers. Each is only looked up when it is needed. */
 export interface Names {
-  /** The managed worktrees, by branch or else folder name. `current` is the one that holds the current folder. */
-  worktrees(): { name: string; slug: string; current: boolean }[];
+  /**
+   * The managed worktrees, by branch or else folder name, and the primary
+   * clone. `current` is the one that holds the current folder.
+   */
+  worktrees(): WorktreeName[];
   /** The branches, local or on origin, that `weka new` can make a worktree for. */
   branches(): string[];
   /** Every branch, local or on origin. Those on origin are also there as `origin/<name>`. */
@@ -51,7 +61,19 @@ function worktreeNames(
   names: Names,
   options: { skipCurrent: boolean },
 ): string[] {
-  const all = names.worktrees();
+  const listed = names.worktrees();
+  const linked = listed.filter((w) => !w.primary);
+  // A worktree wins a name over the primary clone, and weka rm refuses that.
+  const taken = new Set(linked.flatMap((w) => [w.name, w.slug]));
+  // With its branch taken, the primary clone still goes by its folder name.
+  const primary: WorktreeName[] = [];
+  for (const w of listed) {
+    if (!w.primary || options.skipCurrent) continue;
+    const name = taken.has(w.name) ? w.slug : w.name;
+    if (!taken.has(name))
+      primary.push({ name, slug: w.slug, current: w.current });
+  }
+  const all = [...linked, ...primary];
   const offered = all.filter((w) => !(options.skipCurrent && w.current));
   const byName = offered
     .map((w) => w.name)
@@ -214,13 +236,14 @@ function repositoryNames(cwd: string): Names {
   };
   return {
     worktrees() {
-      const linked = infos().slice(1);
-      if (linked.length === 0) return [];
+      const all = infos();
+      if (all.length === 0) return [];
       const top = exec("git", ["rev-parse", "--show-toplevel"], { cwd }).stdout;
-      return linked.map((info) => ({
+      return all.map((info, index) => ({
         name: nameOf(info),
         slug: basename(info.path),
         current: top !== "" && comparable(top) === comparable(info.path),
+        primary: index === 0,
       }));
     },
     branches() {

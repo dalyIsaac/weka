@@ -18,6 +18,7 @@ import {
 import { projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
+import { canonicalPath } from "./paths.mts";
 import { declaredVariables, terminalEnv } from "./env.mts";
 import { exec } from "./exec.mts";
 import {
@@ -127,13 +128,18 @@ function runInside(
 ): RunResult {
   try {
     const target = openTarget(context, parsed);
-    const { entry } = target;
+    const { entry, key } = target;
     const container = ownContainer(target);
     if (container?.running !== true) {
+      // A worktree can win the primary clone's name, so no name is suggested there.
+      const fix =
+        canonicalPath(entry.path) === key.repo
+          ? "'weka up' in the primary clone"
+          : `'weka up ${entry.label}'`;
       throw new Error(
         container === undefined
-          ? `${entry.label} has no dev container. Create it with 'weka up ${entry.label}'.`
-          : `the dev container for ${entry.label} isn't running. Start it with 'weka up ${entry.label}'.`,
+          ? `${entry.label} has no dev container. Create it with ${fix}.`
+          : `the dev container for ${entry.label} isn't running. Start it with ${fix}.`,
       );
     }
     const { config } = loadTarget(entry, context);

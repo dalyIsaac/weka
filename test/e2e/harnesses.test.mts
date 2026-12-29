@@ -125,7 +125,10 @@ describe("harnesses", () => {
     assert.match(fx.weka(["--help"]).stdout, /Harnesses:\n +claude .*\n +open/);
     assert.match(fx.weka(["opencode", "-h"]).stdout, /^Usage: weka opencode/);
     assert.equal(fx.weka(["__complete", "open"]).stdout, "opencode\n");
-    assert.equal(fx.weka(["__complete", "claude", ""]).stdout, "feat/one\n");
+    assert.equal(
+      fx.weka(["__complete", "claude", ""]).stdout,
+      "feat/one\nmain\n",
+    );
   });
 
   it("are in what weka new says to run next, by the new worktree's weka.json", () => {

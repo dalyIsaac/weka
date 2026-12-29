@@ -264,14 +264,17 @@ export function lsWorktrees(_parsed: Parsed, context: Context): RunResult {
     const rows = infos.map((info, index): WorktreeRow => {
       const slug = basename(info.path);
       const primary = index === 0;
-      const shared = !primary && states.isShared({ slug, path: info.path });
+      const shared = states.isShared({ slug, path: info.path });
+      const container = states.of({ slug, path: info.path });
+      // A primary clone without a container has never reserved ports either.
+      const hasPorts = !shared && !(primary && container === "none");
       return {
         current: info === current,
         name: primary ? "(primary)" : (labels.get(info.path) ?? slug),
         branch: info.branch ?? "(detached)",
         path: info.path,
-        container: primary ? "none" : states.of({ slug, path: info.path }),
-        ports: primary || shared ? [] : portsOf(slug, info.path),
+        container,
+        ports: hasPorts ? portsOf(slug, info.path) : [],
       };
     });
     if (portsError !== undefined) {

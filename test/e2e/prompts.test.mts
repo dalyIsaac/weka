@@ -111,16 +111,7 @@ after(() => {
 describe("a missing <branch or name> without a terminal", () => {
   it("fails and names the argument, for every command that needs it", () => {
     const fx = repoWith("feat/one");
-    for (const args of [
-      ["new"],
-      ["rm"],
-      ["up"],
-      ["down"],
-      ["shell"],
-      ["exec", "--", "true"],
-      ["code"],
-      ["env"],
-    ]) {
+    for (const args of [["new"], ["rm"]]) {
       const result = runCli(fx.primary, args, env());
       assert.equal(result.status, 1, args[0]);
       assert.equal(result.stdout, "");
@@ -134,44 +125,23 @@ describe("a missing <branch or name> without a terminal", () => {
 });
 
 describe("a missing <branch or name> in a terminal", () => {
-  it("weka up and weka down list the worktrees with their status, and use the chosen one", async () => {
-    const fx = repoWith("feat/one", "feat/two");
-    const started = runCli(fx.primary, ["up", "feat/two"], env());
-    assert.equal(started.status, 0, started.stderr);
-
-    const down = open(fx.primary, "down");
-    await down.waitFor(/Worktree for weka down/);
-    await down.waitFor(/feat\/one +no container/);
-    await down.waitFor(/feat\/two +running/);
-    down.type(KEYS.down);
-    down.type(KEYS.enter);
-    const stopped = await down.exit();
-    assert.equal(stopped.status, 0, stopped.output);
-    assert.match(stopped.output, /Stopped the dev container for feat\/two/);
-
-    const up = open(fx.primary, "up");
-    await up.waitFor(/feat\/two +stopped/);
-    up.type("ONE");
-    await up.waitFor(/1 match/);
-    up.type(KEYS.enter);
-    const result = await up.exit();
-    assert.equal(result.status, 0, result.output);
-    assert.ok(
-      existsSync(
-        join(fx.path("feat/one"), ".devcontainer", "devcontainer.json"),
-      ),
-    );
+  it("weka up and weka down in the primary clone use its container without asking", async () => {
+    const fx = repoWith("feat/one");
+    const up = await open(fx.primary, "up").exit();
+    assert.equal(up.status, 0, up.output);
+    const down = await open(fx.primary, "down").exit();
+    assert.equal(down.status, 0, down.output);
+    assert.match(down.output, /Stopped the dev container for/);
   });
 
-  it("lists a worktree under the name from weka new --name", async () => {
+  it("lists a worktree under the name from weka new --name, with its status", async () => {
     const fx = repoWith();
     runCli(fx.primary, ["new", "feat/one", "--name", "short"], env());
-    const down = open(fx.primary, "down");
-    await down.waitFor(/short +\w/);
-    down.type(KEYS.enter);
-    const result = await down.exit();
-    assert.equal(result.status, 0, result.output);
-    assert.match(result.output, /dev container for short/);
+    const rm = open(fx.primary, "rm");
+    await rm.waitFor(/short +running/);
+    rm.type(KEYS.ctrlD);
+    const result = await rm.exit();
+    assert.equal(result.status, 1, result.output);
   });
 
   it("weka rm filters the list, then still asks before it removes the worktree", async () => {
@@ -267,7 +237,7 @@ describe("a missing <branch or name> in a terminal", () => {
     const fx = repoWith("feat/one");
     for (const [command, prompt] of [
       ["new", /Branch or name for the new worktree/],
-      ["down", /feat\/one {2}no container/],
+      ["rm", /feat\/one {2}no container/],
     ] as const) {
       const asked = open(fx.primary, command);
       // oxlint-disable-next-line no-await-in-loop -- One terminal at a time.
@@ -281,9 +251,9 @@ describe("a missing <branch or name> in a terminal", () => {
   });
 
   it("says so when there are no worktrees to choose from", async () => {
-    const result = await open(repoWith().primary, "up").exit();
+    const result = await open(repoWith().primary, "rm").exit();
     assert.equal(result.status, 1);
-    assert.match(result.output, /weka up: there are no worktrees.*weka new/);
+    assert.match(result.output, /weka rm: there are no worktrees.*weka new/);
   });
 
   it("doesn't ask in a worktree, with a name, or for tab completion", async () => {

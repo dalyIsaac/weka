@@ -91,7 +91,7 @@ export interface Command extends Syntax {
    * `<branch or name>` gets every worktree, and anything else gets nothing.
    */
   candidates?: "branches" | "other-worktrees" | readonly string[];
-  /** What the command uses without a `<branch or name>`, so that weka never asks for one. By default, the current worktree. */
+  /** What the command uses without a `<branch or name>`, so that weka never asks for one. By default, the worktree or primary clone you are in. */
   defaultsTo?: string;
   /** Whether the command works without a valid weka.json, and never updates the primary clone. */
   standalone?: boolean;
@@ -104,7 +104,7 @@ const INSTALL_DIR = fileURLToPath(new URL("..", import.meta.url)).replace(
   "",
 );
 
-/** An optional argument: the command defaults to the current worktree, or to its `defaultsTo`. */
+/** An optional argument: the command defaults to where you are (see `defaultsTo`), or to that. */
 const BRANCH = "[<branch or name>]";
 /** A required argument, for commands with no default. */
 const REQUIRED_BRANCH = "<branch or name>";
@@ -410,7 +410,7 @@ function commandHelp(command: Command): string {
     const noTerminal = " Without a terminal, weka fails instead of asking.";
     const defaults = command.args.includes("[<branch or name>]")
       ? command.defaultsTo === undefined
-        ? ` Defaults to the current worktree. Outside a worktree, weka asks for it.${noTerminal}`
+        ? " Defaults to the worktree or primary clone you are in."
         : ` Defaults to ${command.defaultsTo}.`
       : ` When it is left out, weka asks for it.${noTerminal}`;
     sections.push(

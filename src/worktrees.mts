@@ -23,7 +23,7 @@ import { nameKey, resolveName, shortHash, slugify } from "./names.mts";
 /** The longest folder name, matching the limit in names.mts. */
 const MAX_SLUG_LENGTH = 60;
 
-/** A worktree that weka manages. The primary clone is never an entry. */
+/** A worktree that weka manages, or the primary clone where one can be used (see primaryEntry). */
 export interface Entry {
   /** The branch, or the folder name when the worktree is detached. */
   name: string;
@@ -100,6 +100,18 @@ export function listEntries(repo: string): Entry[] {
   // A label depends on the other worktrees, so it needs the whole list.
   for (const entry of entries) entry.label = labelOf(entry, entries);
   return entries;
+}
+
+/**
+ * The primary clone, for the commands that use its dev container. It is called
+ * by its folder name, which stays the same when you switch branches.
+ */
+export function primaryEntry(repo: string): Entry | undefined {
+  const [worktree] = listWorktrees(repo);
+  if (worktree === undefined || worktree.bare) return undefined;
+  const slug = basename(worktree.path);
+  const { path, branch, head } = worktree;
+  return { name: slug, slug, label: slug, path, branch, head };
 }
 
 /**
@@ -241,6 +253,8 @@ export function createWorktree(
   const taken = [
     ...existing.map((entry) => entry.slug),
     ...folderNames(worktreesDir),
+    // The primary clone's dev container goes by its folder name.
+    basename(repo),
     // A worktree that was moved still has a container with its old name.
     ...readClaims(repo).flatMap((claim) => claim.names),
   ];

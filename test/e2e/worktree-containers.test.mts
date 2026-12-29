@@ -319,6 +319,8 @@ describe("weka ls with dev containers", () => {
     );
     assert.match(fx.row("c"), / none$/);
     assert.match(fx.row("(primary)"), / none$/);
+    fx.ok("up", "main");
+    assert.match(fx.row("(primary)"), / running +web: \d+ -> 3000$/);
 
     // An invalid config and a missing folder still get a row.
     writeText(join(fx.path("a"), "weka.json"), "{");

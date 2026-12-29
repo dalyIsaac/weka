@@ -29,3 +29,26 @@ The wings also bend at the elbow on the upstroke.
 
 Closes #<number>.
 ```
+
+## Review threads
+
+Never resolve a review thread on GitHub, even once you've addressed it.
+Leave resolving to the reviewer.
+Do reply to each comment you deal with.
+
+## Test plan
+
+As soon as a PR is open, post a test plan, unasked, as a comment with a Markdown checklist (`- [ ]`).
+It is for the reviewer, so never tick it.
+
+- Focus on local testing: what to run and check on your own machine.
+- Start with the setup, such as checking out the branch and [running your local Weka](../../CONTRIBUTING.md#run-your-local-weka).
+- Cover automated and manual checks that the change works.
+- Run what you can first, and say why anything can't be run.
+- Give each item's reproduction steps, preferably shell commands in code blocks rather than English, with expected output.
+- For a fix, include steps which fail without it and pass with it.
+
+When the PR changes, such as after a push, update the plan to match.
+
+- Edit the comment, rather than posting a new one.
+- Untick only affected items, keeping the reviewer's other ticks.

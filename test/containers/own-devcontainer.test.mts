@@ -70,13 +70,15 @@ describe(
       return { status, stdout, stderr };
     };
 
-    /** What the containers printed, to explain a failure. */
-    const logs = (): string => {
+    const containers = (): string[] => {
       const label = `label=${LABEL_REPO}=${shortHash(canonicalPath(clone!))}`;
       const list = exec("docker", ["ps", "-aq", "--filter", label]);
-      return list.stdout
-        .split(/\r?\n/)
-        .filter(Boolean)
+      return list.stdout.split(/\r?\n/).filter(Boolean);
+    };
+
+    /** What the containers printed, to explain a failure. */
+    const logs = (): string => {
+      return containers()
         .map((id) => {
           const { stdout, stderr } = exec("docker", ["logs", id]);
           return `docker logs ${id}:\n${stdout}${stderr}`;
@@ -91,7 +93,7 @@ describe(
       if (rm) assert.equal(rm.status, 0, rm.stderr);
     });
 
-    it("starts, and its Docker engine runs a container", () => {
+    it("runs a container in its Docker engine, also after it was killed", () => {
       // A missing engine fails the test here; it never skips it.
       assert.ok(exec("docker", ["info"]).ok, "docker info");
       ensureBuilt();
@@ -106,13 +108,20 @@ describe(
       const worktree = join(`${primary}.worktrees`, slug);
       git(primary, "worktree", "add", "-q", "-b", slug, worktree);
 
-      const up = weka(worktree, "up");
-      assert.equal(up.status, 0, `${up.stderr}\n${logs()}`);
+      const upAndRun = (): void => {
+        const up = weka(worktree, "up");
+        assert.equal(up.status, 0, `${up.stderr}\n${logs()}`);
+        const script = `set -e; ${WAIT_FOR_ENGINE}; docker run --rm hello-world`;
+        const run = weka(worktree, "exec", "--", "sh", "-c", script);
+        assert.equal(run.status, 0, `${run.stderr}\n${logs()}`);
+        assert.match(run.stdout, /Hello from Docker!/);
+      };
 
-      const script = `set -e; ${WAIT_FOR_ENGINE}; docker run --rm hello-world`;
-      const run = weka(worktree, "exec", "--", "sh", "-c", script);
-      assert.equal(run.status, 0, `${run.stderr}\n${logs()}`);
-      assert.match(run.stdout, /Hello from Docker!/);
+      upAndRun();
+      // As when the machine shuts down: the engine can't remove its PID files.
+      const killed = exec("docker", ["kill", ...containers()]);
+      assert.ok(killed.ok, killed.stderr);
+      upAndRun();
     });
   },
 );

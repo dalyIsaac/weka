@@ -518,6 +518,10 @@ Weka sets a user namespace only when all of these are true:
 - `remoteUser` or `containerUser` in the `devcontainer` section of `weka.json` names a user other than root.
 - You haven't set one yourself, with `userns_mode` in your Compose file, or with `--userns`, `--uidmap` or `--gidmap` in the section's `runArgs`.
 
+With `keep-id`, Podman runs a Compose service that sets no `user` as your user, not as the image's user.
+If the service's command needs root, set `user: root` on it.
+`remoteUser` still says who your shells and commands run as.
+
 On Windows, if the container's user has another ID, set it with [`podman`](weka-json.md#podman) in `weka.json`.
 
 ### Known limits

@@ -4,9 +4,11 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -332,6 +334,83 @@ describe(
             );
             spawnSync("sh", ["-s"], { input: off, env });
             assert.equal(existsSync(join(root, "etc/weka/sign")), false);
+          });
+        },
+        { testCases: 20 },
+      );
+    });
+
+    it("has git ask weka's helper first, and the others without a token", () => {
+      hegel.test(
+        (tc) => {
+          // As VS Code writes them: for every host, and before or after the set-up.
+          const places = gs.sampledFrom(["before", "after"] as const);
+          const place = tc.draw(places);
+          const times = tc.draw(gs.integers({ minValue: 1, maxValue: 3 }));
+          const token = tc.draw(gs.booleans());
+          const bom = tc.draw(gs.booleans());
+          const linked = process.platform !== "win32" && tc.draw(gs.booleans());
+          withTempDir((root) => {
+            const system = join(root, "system");
+            const real = linked ? join(root, "real") : system;
+            writeFileSync(
+              real,
+              `${bom ? "\uFEFF" : ""}[user]\n\tname = kept\n`,
+            );
+            chmodSync(real, 0o640);
+            if (linked) symlinkSync(real, system);
+            const env = {
+              ...isolatedGitEnv(),
+              GIT_CONFIG_SYSTEM: system,
+              GIT_CONFIG_NOSYSTEM: "0",
+            };
+            const addOther = () =>
+              execFileSync(
+                "git",
+                [
+                  "config",
+                  "--system",
+                  "credential.helper",
+                  "!f() { echo username=other; echo password=other; }; f",
+                ],
+                { env },
+              );
+            if (place === "before") addOther();
+            const script = gitSetUpScript(
+              {
+                host: { signing: undefined, defaults: {} },
+                githubToken: true,
+                githubLogin: false,
+                uid: String(process.getuid?.() ?? 0),
+                folder: "/workspaces/one",
+              },
+              root,
+            );
+            for (let i = 0; i < times; i++) {
+              const set = spawnSync("sh", ["-s"], { input: script, env });
+              assert.equal(set.status, 0, String(set.stderr));
+              // As another tool might, which puts weka's include second.
+              const written = readFileSync(system, "utf8");
+              writeFileSync(system, `# mine\n${written}`);
+            }
+            if (place === "after") addOther();
+            const filled = execFileSync("git", ["credential", "fill"], {
+              env: { ...env, ...(token && { GH_TOKEN: "weka" }) },
+              input: "protocol=https\nhost=github.com\n\n",
+              encoding: "utf8",
+            });
+            assert.match(
+              filled,
+              token ? /^password=weka$/m : /^password=other$/m,
+            );
+            const written = readFileSync(system, "utf8");
+            assert.equal(written.split("gitconfig-login").length, 2, written);
+            const name = ["config", "--system", "user.name"];
+            const kept = execFileSync("git", name, { env, encoding: "utf8" });
+            assert.equal(kept, "kept\n");
+            assert.equal(statSync(real).mode & 0o777, 0o640);
+            assert.equal(lstatSync(system).isSymbolicLink(), linked);
+            assert.equal(existsSync(`${real}.lock`), false);
           });
         },
         { testCases: 20 },

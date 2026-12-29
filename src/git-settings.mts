@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { exec } from "./exec.mts";
-import { FORWARDED_TOKEN, TOKEN_SCRIPT } from "./github.mts";
+import { CREDENTIAL_HELPER, FORWARDED_TOKEN, TOKEN_SCRIPT } from "./github.mts";
 import { quote } from "./title-bar.mts";
 
 /** Where weka's files are in the container. */
@@ -12,6 +12,8 @@ const DIR = "/etc/weka";
 export const GIT_SETTINGS = `${DIR}/gitconfig`;
 /** Settings that the container user's own files win over. */
 const GIT_DEFAULTS = `${DIR}/gitconfig-defaults`;
+/** The GitHub login, which the system config includes first. Empty without one. */
+const GIT_LOGIN = `${DIR}/gitconfig-login`;
 /** What git runs to sign. */
 const SIGN = `${DIR}/sign`;
 /** Passes requests to sign, and for the GitHub token, on to the host. See signer.mts. */
@@ -351,6 +353,39 @@ export interface GitSetUp {
 }
 
 /**
+ * The shell lines that have the system config include `path` before anything
+ * else. git asks credential helpers in the order it reads them, so this puts
+ * weka's before those of VS Code. `git config` can only append, but it can name
+ * the file, past any link, by giving it to an editor.
+ */
+function includeFirst(path: string): string[] {
+  const block = quote(`[include]\\n\\tpath = ${path}\\n`);
+  // git only takes a byte order mark at the start of a file, so it goes.
+  const bom = `"1s/^$(printf '\\357\\273\\277')//"`;
+  const earlier = quote(`\\|^\tpath = ${path}$|d`);
+  return [
+    "  system=$(GIT_EDITOR=echo git config --system --edit)",
+    `  if [ "$(head -n 2 "$system" 2>/dev/null)" != "$(printf ${block})" ]; then`,
+    // git's own lock, so that no `git config` writes at the same time.
+    "    tries=0",
+    '    until (set -C; : > "$system.lock") 2>/dev/null; do',
+    "      tries=$((tries + 1))",
+    `      [ "$tries" -lt 50 ] || { echo "weka: can't lock $system" >&2; exit 1; }`,
+    "      sleep 0.1",
+    "    done",
+    `    trap 'rm -f "$system.lock"' EXIT`,
+    "    trap 'exit 130' HUP INT TERM",
+    // For its mode, which the next line keeps.
+    '    if [ -e "$system" ]; then cp -p "$system" "$system.lock"; fi',
+    `    { printf ${block}; if [ -e "$system" ]; then sed -e ${bom} -e ${earlier} "$system"; fi; } > "$system.lock"`,
+    // In one step, so that a failure or a reader never gets part of the file.
+    '    mv -f "$system.lock" "$system"',
+    "    trap - EXIT",
+    "  fi",
+  ];
+}
+
+/**
  * The root script that gives the container its settings. It replaces those of the
  * last time. `root` goes before every path, for weka's own tests.
  */
@@ -366,6 +401,7 @@ export function gitSetUpScript(
   const files: [path: string, text: string][] = [
     [GIT_SETTINGS, inRoot(gitConfigText(settingsFor(signing, githubToken)))],
     [GIT_DEFAULTS, gitConfigText(Object.entries(defaults))],
+    [GIT_LOGIN, inRoot(gitConfigText(githubToken ? [CREDENTIAL_HELPER] : []))],
   ];
   const relays = signing !== undefined || githubLogin;
   if (signing !== undefined) {
@@ -408,6 +444,7 @@ export function gitSetUpScript(
     `  if ! git config --system --get-all include.path 2>/dev/null | grep -qxF ${quote(at(GIT_DEFAULTS))}; then`,
     `    git config --system --add include.path ${quote(at(GIT_DEFAULTS))}`,
     "  fi",
+    ...includeFirst(at(GIT_LOGIN)),
     // Again, because the config's commands may have installed git.
     ...trust(quote(trustedPath(folder))),
     "fi",

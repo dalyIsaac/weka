@@ -22,8 +22,10 @@ const TOKEN_NAMES = [GITHUB_TOKEN, "GITHUB_TOKEN"];
 type Section = Readonly<Record<string, unknown>>;
 
 /**
- * git's settings for the login, for every process in the container. The helper
- * prints nothing without a token, so git then tries the others, such as VS Code's.
+ * git's settings for the login. The helper prints nothing without a token, so git
+ * then tries the next one, such as VS Code's. Every process in the container gets
+ * it from its environment, which git reads last. So the set-up also puts it first
+ * in the system config.
  */
 export const CREDENTIAL_HELPER: readonly [key: string, value: string] = [
   "credential.https://github.com.helper",

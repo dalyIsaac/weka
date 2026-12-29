@@ -65,7 +65,7 @@ type Asker = Pick<Context, "confirm" | "terminal">;
  * Runs a prompt with a signal that Ctrl+D aborts, which cancels it. Without it,
  * the prompt's input closes and it never settles.
  */
-async function cancelOnCtrlD<T>(
+export async function cancelOnCtrlD<T>(
   prompt: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const controller = new AbortController();

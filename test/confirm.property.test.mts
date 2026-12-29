@@ -59,7 +59,9 @@ describe("a yes/no question on stdin", () => {
     );
   });
 
-  it("is a no when stdin can't be read", () => {
+  it("is a no without any input, or when stdin can't be read", () => {
+    // The property rarely draws this together with a fallback of true.
+    assert.equal(ask(true, { input: "" }), false);
     withTempDir((dir) => {
       // Open for writing only, so that reading it fails.
       const stdin = openSync(join(dir, "stdin"), "w");

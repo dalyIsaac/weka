@@ -263,6 +263,23 @@ describe("a missing <branch or name> in a terminal", () => {
     assert.ok(existsSync(fx.path("feat/typed")));
   });
 
+  it("aborts on Ctrl+D at the name and worktree prompts", async () => {
+    const fx = repoWith("feat/one");
+    for (const [command, prompt] of [
+      ["new", /Branch or name for the new worktree/],
+      ["down", /feat\/one {2}no container/],
+    ] as const) {
+      const asked = open(fx.primary, command);
+      // oxlint-disable-next-line no-await-in-loop -- One terminal at a time.
+      await asked.waitFor(prompt);
+      asked.type(KEYS.ctrlD);
+      // oxlint-disable-next-line no-await-in-loop
+      const result = await asked.exit();
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.output, /Aborted/);
+    }
+  });
+
   it("says so when there are no worktrees to choose from", async () => {
     const result = await open(repoWith().primary, "up").exit();
     assert.equal(result.status, 1);
@@ -286,7 +303,7 @@ describe("a missing <branch or name> in a terminal", () => {
 });
 
 describe("questions in a terminal", () => {
-  it("weka rm keeps everything on Enter, and on Ctrl+C at the checkboxes", async () => {
+  it("weka rm keeps everything on Enter, and on Ctrl+C or Ctrl+D at the checkboxes", async () => {
     const fx = repoWithImages("keep");
     const [name = ""] = fx.names;
 
@@ -307,6 +324,15 @@ describe("questions in a terminal", () => {
     const cancelled = await cancel.exit();
     assert.equal(cancelled.status, 1);
     assert.match(cancelled.output, /Aborted/);
+
+    const ended = open(fx.primary, "rm", name);
+    await ended.waitFor(/○ Yes \/ ● No/);
+    ended.type("y");
+    await ended.waitFor(/◼ Its image/);
+    ended.type(KEYS.ctrlD);
+    const closed = await ended.exit();
+    assert.equal(closed.status, 1, closed.output);
+    assert.match(closed.output, /Aborted/);
     assert.ok(existsSync(fx.path(name)));
     assert.ok(hasImage(name));
   });
@@ -436,14 +462,21 @@ describe("weka setup in a terminal", () => {
 
       const no = setup();
       await no.waitFor(new RegExp(`Set up tab completion for ${shell}\\?`));
-      await no.waitFor(/○ Yes \/ ● No/);
-      no.type(KEYS.enter);
+      await no.waitFor(/● Yes \/ ○ No/);
+      no.type("n");
       assert.equal((await no.exit()).status, 0);
       assert.equal(readText(join(home, file)), text);
 
+      const ended = setup();
+      await ended.waitFor(/● Yes \/ ○ No/);
+      ended.type(KEYS.ctrlD);
+      const cancelled = await ended.exit();
+      assert.equal(cancelled.status, 0, cancelled.output);
+      assert.equal(readText(join(home, file)), text);
+
       const yes = setup();
-      await yes.waitFor(/○ Yes \/ ● No/);
-      yes.type("y");
+      await yes.waitFor(/● Yes \/ ○ No/);
+      yes.type(KEYS.enter);
       const result = await yes.exit();
       assert.equal(result.status, 0, result.output);
       assert.match(result.output, /Open a new terminal to use it/);

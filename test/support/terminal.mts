@@ -11,6 +11,7 @@ const TIMEOUT_MS = 30_000;
 export const KEYS = {
   enter: "\r",
   down: "\u001B[B",
+  ctrlD: "\x04",
   ctrlC: "\u0003",
 } as const;
 

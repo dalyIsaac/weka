@@ -81,7 +81,7 @@ In a terminal, Weka asks for a `<branch or name>` that you leave out and that ha
 - `weka up`, `weka down`, `weka shell`, `weka exec`, `weka code`, `weka env` and the harnesses list the worktrees with the status of their dev containers, when you aren't in a worktree. Type to filter the list by branch or folder name.
 - `weka rm` always shows that list, without the worktree you are in. With `--yes` it asks nothing, so it needs the name.
 
-Press Ctrl+C to cancel.
+Press Ctrl+C or Ctrl+D to cancel.
 The command then prints `Aborted` and exits with 1.
 
 When stdin or stdout isn't a terminal, as in a script or a pipe, the command fails and says that the name is missing.
@@ -92,6 +92,7 @@ After a yes, `weka rm` and `weka prune` show checkboxes for the branches and ima
 Use the arrow keys to move, Space to check or uncheck, and Enter to confirm.
 
 Without a terminal, these questions are plain text that a script can answer with `y` or `n` on stdin.
+Input that ends without an answer means no.
 
 ## `weka init`
 
@@ -445,7 +446,7 @@ It needs `git`, Node.js 22.18.0 or later, and Docker or [Podman](#podman).
 
 ### Your shell
 
-In a terminal, `weka setup` offers to add [tab completion](#weka-completion-shell) and [`weka cd`](#weka-cd-branch-or-name) to your shell:
+In a terminal, `weka setup` offers to add [tab completion](#weka-completion-shell) and [`weka cd`](#weka-cd-branch-or-name) to your shell, and pressing Enter says yes:
 
 | Shell                                         | What it changes                                                                                         |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |

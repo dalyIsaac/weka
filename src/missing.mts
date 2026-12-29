@@ -1,4 +1,5 @@
 import { configSchema } from "./config.mts";
+import { cancelOnCtrlD } from "./confirm.mts";
 import { containerStates, type ContainerState } from "./container-state.mts";
 import { canonicalPath } from "./paths.mts";
 import { containing, locate } from "./repo.mts";
@@ -122,25 +123,31 @@ const terminalPrompter: Prompter = {
   async worktree(message, choices) {
     const { autocomplete, isCancel } = await import("@clack/prompts");
     const labels = choiceLabels(choices);
-    const picked = await autocomplete<Entry>({
-      message,
-      options: choices.map(({ entry }, index) => ({
-        value: entry,
-        label: labels[index] ?? entry.label,
-      })),
-      maxItems: 10,
-      filter: (search, option) => matchesSearch(search, option.value),
-      validate: (value) =>
-        value === undefined ? "Choose a worktree." : undefined,
-    });
+    const picked = await cancelOnCtrlD((signal) =>
+      autocomplete<Entry>({
+        signal,
+        message,
+        options: choices.map(({ entry }, index) => ({
+          value: entry,
+          label: labels[index] ?? entry.label,
+        })),
+        maxItems: 10,
+        filter: (search, option) => matchesSearch(search, option.value),
+        validate: (value) =>
+          value === undefined ? "Choose a worktree." : undefined,
+      }),
+    );
     return isCancel(picked) ? undefined : picked;
   },
   async name(message) {
     const { isCancel, text } = await import("@clack/prompts");
-    const typed = await text({
-      message,
-      validate: (value) => nameProblem(value ?? ""),
-    });
+    const typed = await cancelOnCtrlD((signal) =>
+      text({
+        message,
+        validate: (value) => nameProblem(value ?? ""),
+        signal,
+      }),
+    );
     return isCancel(typed) ? undefined : typed.trim();
   },
 };

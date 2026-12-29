@@ -137,6 +137,7 @@ export async function setUpProfiles(
       context,
       `${setup.about}${missing.map((p) => `  ${p.path}\n`).join("")}`,
       setup.question,
+      true,
     ));
   const chosen = profiles.filter(
     (p) => typeof p.block === "object" || (add && missing.includes(p)),

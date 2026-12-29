@@ -65,9 +65,14 @@ function worktreeNames(
   const linked = listed.filter((w) => !w.primary);
   // A worktree wins a name over the primary clone, and weka rm refuses that.
   const taken = new Set(linked.flatMap((w) => [w.name, w.slug]));
-  const primary = listed.filter(
-    (w) => w.primary && !options.skipCurrent && !taken.has(w.name),
-  );
+  // With its branch taken, the primary clone still goes by its folder name.
+  const primary: WorktreeName[] = [];
+  for (const w of listed) {
+    if (!w.primary || options.skipCurrent) continue;
+    const name = taken.has(w.name) ? w.slug : w.name;
+    if (!taken.has(name))
+      primary.push({ name, slug: w.slug, current: w.current });
+  }
   const all = [...linked, ...primary];
   const offered = all.filter((w) => !(options.skipCurrent && w.current));
   const byName = offered

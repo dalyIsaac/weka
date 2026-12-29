@@ -1026,6 +1026,16 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.ok(!existsSync(join(worktrees, basename(fx.primary))));
   });
 
+  it("completes the primary clone's folder name when a worktree has its branch's name", async () => {
+    const fx = fixture();
+    const twin = join(`${fx.primary}.worktrees`, "main");
+    git(fx.primary, ["worktree", "add", "-q", "-b", "twin", twin]);
+
+    const name = basename(fx.primary);
+    const completed = await fx.ok(["__complete", "up", name]);
+    assert.equal(completed.stdout, `${name}\n`);
+  });
+
   it("refuses targets and configs it can't use", async () => {
     const fx = fixture();
     const refused = async (

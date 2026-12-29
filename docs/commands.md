@@ -249,8 +249,10 @@ Weka replaces `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`, `${l
 - the [schema copy](weka-json.md#json-schema)
 
 It refuses to run when either `.devcontainer` file is committed.
-In the primary clone, it also refuses to overwrite a `.devcontainer/devcontainer.json` that Weka didn't generate.
 Move the contents into the `devcontainer` section of `weka.json`, run `git rm --cached` on the file, and add it to `.gitignore`.
+
+In the primary clone, it also refuses to overwrite a `.devcontainer/devcontainer.json` that Weka didn't generate.
+Move its contents into `weka.json` in the same way, and delete the file.
 
 ### Image and container
 

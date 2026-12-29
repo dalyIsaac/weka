@@ -62,7 +62,7 @@ export interface Context {
   color: boolean;
   /**
    * Asks a yes/no question before a destructive step. Defaults to prompts in a terminal, or else to reading stdin.
-   * An answer that is neither gives `fallback`, which is false by default.
+   * An answer that is neither gives `fallback`, which is false by default. No answer at all is a no.
    */
   confirm?: (question: string, fallback?: boolean) => boolean;
   /** Whether a person can answer, so that optional questions are worth asking. */

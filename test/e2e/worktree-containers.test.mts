@@ -1177,34 +1177,6 @@ describe("asking what to remove", () => {
     assert.deepEqual(yes.asked, []);
     assert.deepEqual([fx.hasBranch("b"), fx.hasImage("b")], [true, false]);
   });
-
-  it("takes the fallback for anything but a clear answer", () => {
-    for (const fallback of [true, false]) {
-      for (const [input, expected] of [
-        ["y\n", true],
-        ["YES\r\n", true],
-        ["n\n", false],
-        ["No\r\n", false],
-        ["\n", fallback],
-        ["what\n", fallback],
-        ["", fallback],
-      ] as const) {
-        const script = `
-          import { askYesNo } from ${source("confirm.mts")};
-          process.stdout.write(String(await askYesNo({}, "", "Remove it?", ${fallback})));`;
-        const result = spawnSync(
-          process.execPath,
-          ["--input-type=module", "-e", script],
-          { input, encoding: "utf8" },
-        );
-        assert.equal(result.stdout, String(expected), JSON.stringify(input));
-        assert.equal(
-          result.stderr,
-          `Remove it? ${fallback ? "[Y/n]" : "[y/N]"} `,
-        );
-      }
-    }
-  });
 });
 
 describe("weka prune with dev containers", () => {

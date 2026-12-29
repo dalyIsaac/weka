@@ -39,7 +39,11 @@ describe("setting up a PowerShell profile", () => {
           const profile = join(dir, "Documents", "profile.ps1");
           const text = tc.draw(gs.optional(gs.text({ maxSize: 40 })));
           const wide = tc.draw(gs.booleans());
-          const yes = tc.draw(gs.booleans());
+          // Undefined is just Enter.
+          const typed = tc.draw(
+            gs.sampledFrom([true, false, undefined] as const),
+          );
+          const yes = typed !== false;
           const encoding = wide ? "utf16le" : "utf8";
           const old = Buffer.from(`${wide ? "\ufeff" : ""}${text}`, encoding);
           if (text !== null) {
@@ -48,22 +52,22 @@ describe("setting up a PowerShell profile", () => {
           }
 
           let asked = 0;
-          const setUp = (answer: boolean) =>
+          const setUp = (answer: boolean | undefined) =>
             withState(state, () =>
               setUpPowerShell({
                 cwd: dir,
                 version: "0.0.0",
                 color: false,
                 powerShellProfiles: () => [profile],
-                confirm: (question) => {
+                confirm: (question, fallback) => {
                   asked++;
                   assert.ok(question.includes(profile));
-                  return answer;
+                  return answer ?? fallback === true;
                 },
               }),
             );
 
-          assert.equal((await setUp(yes)).stderr, "");
+          assert.equal((await setUp(typed)).stderr, "");
           assert.equal(asked, 1);
           if (!yes) {
             assert.equal(existsSync(state), false);

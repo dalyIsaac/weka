@@ -441,6 +441,13 @@ describe("weka setup in a terminal", () => {
       assert.equal((await no.exit()).status, 0);
       assert.equal(readText(join(home, file)), text);
 
+      const ended = setup();
+      await ended.waitFor(/● Yes \/ ○ No/);
+      ended.type("\x04");
+      const cancelled = await ended.exit();
+      assert.equal(cancelled.status, 0, cancelled.output);
+      assert.equal(readText(join(home, file)), text);
+
       const yes = setup();
       await yes.waitFor(/● Yes \/ ○ No/);
       yes.type(KEYS.enter);

@@ -25,8 +25,11 @@ function readByte(): number | undefined {
   }
 }
 
-/** Reads one line from stdin, or what there is of it before the input ends. */
-function readLine(): string {
+/**
+ * Reads one line from stdin, or what there is of it before the input ends.
+ * Undefined when it ends before anything is typed, or can't be read.
+ */
+function readLine(): string | undefined {
   const bytes: number[] = [];
   try {
     let byte = readByte();
@@ -34,25 +37,48 @@ function readLine(): string {
       bytes.push(byte);
       byte = readByte();
     }
+    if (byte === undefined && bytes.length === 0) return undefined;
   } catch {
-    return "";
+    return undefined;
   }
   return Buffer.from(bytes).toString("utf8");
 }
 
 /**
  * Asks `question` on stderr and reads one line from stdin. Returns true for `y`
- * or `yes` and false for `n` or `no`, in any case. Anything else, including no
- * input (EOF or a closed stdin), gives `fallback`.
+ * or `yes` and false for `n` or `no`, in any case. Any other line, an empty one
+ * included, gives `fallback`. Without a line (EOF or a closed stdin), nobody
+ * answered, so it returns false.
  */
 function confirmFromStdin(question: string, fallback = false): boolean {
   process.stderr.write(`${question} ${fallback ? "[Y/n]" : "[y/N]"} `);
-  const answer = readLine().trim().toLowerCase();
+  const line = readLine();
+  if (line === undefined) return false;
+  const answer = line.trim().toLowerCase();
   if (fallback) return answer !== "n" && answer !== "no";
   return answer === "y" || answer === "yes";
 }
 
 type Asker = Pick<Context, "confirm" | "terminal">;
+
+/**
+ * Runs a prompt with a signal that Ctrl+D aborts, which cancels it. Without it,
+ * the prompt's input closes and it never settles.
+ */
+async function cancelOnCtrlD<T>(
+  prompt: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const onKey = (_: unknown, key?: { ctrl?: boolean; name?: string }): void => {
+    if (key?.ctrl === true && key.name === "d") controller.abort();
+  };
+  process.stdin.on("keypress", onKey);
+  try {
+    return await prompt(controller.signal);
+  } finally {
+    process.stdin.off("keypress", onKey);
+  }
+}
 
 /** Whether to ask with radio buttons and checkboxes, instead of a line of text. */
 function usesPrompts(context: Asker): boolean {
@@ -61,7 +87,8 @@ function usesPrompts(context: Asker): boolean {
 
 /**
  * Asks a yes/no question, after printing `details`, which are whole lines. In a
- * terminal it shows radio buttons that start at `fallback`, and Ctrl+C means no.
+ * terminal it shows radio buttons that start at `fallback`, and Ctrl+C or Ctrl+D
+ * means no.
  */
 export async function askYesNo(
   context: Asker,
@@ -78,9 +105,10 @@ export async function askYesNo(
   const { confirm } = await import("@clack/prompts");
   // Where the prompt goes too, so that nobody answers without seeing them.
   process.stdout.write(details);
-  return (
-    (await confirm({ message: question, initialValue: fallback })) === true
+  const answer = await cancelOnCtrlD((signal) =>
+    confirm({ message: question, initialValue: fallback, signal }),
   );
+  return answer === true;
 }
 
 export interface Extra<T extends string> {
@@ -107,15 +135,18 @@ export async function askWhatElse<T extends string>(
       .map(({ value }) => value);
   }
   const { isCancel, multiselect } = await import("@clack/prompts");
-  const chosen = await multiselect<string>({
-    message: "What else should be removed?",
-    options: extras.map(({ value, what }) => ({
-      value,
-      label: `${what.charAt(0).toUpperCase()}${what.slice(1)}`,
-    })),
-    initialValues: extras.filter((e) => e.checked).map((e) => e.value),
-    required: false,
-  });
+  const chosen = await cancelOnCtrlD((signal) =>
+    multiselect<string>({
+      message: "What else should be removed?",
+      options: extras.map(({ value, what }) => ({
+        value,
+        label: `${what.charAt(0).toUpperCase()}${what.slice(1)}`,
+      })),
+      initialValues: extras.filter((e) => e.checked).map((e) => e.value),
+      required: false,
+      signal,
+    }),
+  );
   if (isCancel(chosen)) return undefined;
   return extras.map((e) => e.value).filter((value) => chosen.includes(value));
 }

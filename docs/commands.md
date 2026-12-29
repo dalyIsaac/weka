@@ -92,6 +92,7 @@ After a yes, `weka rm` and `weka prune` show checkboxes for the branches and ima
 Use the arrow keys to move, Space to check or uncheck, and Enter to confirm.
 
 Without a terminal, these questions are plain text that a script can answer with `y` or `n` on stdin.
+Input that ends without an answer means no.
 
 ## `weka init`
 

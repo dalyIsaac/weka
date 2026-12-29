@@ -34,12 +34,16 @@ const CASES = [
   },
 ] as const;
 
+/** What someone types at the question. Undefined is just Enter. */
+type Answer = boolean | undefined;
+const ANSWERS = gs.sampledFrom<Answer>([true, false, undefined]);
+
 interface Setup {
   file: string;
   state: string;
   asked: string[];
   run(
-    answer: boolean,
+    answer: Answer,
     changes?: Partial<Machine> & { interactive?: boolean },
   ): Promise<{ stdout: string; stderr: string }>;
 }
@@ -60,9 +64,9 @@ function setupIn(home: string, which: (typeof CASES)[number]): Setup {
             version: "0.0.0",
             color: false,
             interactive,
-            confirm: (question) => {
+            confirm: (question, fallback) => {
               asked.push(question);
-              return answer;
+              return answer ?? fallback === true;
             },
           },
           {
@@ -92,7 +96,9 @@ describe("setting up tab completion", () => {
           assert.equal(existsSync(setup.file), text !== null);
           assert.ok(setup.asked[0]?.includes(setup.file));
 
-          const added = await setup.run(true);
+          const added = await setup.run(
+            tc.draw(gs.sampledFrom([true, undefined])),
+          );
           assert.equal(added.stderr, "");
           assert.ok(
             added.stdout.includes(`Added weka's block to ${setup.file}`),
@@ -115,27 +121,35 @@ describe("setting up tab completion", () => {
     });
   });
 
-  it("writes fish's own file, and only replaces one that weka wrote", async () => {
+  it("writes fish's own file unless the answer is no, and only replaces one that weka wrote", async () => {
     await withTempDirAsync(async (root) => {
-      const setup = setupIn(root, CASES[3]);
+      let run = 0;
       const script = completionScript("fish");
-      await setup.run(false);
-      assert.equal(existsSync(setup.file), false);
-      assert.match(
-        (await setup.run(true)).stdout,
-        /^Added .*weka-completion\.fish/,
+      await hegel.testAsync(
+        async (tc) => {
+          const setup = setupIn(join(root, String(run++)), CASES[3]);
+          const answer = tc.draw(ANSWERS);
+          const first = await setup.run(answer);
+          assert.equal(setup.asked.length, 1);
+          assert.equal(existsSync(setup.file), answer !== false);
+          if (answer === false) return;
+          assert.match(first.stdout, /^Added .*weka-completion\.fish/);
+          assert.deepEqual(readFileSync(setup.file), script);
+
+          writeFileSync(setup.file, `${script.toString("utf8")}# older\n`);
+          assert.match((await setup.run(tc.draw(ANSWERS))).stdout, /^Updated /);
+          assert.deepEqual(readFileSync(setup.file), script);
+
+          writeFileSync(setup.file, "# mine\n");
+          assert.match(
+            (await setup.run(tc.draw(ANSWERS))).stderr,
+            /weka didn't write it/,
+          );
+          assert.equal(readFileSync(setup.file, "utf8"), "# mine\n");
+          assert.equal(setup.asked.length, 1);
+        },
+        { testCases: 20 },
       );
-      assert.deepEqual(readFileSync(setup.file), script);
-      assert.equal(setup.asked.length, 2);
-
-      writeFileSync(setup.file, `${script.toString("utf8")}# older\n`);
-      assert.match((await setup.run(false)).stdout, /^Updated /);
-      assert.deepEqual(readFileSync(setup.file), script);
-
-      writeFileSync(setup.file, "# mine\n");
-      assert.match((await setup.run(true)).stderr, /weka didn't write it/);
-      assert.equal(readFileSync(setup.file, "utf8"), "# mine\n");
-      assert.equal(setup.asked.length, 2);
     });
   });
 

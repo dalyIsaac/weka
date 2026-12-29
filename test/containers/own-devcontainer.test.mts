@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync } from "node:fs";
+import { cpSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
@@ -42,7 +42,9 @@ function copyCheckout(dest: string): void {
   const list = exec("git", ["ls-files", "-z"], { cwd: REPO_ROOT });
   assert.ok(list.ok, list.stderr);
   for (const file of list.stdout.split("\0").filter(Boolean)) {
-    cpSync(join(REPO_ROOT, file), join(dest, file));
+    // A file that is deleted but not staged is still listed.
+    const source = join(REPO_ROOT, file);
+    if (existsSync(source)) cpSync(source, join(dest, file));
   }
 }
 
@@ -52,7 +54,7 @@ describe(
   () => {
     const slug = `it-${randomBytes(6).toString("hex")}`;
     let dir: string | undefined;
-    let clone: string;
+    let clone: string | undefined;
 
     const weka = (cwd: string, ...args: string[]) => {
       const { status, stdout, stderr } = spawnSync(
@@ -70,7 +72,7 @@ describe(
 
     /** What the containers printed, to explain a failure. */
     const logs = (): string => {
-      const label = `label=${LABEL_REPO}=${shortHash(canonicalPath(clone))}`;
+      const label = `label=${LABEL_REPO}=${shortHash(canonicalPath(clone!))}`;
       const list = exec("docker", ["ps", "-aq", "--filter", label]);
       return list.stdout
         .split(/\r?\n/)
@@ -84,8 +86,9 @@ describe(
 
     after(() => {
       if (dir === undefined) return;
-      weka(clone, "rm", slug, "--yes", "--force");
+      const rm = clone && weka(clone, "rm", slug, "--yes", "--force");
       removeDir(dir);
+      if (rm) assert.equal(rm.status, 0, rm.stderr);
     });
 
     it("starts, and its Docker engine runs a container", () => {
@@ -94,13 +97,14 @@ describe(
       ensureBuilt();
       dir = makeTempDir("weka-real-");
       const template = createRepoTemplate();
-      ({ clone } = template.cloneTemplate(dir));
+      const primary = template.cloneTemplate(dir).clone;
+      clone = primary;
       template.dispose();
-      copyCheckout(clone);
-      git(clone, "add", "-A");
-      git(clone, "commit", "-q", "-m", "Copy of weka");
-      const worktree = join(`${clone}.worktrees`, slug);
-      git(clone, "worktree", "add", "-q", "-b", slug, worktree);
+      copyCheckout(primary);
+      git(primary, "add", "-A");
+      git(primary, "commit", "-q", "-m", "Copy of weka");
+      const worktree = join(`${primary}.worktrees`, slug);
+      git(primary, "worktree", "add", "-q", "-b", slug, worktree);
 
       const up = weka(worktree, "up");
       assert.equal(up.status, 0, `${up.stderr}\n${logs()}`);

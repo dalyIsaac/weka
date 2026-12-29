@@ -32,7 +32,10 @@ function readNames(dir: string, path: string): string[] {
   return existsSync(join(dir, GITFILE_COPY)) ? [basename(path)] : [];
 }
 
-/** The claim of every worktree that git knows, even those with no names. Throws when they can't be read. */
+/**
+ * The claim of every worktree that git knows, even those with no names, and of
+ * the primary clone once it has one. Throws when they can't be read.
+ */
 export function readClaims(primary: string): Claim[] {
   const common = git(primary, [
     "rev-parse",
@@ -40,9 +43,12 @@ export function readClaims(primary: string): Claim[] {
     "--git-common-dir",
   ]);
   if (!common.ok) throw new Error(`git rev-parse failed: ${common.stderr}`);
-  const parent = join(resolve(common.stdout), "worktrees");
-  if (!existsSync(parent)) return [];
-  return readdirSync(parent).flatMap((id) => {
+  const commonDir = resolve(common.stdout);
+  const names = readNames(commonDir, primary);
+  const own = names.length > 0 ? [{ path: primary, names }] : [];
+  const parent = join(commonDir, "worktrees");
+  if (!existsSync(parent)) return own;
+  const linked = readdirSync(parent).flatMap((id) => {
     const dir = join(parent, id);
     const gitdir = join(dir, "gitdir");
     if (!existsSync(gitdir)) return [];
@@ -50,6 +56,7 @@ export function readClaims(primary: string): Claim[] {
     const path = dirname(resolve(dir, readFileSync(gitdir, "utf8").trim()));
     return [{ path, names: readNames(dir, path) }];
   });
+  return [...own, ...linked];
 }
 
 /** The claim of the worktree at `path`, or undefined when git doesn't know it. */

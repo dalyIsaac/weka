@@ -5,7 +5,7 @@ Run `weka --help` to list the commands, or `weka <command> --help` for one comma
 `<branch or name>` is a worktree's branch or folder name.
 When you leave it out, the command uses:
 
-- **The current worktree:** `up`, `down`, `shell`, `exec`, `code`, `env` and the harnesses
+- **The worktree or [primary clone](#weka-up-branch-or-name) you are in:** `up`, `down`, `shell`, `exec`, `code`, `env` and the harnesses
 - **The primary clone:** `cd` and `path`
 - **Whatever you [answer](#prompts):** `new` and `rm`
 
@@ -78,8 +78,9 @@ weka
 In a terminal, Weka asks for a `<branch or name>` that you leave out and that has no default:
 
 - `weka new` asks you to type a name.
-- `weka up`, `weka down`, `weka shell`, `weka exec`, `weka code`, `weka env` and the harnesses list the worktrees with the status of their dev containers, when you aren't in a worktree. Type to filter the list by branch or folder name.
-- `weka rm` always shows that list, without the worktree you are in. With `--yes` it asks nothing, so it needs the name.
+- `weka rm` lists the worktrees with the status of their dev containers, without the worktree you are in.
+  Type to filter the list by branch or folder name.
+  With `--yes` it asks nothing, so it needs the name.
 
 Press Ctrl+C or Ctrl+D to cancel.
 The command then prints `Aborted` and exits with 1.
@@ -219,7 +220,10 @@ Removing a worktree also deletes its ignored files, such as `.env`.
 ## `weka up [<branch or name>]`
 
 `weka up` uses the [`devcontainer` section](weka-json.md#devcontainer) of the worktree's own `weka.json`.
-It refuses the primary clone.
+In the primary clone, `weka up` without a name starts the primary clone's own dev container.
+From elsewhere, name the primary clone by its folder name or branch, and a worktree with the same name wins.
+`weka down`, `weka shell`, `weka exec` and the other commands that use a dev container work the same way.
+`weka rm` and `weka prune` never remove the primary clone's.
 
 Weka identifies containers and ports by the worktree's folder name.
 `weka up` and `weka down` refuse a worktree when another one has the same folder name, or had it before it was moved.

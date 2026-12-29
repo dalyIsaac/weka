@@ -44,7 +44,7 @@ Uncomment the `devcontainer` section of `weka.json` to give each worktree a dev 
 | `completion`               | Print a script that adds tab completion and `weka cd` to your shell                 |
 
 `weka new` and `weka rm` need a branch or worktree name.
-`weka up`, `weka down`, `weka shell`, `weka exec`, `weka code`, `weka claude` and `weka env` default to the current worktree.
+`weka up`, `weka down`, `weka shell`, `weka exec`, `weka code`, `weka claude` and `weka env` default to the worktree or primary clone you are in.
 `weka cd` and `weka path` default to the primary clone.
 In a terminal, Weka [asks for a name](docs/commands.md#prompts) that is missing.
 `weka prune` [removes](docs/commands.md#weka-prune) a new worktree that you haven't changed or pushed.

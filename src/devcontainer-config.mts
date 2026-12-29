@@ -407,7 +407,8 @@ function overrideText(
  *
  * Git works in the container because the git common directory is mounted, and
  * copies of the two files that hold host paths are mounted over the originals
- * (the caller writes them, see `gitFiles`). containerEnv marks the workspace as
+ * (the caller writes them, see `gitFiles`). The primary clone, whose git admin
+ * directory is the common one, holds no host paths, so it has no copies. containerEnv marks the workspace as
  * a safe directory and stops automatic gc from pruning other worktrees, whose
  * folders the container can't see.
  *
@@ -456,11 +457,18 @@ export function generateDevcontainer(input: GenerateInput): Generated {
     path: hostJoin(input.gitDir, GITDIR_COPY),
     content: `${folder}/.git\n`,
   };
+  // The primary clone's `.git` is the common directory itself.
+  const copies =
+    input.gitDir === input.gitCommonDir
+      ? []
+      : [
+          { ...gitfile, target: `${folder}/.git` },
+          { ...gitdir, target: `${gitAdminTarget}/gitdir` },
+        ];
   const mounts = [
     ...volumeMounts(input.harnessVolume, isCompose),
     mountString(input.gitCommonDir, gitTarget),
-    mountString(gitfile.path, `${folder}/.git`),
-    mountString(gitdir.path, `${gitAdminTarget}/gitdir`),
+    ...copies.map(({ path, target }) => mountString(path, target)),
     ...historyMounts(input.historyFolder),
   ];
 
@@ -537,7 +545,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
   return {
     devcontainer: result,
     composeOverride,
-    gitFiles: [gitfile, gitdir],
+    gitFiles: copies.map(({ path, content }) => ({ path, content })),
   };
 }
 

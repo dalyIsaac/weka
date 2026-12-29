@@ -117,6 +117,7 @@ import { substituteVariables, type LocalVariables } from "./variables.mts";
 import { containing, locate, primaryNamed, type Repo } from "./repo.mts";
 import {
   listEntries,
+  primaryEntry,
   resolveEntry,
   slugClashes,
   type Entry,
@@ -190,32 +191,15 @@ export interface Target {
   key: WorktreeKey;
 }
 
-function primaryRefusal(path: string): Error {
-  return new Error(
-    `${path} is the primary clone, and weka runs dev containers only in worktrees. Create one with 'weka new <branch>'.`,
-  );
-}
-
-/** The worktree chosen in a prompt or named by the argument, or else the one containing the current folder. */
-export function findTarget(context: Context, parsed: Parsed): Target {
-  const input = parsed.positionals[0];
-  const repo = locate(context);
-  if (typeof repo === "string") throw new Error(repo.replace(/^weka: /, ""));
-
-  let entry: Entry | undefined;
-  if (input === undefined) {
-    entry = containing(repo.cwd, listEntries(repo.primary));
-    // askForMissing has already asked, or failed.
-    if (entry === undefined) throw new Error("pass a branch or name");
-  } else {
-    entry = resolveEntry(repo.primary, input, parsed.worktree);
-    if (entry === undefined) {
-      const primary = primaryNamed(repo.primary, input);
-      if (primary !== undefined) throw primaryRefusal(primary.path);
-      throw new Error(`no worktree named ${input}`);
-    }
-  }
-  const [clash] = slugClashes(entry, listEntries(repo.primary));
+/** Refuses `entry` when weka can't tell its containers and ports from another worktree's. */
+function refuseSharedName(
+  repo: Repo,
+  entry: Entry,
+  worktrees: readonly Entry[],
+  isPrimary: boolean,
+): void {
+  // The primary clone can't be moved, so only a claim on its name stops it.
+  const [clash] = isPrimary ? [] : slugClashes(entry, worktrees);
   if (clash !== undefined) {
     throw new Error(
       `${entry.path} and ${clash.path} have the same folder name, so weka can't tell their containers and ports apart. Rename one with 'git worktree move'.`,
@@ -226,11 +210,43 @@ export function findTarget(context: Context, parsed: Parsed): Target {
     entry.path,
     entry.slug,
   );
-  if (holder !== undefined) {
-    throw new Error(
-      `the dev container called ${entry.slug} belongs to ${holder.path}, which had this folder name before. Rename ${entry.path} with 'git worktree move'.`,
+  if (holder === undefined) return;
+  const remedy = isPrimary
+    ? "Remove that worktree with 'weka rm'."
+    : `Rename ${entry.path} with 'git worktree move'.`;
+  throw new Error(
+    `the dev container called ${entry.slug} belongs to ${holder.path}, which used this folder name first. ${remedy}`,
+  );
+}
+
+/**
+ * The worktree chosen in a prompt or named by the argument, or else the one
+ * containing the current folder. The primary clone counts as one, and a
+ * worktree wins over it when both have the name.
+ */
+export function findTarget(context: Context, parsed: Parsed): Target {
+  const input = parsed.positionals[0];
+  const repo = locate(context);
+  if (typeof repo === "string") throw new Error(repo.replace(/^weka: /, ""));
+
+  const worktrees = listEntries(repo.primary);
+  const primary = primaryEntry(repo.primary);
+  let entry: Entry | undefined;
+  if (input === undefined) {
+    // A worktree inside the primary clone's folder is the innermost.
+    entry = containing(
+      repo.cwd,
+      primary === undefined ? worktrees : [...worktrees, primary],
     );
+    // askForMissing has already asked, or failed.
+    if (entry === undefined) throw new Error("pass a branch or name");
+  } else {
+    entry =
+      resolveEntry(repo.primary, input, parsed.worktree) ??
+      (primaryNamed(repo.primary, input) && primary);
+    if (entry === undefined) throw new Error(`no worktree named ${input}`);
   }
+  refuseSharedName(repo, entry, worktrees, entry.path === primary?.path);
   const key = { repo: canonicalPath(repo.primary), worktree: entry.slug };
   return { repo, entry, key };
 }

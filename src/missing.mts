@@ -36,8 +36,8 @@ export interface Situation {
   quiet: boolean;
   /** Whether the current folder is in a worktree. */
   inWorktree: boolean;
-  /** The primary clone, when the current folder is in it. */
-  primary: string | undefined;
+  /** Whether the current folder is in the primary clone. */
+  inPrimary: boolean;
   /** How many worktrees could be chosen. */
   choices: number;
 }
@@ -51,9 +51,11 @@ const NEW_HINT = "Create one with 'weka new <branch>'.";
 
 /** Whether to run the command as it is, ask for its `<branch or name>`, or fail. */
 export function decideMissing(situation: Situation): MissingDecision {
-  const { command, need, choices, primary } = situation;
+  const { command, need, choices } = situation;
   if (situation.given) return { action: "run" };
-  if (need === "worktree" && situation.inWorktree) return { action: "run" };
+  if (need === "worktree" && (situation.inWorktree || situation.inPrimary)) {
+    return { action: "run" };
+  }
   if (!situation.terminal || situation.quiet) {
     if (need !== "worktree") {
       return {
@@ -61,13 +63,9 @@ export function decideMissing(situation: Situation): MissingDecision {
         message: `weka ${command} needs a branch or name`,
       };
     }
-    const where =
-      primary === undefined
-        ? "you're not in a worktree."
-        : `${primary} is the primary clone, and weka runs dev containers only in worktrees. ${NEW_HINT}`;
     return {
       action: "fail",
-      message: `weka ${command}: pass a branch or name, because ${where}`,
+      message: `weka ${command}: pass a branch or name, because you're not in a worktree.`,
     };
   }
   if (need !== "new-name" && choices === 0) {
@@ -192,9 +190,7 @@ async function ask(
     // weka rm --yes promises to ask nothing, and would remove a worktree on one stray Enter.
     quiet: need === "other-worktree" && parsed.flags.includes("--yes"),
     inWorktree: containing(repo.cwd, entries) !== undefined,
-    primary: isInside(repo.cwd, canonicalPath(repo.primary))
-      ? repo.primary
-      : undefined,
+    inPrimary: isInside(repo.cwd, canonicalPath(repo.primary)),
     choices: offered.length,
   });
   if (decision.action === "run") return parsed;

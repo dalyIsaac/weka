@@ -8,7 +8,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { createServer, type Server } from "node:net";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { z } from "zod";
@@ -972,6 +972,36 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.match(bySlug.stdout, /^Stopped/);
   });
 
+  it("runs the primary clone's dev container when it is named", async () => {
+    const fx = fixture();
+
+    const up = await fx.ok(["up"], { cwd: fx.primary });
+    assert.match(up.stdout, /web: localhost:\d+ -> 3000/);
+    // Its `.git` is the common directory, so nothing is mounted over it.
+    assert.doesNotMatch(
+      readText(generatedPath(fx.primary)),
+      /weka-git(file|dir)/,
+    );
+    assert.ok(!existsSync(join(fx.primary, ".git", "weka-gitfile")));
+
+    const down = await fx.ok(["down", basename(fx.primary)]);
+    assert.match(down.stdout, /^Stopped/);
+    const again = await fx.ok(["up", "main"]);
+    assert.match(again.stdout, /web: localhost:\d+ -> 3000/);
+  });
+
+  it("keeps a worktree named like the primary clone's folder apart from it", async () => {
+    const fx = fixture();
+    const name = basename(fx.primary);
+    const twin = join(`${fx.primary}.worktrees`, name);
+    git(fx.primary, ["worktree", "add", "-q", "-b", "twin", twin]);
+
+    await fx.ok(["up", "main"]);
+    const refused = await fx.weka(["up", "twin"]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /used this folder name first/);
+  });
+
   it("refuses targets and configs it can't use", async () => {
     const fx = fixture();
     const refused = async (
@@ -983,10 +1013,6 @@ describe("weka up and down", { concurrency: 4 }, () => {
       assert.equal(result.status, 1, args.join(" "));
       assert.match(result.stderr, message);
     };
-    const primary = /weka (up|down): .* is the primary clone.*weka new/;
-    await refused(["up"], primary, fx.primary);
-    await refused(["up", "main"], primary);
-    await refused(["down"], primary, join(fx.primary, "src"));
     await refused(["up", "nope"], /weka up: no worktree named nope/);
 
     fx.config({ minimumVersion: "0.1.0" });

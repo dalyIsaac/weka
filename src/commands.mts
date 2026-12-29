@@ -410,7 +410,7 @@ function commandHelp(command: Command): string {
     const noTerminal = " Without a terminal, weka fails instead of asking.";
     const defaults = command.args.includes("[<branch or name>]")
       ? command.defaultsTo === undefined
-        ? ` Defaults to the current worktree. Outside a worktree, weka asks for it.${noTerminal}`
+        ? " Defaults to the worktree or primary clone you are in."
         : ` Defaults to ${command.defaultsTo}.`
       : ` When it is left out, weka asks for it.${noTerminal}`;
     sections.push(

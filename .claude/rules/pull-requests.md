@@ -21,6 +21,7 @@ GitHub uses the PR's title and description as the squash commit's message, so wr
 - End with the `Closes #<number>` line.
 - Put notes for reviewers, such as testing and caveats, in a comment on the PR.
 - Focus a test plan on local testing: what to run and check by hand on your own machine.
+  Include the setup, such as checking out the branch and [running your local Weka](../../CONTRIBUTING.md#run-your-local-weka).
   Leave out what CI already checks.
 - Never add "Generated with Claude Code" or `Co-Authored-By` lines, in commits, PRs, issues or comments.
 

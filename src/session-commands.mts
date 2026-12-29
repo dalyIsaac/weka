@@ -19,6 +19,7 @@ import { projectEnv, type Container } from "./container.mts";
 import { runDevcontainer } from "./devcontainer-cli.mts";
 import { composeProjectName } from "./devcontainer-config.mts";
 import { canonicalPath } from "./paths.mts";
+import { editorHostPath } from "./editor-path.mts";
 import { declaredVariables, terminalEnv } from "./env.mts";
 import { exec } from "./exec.mts";
 import {
@@ -345,7 +346,10 @@ export async function codeWorktree(
       startSigner(container.id, entry.path, "keep", session.githubLogin);
     }
     keepNetworkLimited(container.id, entry.path, session.limits, warnNow);
-    const uri = devContainerUri(entry.path, workspaceFolder(entry.path));
+    const uri = devContainerUri(
+      editorHostPath(entry.path),
+      workspaceFolder(entry.path),
+    );
     const result = exec("code", ["--folder-uri", uri], {
       cwd: entry.path,
       // The Dev Containers extension finds a Compose project as the CLI does,

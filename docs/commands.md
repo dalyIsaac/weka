@@ -410,6 +410,8 @@ To have VS Code stop it instead, set [`shutdownAction`](https://containers.dev/i
 
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
+In WSL with VS Code on Windows, weka gives VS Code the Windows form of the worktree's path, such as `\\wsl.localhost\Ubuntu\home\me\repo.worktrees\my-branch`.
+
 ## `weka claude [<branch or name>] [-- <args>]`
 
 `weka claude` runs Claude Code in the worktree's dev container, and starts the container if it isn't running.

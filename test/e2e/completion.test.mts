@@ -118,9 +118,11 @@ describe("weka __complete", () => {
 
   it("lists worktrees, from the clone and from a worktree", () => {
     const all = ["detached one", "feature/one", HOSTILE].toSorted();
-    assert.deepEqual(completions(clone, "up", ""), all);
+    // The primary clone, on main, has a dev container too.
+    const up = [...all, "main"].toSorted();
+    assert.deepEqual(completions(clone, "up", ""), up);
     const inside = join(root, "wt", "feature-one", "src");
-    assert.deepEqual(completions(inside, "up", ""), all);
+    assert.deepEqual(completions(inside, "up", ""), up);
     // rm refuses the worktree it is run in.
     assert.deepEqual(
       completions(inside, "rm", ""),
@@ -172,7 +174,10 @@ describe("weka __complete", () => {
     const all = ["detached one", "feature/one", HOSTILE].toSorted();
     const inside = join(root, "wt", "feature-one", "src");
     assert.deepEqual(completions(clone, "cd", ""), all);
-    assert.deepEqual(completions(inside, "path", ""), all);
+    assert.deepEqual(
+      completions(inside, "path", ""),
+      [...all, "main"].toSorted(),
+    );
     assert.deepEqual(
       completions(inside, "cd", ""),
       all.filter((name) => name !== "feature/one"),

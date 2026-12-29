@@ -336,6 +336,21 @@ function refuseTrackedFiles(worktree: string): void {
   );
 }
 
+/** The top-level name that weka gives every devcontainer.json it writes. */
+const GENERATED_NAME = /^ {2}"name": "weka-[0-9a-f]+-/m;
+
+/** The primary clone is where a devcontainer.json of your own would be, so weka doesn't overwrite one. */
+function refuseOwnFiles(worktree: string, repo: string): void {
+  if (canonicalPath(worktree) !== repo) return;
+  const file = join(worktree, DEVCONTAINER_DIR, DEVCONTAINER_FILE);
+  if (!existsSync(file)) return;
+  if (GENERATED_NAME.test(readFileSync(file, "utf8"))) return;
+  throw new Error(
+    `${file} isn't one that weka generated, so weka won't overwrite it. ` +
+      `Move its contents into the "devcontainer" section of ${CONFIG_FILE} and delete it.`,
+  );
+}
+
 function writeGenerated(worktree: string, generated: Generated): void {
   const dir = join(worktree, DEVCONTAINER_DIR);
   mkdirSync(dir, { recursive: true });
@@ -1118,6 +1133,7 @@ export async function up(
 
   requireTools(["docker"]);
   refuseTrackedFiles(worktree);
+  refuseOwnFiles(worktree, key.repo);
   // Before anything gets the name, so that weka rm always finds it.
   addClaim(gitDir, worktree, key.worktree);
   const title = recordedName(entry);

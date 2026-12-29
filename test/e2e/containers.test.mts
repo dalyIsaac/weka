@@ -1002,6 +1002,30 @@ describe("weka up and down", { concurrency: 4 }, () => {
     assert.match(refused.stderr, /used this folder name first/);
   });
 
+  it("keeps the primary clone's name and files safe", async () => {
+    const fx = fixture();
+    const inPrimary = { cwd: fx.primary };
+
+    const completed = await fx.ok(["__complete", "up", ""]);
+    assert.match(completed.stdout, /^main$/m);
+    const removable = await fx.ok(["__complete", "rm", ""]);
+    assert.doesNotMatch(removable.stdout, /^main$/m);
+
+    const none = await fx.weka(["shell"], inPrimary);
+    assert.match(none.stderr, /Create it with 'weka up' in the primary clone/);
+
+    const own = generatedPath(fx.primary);
+    writeText(own, '{ "name": "mine" }\n');
+    const refused = await fx.weka(["up"], inPrimary);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /weka won't overwrite it/);
+    assert.equal(readText(own), '{ "name": "mine" }\n');
+
+    await fx.weka(["new", basename(fx.primary)], inPrimary);
+    const worktrees = `${fx.primary}.worktrees`;
+    assert.ok(!existsSync(join(worktrees, basename(fx.primary))));
+  });
+
   it("refuses targets and configs it can't use", async () => {
     const fx = fixture();
     const refused = async (

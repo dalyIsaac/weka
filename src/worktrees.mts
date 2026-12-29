@@ -253,6 +253,8 @@ export function createWorktree(
   const taken = [
     ...existing.map((entry) => entry.slug),
     ...folderNames(worktreesDir),
+    // The primary clone's dev container goes by its folder name.
+    basename(repo),
     // A worktree that was moved still has a container with its old name.
     ...readClaims(repo).flatMap((claim) => claim.names),
   ];

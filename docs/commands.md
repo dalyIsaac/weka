@@ -219,7 +219,7 @@ Removing a worktree also deletes its ignored files, such as `.env`.
 
 ## `weka up [<branch or name>]`
 
-`weka up` uses the [`devcontainer` section](weka-json.md#devcontainer) of the worktree's own `weka.json`.
+`weka up` uses the [`devcontainer` section](weka-json.md#devcontainer) of the `weka.json` in the worktree or primary clone.
 In the primary clone, `weka up` without a name starts the primary clone's own dev container.
 From elsewhere, name the primary clone by its folder name or branch, and a worktree with the same name wins.
 `weka down`, `weka shell`, `weka exec` and the other commands that use a dev container work the same way.
@@ -242,13 +242,14 @@ Weka replaces `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`, `${l
 
 ### Generated files
 
-`weka up` writes these files in the worktree, and overwrites any edits to them:
+`weka up` writes these files in the worktree or primary clone, and overwrites any edits to them:
 
 - `.devcontainer/devcontainer.json`
 - `.devcontainer/weka.compose.override.yml`, for a Compose config
 - the [schema copy](weka-json.md#json-schema)
 
 It refuses to run when either `.devcontainer` file is committed.
+In the primary clone, it also refuses to overwrite a `.devcontainer/devcontainer.json` that Weka didn't generate.
 Move the contents into the `devcontainer` section of `weka.json`, run `git rm --cached` on the file, and add it to `.gitignore`.
 
 ### Image and container

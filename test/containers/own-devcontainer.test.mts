@@ -18,7 +18,6 @@ import {
   DIST_CLI,
   REPO_ROOT,
   ensureBuilt,
-  git,
   makeTempDir,
   removeDir,
 } from "../e2e/helpers.mts";
@@ -32,6 +31,11 @@ const SKIP_REASON =
 /** Waits for the engine that the container's main process starts. */
 const WAIT_FOR_ENGINE =
   "for i in $(seq 60); do docker info >/dev/null 2>&1 && break; sleep 1; done; docker info";
+
+function git(cwd: string, ...args: string[]): void {
+  const result = exec("git", args, { cwd, env: isolatedGitEnv() });
+  assert.ok(result.ok, `git ${args.join(" ")}: ${result.stderr}`);
+}
 
 /** Copies this checkout's tracked files, as they are now, into `dest`. */
 function copyCheckout(dest: string): void {
@@ -93,10 +97,10 @@ describe(
       ({ clone } = template.cloneTemplate(dir));
       template.dispose();
       copyCheckout(clone);
-      git(clone, ["add", "-A"]);
-      git(clone, ["commit", "-q", "-m", "Copy of weka"]);
+      git(clone, "add", "-A");
+      git(clone, "commit", "-q", "-m", "Copy of weka");
       const worktree = join(`${clone}.worktrees`, slug);
-      git(clone, ["worktree", "add", "-q", "-b", slug, worktree]);
+      git(clone, "worktree", "add", "-q", "-b", slug, worktree);
 
       const up = weka(worktree, "up");
       assert.equal(up.status, 0, `${up.stderr}\n${logs()}`);

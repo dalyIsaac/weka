@@ -30,6 +30,12 @@ The wings also bend at the elbow on the upstroke.
 Closes #<number>.
 ```
 
+## Review threads
+
+Never resolve a review thread on GitHub, even once you've addressed it.
+Leave resolving to the reviewer.
+Do reply to each comment you deal with.
+
 ## Test plan
 
 As soon as a PR is open, post a test plan, unasked, as a comment with a Markdown checklist (`- [ ]`).

@@ -11,7 +11,10 @@ if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
     > /sys/fs/cgroup/cgroup.subtree_control
 fi
 
-# Left behind when the container was stopped.
-rm -f /var/run/docker.pid /run/containerd/containerd.pid
+# Left behind when the container was stopped. Another process can have the same
+# id by now, and then dockerd refuses to start. The second containerd file is
+# for the containerd that dockerd starts itself, as it does here.
+rm -f /var/run/docker.pid /run/containerd/containerd.pid \
+  /var/run/docker/containerd/containerd.pid
 
 exec dockerd

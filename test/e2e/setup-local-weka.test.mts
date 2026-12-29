@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   realpathSync,
@@ -161,6 +162,20 @@ for (const sh of SHELLS) {
       ]) {
         assert.ok(lines.includes(line), `${line} is missing from:\n${output}`);
       }
+    });
+
+    it("restores a lost executable bit", (t) => {
+      if (sh.extension === "ps1" || process.platform === "win32") {
+        t.skip("weka doesn't need the bit here");
+        return;
+      }
+      if (skipWithout(t, sh)) return;
+      chmodSync(join(checkout, "scripts", "local-bin", "weka"), 0o644);
+      const result = run(sh, [setupLine(sh), "weka restored"]);
+      assert.ok(
+        linesOf(result.stdout).includes('ARGS ["restored"]'),
+        `${result.stdout}\n${result.stderr}`,
+      );
     });
 
     it("runs npm ci only when node_modules is missing or out of date", (t) => {

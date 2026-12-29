@@ -7,6 +7,9 @@ function _weka_setup_local -a file
     set -l scripts (realpath (dirname $file)); or return 1
 
     node $scripts/install-dependencies.mts; or return 1
+    # A checkout can lose the executable bit, and fish then skips this file and
+    # runs an installed weka.
+    test -x $scripts/local-bin/weka; or chmod +x $scripts/local-bin/weka; or return 1
 
     if test "$PATH[1]" != $scripts/local-bin
         set -gx PATH $scripts/local-bin $PATH

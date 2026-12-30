@@ -24,10 +24,15 @@ So git and `gh` in the container ask your machine for the current token each tim
 It only finds a `gh` that is on root's `PATH`, so run `weka up` again after you install one.
 Other programs that read `GH_TOKEN` themselves keep the old token until you start them again.
 If you set `GH_TOKEN` in the container yourself, git and `gh` use yours.
-Git asks Weka for the token before it asks other credential helpers, such as VS Code's, which it only uses without a token.
+Git asks Weka for the token before it asks other credential helpers, such as VS Code's, which it only uses when Weka has no token to give.
 An empty `helper =` in a git config file in the container clears the helpers before it, Weka's included, so git can then ask another helper first.
 Only the container's user gets refreshed tokens, so `sudo -E gh` keeps the old one, unless that user is root.
 Don't run `gh auth setup-git` in the container, because git then keeps the old token.
+
+If Weka got the token from `gh auth login` on your machine, they also ask when they have no token at all, such as in a VS Code that didn't get one.
+That includes a shell where you unset `GH_TOKEN`.
+Without a token, a `gh auth login` in the container for `github.com` or a `ghe.com` domain wins: `gh` uses it, and Weka's git helper leaves git to the other helpers.
+They also don't ask if the container can't check for that login, because it has no `awk` or can't read `gh`'s `hosts.yml`.
 
 Weka's process on your machine hands out the token.
 A token that comes from `GH_TOKEN` or `GITHUB_TOKEN` on your machine isn't refreshed.
@@ -35,8 +40,10 @@ After your machine restarts, run `weka up` to start it again.
 
 Logging in works the next time you run a Weka command, without recreating the container.
 Run `weka up` after you log in, so that the container can also get refreshed tokens.
-Programs that already run don't get a token if they started without one.
-VS Code gets the token from its own environment, so use `weka code` to open it, and close its other windows first if the token has changed.
+VS Code gets the token from its own environment, so programs there that read `GH_TOKEN` themselves only get one if VS Code had it.
+Windows' VS Code doesn't get it from WSL.
+A token from `GH_TOKEN` or `GITHUB_TOKEN` on your machine, or from the `env` section, only reaches processes that start with it.
+So use `weka code` to open VS Code, and close its other windows first if that token has changed.
 
 ### Limit what the token can do
 

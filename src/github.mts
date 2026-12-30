@@ -22,8 +22,9 @@ const TOKEN_NAMES = [GITHUB_TOKEN, "GITHUB_TOKEN"];
 type Section = Readonly<Record<string, unknown>>;
 
 /**
- * git's settings for the login. The helper prints nothing without a token, so git
- * then tries the next one, such as VS Code's. Every process in the container gets
+ * git's settings for the login. The helper prints nothing when neither the
+ * process nor the token script has a token, so git then tries the next one, such
+ * as VS Code's. Every process in the container gets
  * it from its environment, which git reads last. So the set-up also puts it first
  * in the system config.
  */

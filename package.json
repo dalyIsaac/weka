@@ -51,6 +51,7 @@
     "test:containers": "node scripts/run-tests.mts --test-concurrency=1 \"test/containers/**/*.test.mts\"",
     "test:shells": "node scripts/run-tests.mts \"test/shells/**/*.test.mts\"",
     "test:e2e": "node scripts/run-tests.mts \"test/e2e/**/*.test.mts\"",
+    "test:vscode": "node scripts/run-tests.mts \"test/vscode/**/*.test.mts\"",
     "test:wsl": "node scripts/run-tests.mts \"test/wsl/**/*.test.mts\""
   },
   "dependencies": {

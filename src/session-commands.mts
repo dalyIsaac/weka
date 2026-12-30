@@ -39,7 +39,7 @@ import { defaultRunner } from "./prerequisites.mts";
 import { recordedName } from "./recorded-name.mts";
 import { keepNetworkLimited } from "./network.mts";
 import { startSigner } from "./signer.mts";
-import { RELEASE_TITLE, SHOW_TITLE, titleArguments } from "./title-bar.mts";
+import { SHOW_TITLE, titleArguments } from "./title-bar.mts";
 
 import type { Config } from "./config.mts";
 import type { Context, Parsed, RunResult } from "./commands.mts";
@@ -159,7 +159,7 @@ export function execWorktree(parsed: Parsed, context: Context): RunResult {
 }
 
 export function shellWorktree(parsed: Parsed, context: Context): RunResult {
-  const result = runInside("shell", parsed, context, ({ entry }) => {
+  return runInside("shell", parsed, context, ({ entry }) => {
     const title = recordedName(entry);
     const colour = context.color ? worktreeColour(title) : undefined;
     return [
@@ -170,9 +170,6 @@ export function shellWorktree(parsed: Parsed, context: Context): RunResult {
       ...titleArguments(title, colour),
     ];
   });
-  // The shell in the container may have left only the rows below the title scrolling.
-  if (process.stdout.isTTY) process.stdout.write(RELEASE_TITLE);
-  return result;
 }
 
 /**

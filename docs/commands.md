@@ -299,27 +299,35 @@ A worktree that has had no branch checked out since Weka first saw it uses its f
 You don't need `weka code`: a window that you open with `code .` gets the colour once you reopen it in the container.
 A local window stays uncoloured, because VS Code applies these settings only in the container.
 
-VS Code's terminals in the container, and [`weka shell`](#weka-shell-branch-or-name), keep the name on a coloured line in the terminal's top row.
-bash, zsh and fish draw it again at each prompt and on Ctrl+L, so it comes back after `clear` or a full-screen program such as `vi`.
-Only the rows below it scroll, so lines that scroll off the screen don't go into the terminal's scrollback.
-What was on the screen before the shell started stays there.
-After you resize the window, press Enter if the line is gone.
-A shell takes the line off the screen as it exits. In bash, a dotfile that sets its own `EXIT` trap leaves it there.
-`less`, which `git log` and `man` use, lets the whole screen scroll, and the line is back at the next prompt.
-For that, `weka up` sets `LESS_TERMCAP_ks` where it isn't set.
-If your dotfiles replace bash's `PROMPT_COMMAND` instead of adding to it, bash stops drawing the line.
-In bash, Ctrl+L redraws only the last line of a prompt that has several.
+In VS Code's terminals in the container, and in [`weka shell`](#weka-shell-branch-or-name), bash, zsh and fish show the name in its colour before each prompt, so you can see it beside each command as you scroll back.
+`weka shell` also prints it once as it starts.
+
+To show the name your own way, for example in a Starship or Powerlevel10k theme, use these variables, which interactive shells in the container have:
+
+| Variable          | Value                                          |
+| ----------------- | ---------------------------------------------- |
+| `WEKA_NAME`       | The worktree's name                            |
+| `WEKA_COLOR`      | Its colour, as `#rrggbb`                       |
+| `WEKA_TEXT_COLOR` | `#ffffff` or `#000000`, for text on the colour |
+
+Set `WEKA_PROMPT=0` in your dotfiles to keep Weka out of your prompt.
+With `NO_COLOR`, the name is in brackets, without colour.
+In bash, a theme that builds the prompt anew each time shows the name from the second prompt.
+Powerlevel10k's transient prompt removes the name from earlier commands.
+With a Powerlevel10k prompt of two lines, the name goes just before the cursor.
+In a prompt of your own, put the variables in single quotes, as in `PS1='$WEKA_NAME> '`, so that a branch name can't run commands.
+If your dotfiles replace bash's `PROMPT_COMMAND` instead of adding to it, bash shows no name.
 
 For that, `weka up` runs as root in the container and edits the system-wide startup files of the shells that are installed: bash, zsh and fish.
 These are, for example, `/etc/bash.bashrc`, `/etc/zsh/zshrc` and `/etc/fish/conf.d/weka.fish`.
 In bash's and zsh's files, it changes only what is between `# BEGIN WEKA MANAGED BLOCK` and `# END WEKA MANAGED BLOCK`.
 It doesn't touch the home folder, so your dotfiles can replace `~/.bashrc` and `~/.zshrc`.
-On Fedora and RHEL, bash shows the line only if `~/.bashrc` reads `/etc/bashrc`, as the default one does.
+On Fedora and RHEL, bash shows the name only if `~/.bashrc` reads `/etc/bashrc`, as the default one does.
 If `weka up` can't edit a file, it warns you and carries on.
-A container that you rebuild from VS Code has no such line until the next `weka up`.
+A container that you rebuild from VS Code has no name or variables until the next `weka up`.
 
 The colours are never a reason to recreate a container.
-A container from before Weka had colours, or from before the line stayed at the top, gets that in its terminals at the next `weka up`.
+A container from before Weka had colours, or from before the name was in the prompt, gets that in its terminals at the next `weka up`.
 Its VS Code window may stay uncoloured until the container is recreated, for example with `weka up --rebuild`.
 
 ### Git

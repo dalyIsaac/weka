@@ -467,19 +467,18 @@ describe(
       const startupFiles = (): string =>
         fx.inside(
           id,
-          "stat -c '%n %a %U %Y' /etc/weka/title* /etc/bash.bashrc /etc/zsh/zshrc",
+          "stat -c '%n %a %U %Y' /etc/weka/*o*r /etc/weka/name /etc/bash.bashrc /etc/zsh/zshrc",
         );
       const files = startupFiles();
       assert.equal(fx.inside(id, "stat -c '%a %U' /etc/weka"), "755 root");
-      assert.match(files, /^\/etc\/weka\/title 644 root/);
-      const title = `${fx.slug}\x1b[K\x1b[0m`;
+      assert.match(files, /^\/etc\/weka\/name 644 root/m);
       const checkTitle = (): void => {
         for (const shell of ["bash", "zsh"]) {
           const shown = fx.inside(
             id,
-            `TERM_PROGRAM=vscode TERM=xterm script -qec 'stty rows 24 cols 80; ${shell} -ic "echo rc=\\$MINE"' /dev/null`,
+            `printf 'echo rc=$MINE\\nexit\\n' | TERM_PROGRAM=vscode TERM=xterm script -qec 'stty rows 24 cols 200; ${shell} -i' /dev/null`,
           );
-          assert.equal(shown.split(title).length, 2, shell);
+          assert.ok(shown.includes(` ${fx.slug} `), shown);
           assert.ok(shown.includes(`rc=${mine}`), shown);
         }
       };

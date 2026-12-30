@@ -138,7 +138,7 @@ Security updates don't wait, and get their own pull requests.
 It opens a pull request for each one, once a week, and also waits until a release is 7 days old.
 It keeps the base image on the same versions of Node.js and Debian, so change those by hand.
 To download another tool in `ci.yml`, put its full version in a GitHub release URL, and its hash in double quotes within the next four lines, or Renovate doesn't find it.
-The WSL job also downloads Node.js, VS Code and the Dev Containers extension, which Renovate doesn't find, so update those by hand.
+The WSL job also downloads Node.js, VS Code and the Dev Containers extension, and the VS Code terminal job VS Code, which Renovate doesn't find, so update those by hand.
 Renovate's Dependency Dashboard issue lists what it finds, and any lookups that failed.
 
 CI runs on Dependabot's pull requests with a read-only token and no secrets, so they can't publish.
@@ -302,6 +302,18 @@ In PowerShell, set `$env:WEKA_REAL_CONTAINERS = "1"` first.
 The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu`, `node:22-bookworm` and `registry:2` when they are missing.
 The `--rebuild` test runs a registry on a loopback address, so that it can publish a newer base image.
 They remove the containers, networks, volumes and images that they create, but keep those three images and the build cache.
+
+### VS Code terminal tests
+
+`test/vscode/` types commands into real VS Code terminals, and checks what VS Code's shell integration saw, and that the worktree's name is before the prompts.
+It needs Linux with bash, zsh and fish, and VS Code.
+To run it, set `WEKA_VSCODE` to VS Code's `code` binary, not the script in `bin/`:
+
+```sh
+WEKA_VSCODE=/path/to/VSCode-linux-x64/code xvfb-run -a npm run test:vscode
+```
+
+Without `xvfb-run`, it opens a VS Code window and replaces what is on your clipboard.
 
 ### WSL tests
 

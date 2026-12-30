@@ -57,6 +57,30 @@ jobs:
           test -f weka.json
           test -f .weka/schema.json
 
+  vscode:
+    name: VS Code terminal tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Install zsh, fish and a virtual display
+        run: sudo apt-get update && sudo apt-get install --yes zsh fish xvfb
+      - name: Download VS Code
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/vscode.tar.gz" \
+            https://update.code.visualstudio.com/1.151.1/linux-x64/stable
+          echo "c1deb877948ed2fc6245ed022871e965c75111387ca7a379006008d5386e8255  $RUNNER_TEMP/vscode.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP"
+      - run: npm ci
+      - name: Run the VS Code terminal tests
+        run: xvfb-run -a npm run test:vscode
+        env:
+          WEKA_VSCODE: ${{ runner.temp }}/VSCode-linux-x64/code
+
   containers:
     name: dev container tests (ubuntu-latest)
     runs-on: ubuntu-latest

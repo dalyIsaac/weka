@@ -3,7 +3,7 @@
  * and writes to WEKA_RESULTS what VS Code's shell integration says ran, and
  * the text of the terminal with its scrollback.
  */
-/* oxlint-disable no-await-in-loop -- keys have to be typed one at a time */
+/* oxlint-disable no-await-in-loop -- one thing happens at a time */
 const { writeFileSync } = require("node:fs");
 const { setTimeout: sleep } = require("node:timers/promises");
 const vscode = require("vscode");
@@ -43,6 +43,8 @@ async function typeInto({ shell, variant }, lines) {
     await sleep(500);
   }
   await vscode.commands.executeCommand("workbench.action.terminal.selectAll");
+  // So that a copy that fails doesn't leave the last terminal's text.
+  await vscode.env.clipboard.writeText("");
   await vscode.commands.executeCommand(
     "workbench.action.terminal.copySelection",
   );
@@ -58,7 +60,7 @@ exports.run = async () => {
   const lines = JSON.parse(process.env.WEKA_LINES);
   const results = [];
   for (const wanted of JSON.parse(process.env.WEKA_TERMINALS)) {
-    // One at a time, as keys go to the terminal that has the focus.
+    // One at a time, as they share the clipboard.
     results.push(await typeInto(wanted, lines));
   }
   writeFileSync(process.env.WEKA_RESULTS, JSON.stringify(results));

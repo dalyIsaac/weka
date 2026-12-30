@@ -313,7 +313,7 @@ To run it, set `WEKA_VSCODE` to VS Code's `code` binary, not the script in `bin/
 WEKA_VSCODE=/path/to/VSCode-linux-x64/code xvfb-run -a npm run test:vscode
 ```
 
-Without `xvfb-run`, it opens a VS Code window.
+Without `xvfb-run`, it opens a VS Code window and replaces what is on your clipboard.
 
 ### WSL tests
 

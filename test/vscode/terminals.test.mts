@@ -43,8 +43,8 @@ if [[ $VARIANT == theme ]]; then precmd_functions+=(theme); fi
 };
 
 /**
- * Each terminal, with what VS Code should say ran there, and the fewest times
- * that its name should show: before each command, and before the last prompt.
+ * Each terminal, with how many of the first commands VS Code misses there, and
+ * how often the name shows: before each command, and before the last prompt.
  */
 const TERMINALS = [
   { shell: "/usr/bin/bash", variant: "", lost: 0, names: 5 },
@@ -110,8 +110,14 @@ describe(
           }),
         );
         const results = join(dir, "results.json");
-        // With it, VS Code's own Node.js takes itself for part of this run.
-        const { NODE_TEST_CONTEXT: _, ...inherited } = process.env;
+        // Without the developer's settings for the label. With
+        // NODE_TEST_CONTEXT, VS Code's Node.js takes itself for part of this run.
+        const inherited = Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([name]) =>
+              !/^(WEKA_|NODE_TEST_CONTEXT$|NO_COLOR$|ZDOTDIR$)/.test(name),
+          ),
+        );
         const code = spawnSync(
           CODE!,
           [
@@ -149,7 +155,10 @@ describe(
           assert.deepEqual(ran, LINES.slice(terminal.lost), which);
           assert.deepEqual(exits, EXITS.slice(terminal.lost), which);
           const names = text.split(` ${NAME} `).length - 1;
-          assert.ok(names >= terminal.names, `${names} names in ${which}`);
+          assert.equal(names, terminal.names, which);
+          // Where there is a theme, the name is before the prompt it builds.
+          const themed = text.split(` ${NAME}  themed> `).length - 1;
+          assert.equal(themed, terminal.variant ? terminal.names : 0, which);
           // What scrolled off the screen is still there.
           assert.match(text, /^1\r?\n2\r?$/m, which);
         }

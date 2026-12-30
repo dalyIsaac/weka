@@ -347,7 +347,7 @@ export async function codeWorktree(
     }
     keepNetworkLimited(container.id, entry.path, session.limits, warnNow);
     const uri = devContainerUri(
-      editorHostPath(entry.path),
+      entry.path,
       workspaceFolder(entry.path),
     );
     const result = exec("code", ["--folder-uri", uri], {

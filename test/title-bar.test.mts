@@ -1,4 +1,4 @@
-/** The scripts that show a worktree's title in a container, run in this machine's shells. */
+/** The scripts that show a worktree's name in a container, run in this machine's shells. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -105,7 +105,7 @@ function shownBy(
 ): string {
   const home = join(root, "home");
   const options = { cwd: root, env: env(home, { SHELL: "/bin/sh", ...more }) };
-  // Without a size of its own, the terminal has no rows to keep a title in.
+  // As wide as the screen that the tests read.
   return inTerminal(`stty rows ${ROWS} cols ${COLS}; ${command}`, options)
     .stdout;
 }
@@ -123,12 +123,7 @@ function typedInto(
   const options = {
     cwd: root,
     env: env(join(root, "home"), { SHELL: "/bin/sh", ...more }),
-    // Ctrl+L goes without an Enter, which would bring a prompt that draws again.
-    input: [...lines, "exit"]
-      .map((line) =>
-        line.startsWith("\u001B\f") || line === "\f" ? line : `${line}\r`,
-      )
-      .join(""),
+    input: [...lines, "exit"].map((line) => `${line}\r`).join(""),
   };
   return inTerminal(`stty rows ${ROWS} cols ${COLS}; ${command}`, options)
     .stdout;
@@ -157,7 +152,7 @@ describe("titleArguments", () => {
 });
 
 // The scripts are for Linux containers, so other systems' sed doesn't matter.
-describe("the title in terminals", { skip: NO_TERMINAL }, () => {
+describe("the name in terminals", { skip: NO_TERMINAL }, () => {
   it("setting up keeps what is in the startup file, and a second time changes nothing", () =>
     withTempDir((dir) => {
       let n = 0;
@@ -372,20 +367,88 @@ describe("the title in terminals", { skip: NO_TERMINAL }, () => {
             assert.ok(screen.includes(LABEL), screen);
           }));
 
+        it("keeps the status of each command in a pipeline", () =>
+          withTempDirAsync(async (dir) => {
+            const all =
+              shell === "bash" ? '"${PIPESTATUS[*]}"' : '"$pipestatus"';
+            const root = makeRoot(dir);
+            if (shell === "bash") {
+              // A hook of the dotfiles, which reads them after weka's.
+              appendFileSync(
+                join(root, "home/.bashrc"),
+                `hook() { echo "hook \${PIPESTATUS[*]}"; }\nPROMPT_COMMAND="$PROMPT_COMMAND; hook"\n`,
+              );
+            }
+            const { screen } = await prompted(root, [
+              "false | true",
+              `echo all ${all}`,
+              "false | true",
+            ]);
+            assert.ok(screen.includes("all 1 0"), screen);
+            if (shell === "bash") {
+              assert.ok(screen.includes("hook 1 0"), screen);
+              assert.doesNotMatch(screen, /syntax error/);
+            }
+          }));
+
+        if (shell === "zsh") {
+          it("keeps the other hooks with ksh_arrays", () =>
+            withTempDirAsync(async (dir) => {
+              const root = makeRoot(dir);
+              appendFileSync(
+                join(root, "home/.zshrc"),
+                "setopt ksh_arrays\none() { echo one; }\ntwo() { echo two; }\nprecmd_functions+=(one two)\n",
+              );
+              const { screen } = await prompted(root, ["true", "true"]);
+              assert.ok(screen.includes(` ${LABEL} `), screen);
+              assert.equal(screen.match(/one *\ntwo/g)?.length, 3, screen);
+            }));
+        }
+
+        if (shell === "bash") {
+          it("stays inside VS Code's wrapper of PROMPT_COMMAND", () =>
+            withTempDirAsync(async (dir) => {
+              const root = makeRoot(dir);
+              // As VS Code's shell integration does, after the dotfiles.
+              appendFileSync(
+                join(root, "home/.bashrc"),
+                [
+                  "__vsc_original_prompt_command=$PROMPT_COMMAND",
+                  "__vsc_custom_PS1=$PS1",
+                  '__vsc_prompt_cmd_original() { eval "$__vsc_original_prompt_command"; }',
+                  "PROMPT_COMMAND=__vsc_prompt_cmd_original",
+                  "",
+                ].join("\n"),
+              );
+              const { screen } = await prompted(root, [
+                'echo "now $PROMPT_COMMAND"',
+                '[ "$PS1" = "$__vsc_custom_PS1" ] && echo told',
+              ]);
+              assert.ok(
+                screen.includes("now __vsc_prompt_cmd_original"),
+                screen,
+              );
+              assert.ok(screen.includes("\ntold"), screen);
+            }));
+        }
+
         if (shell !== "fish") {
           it("has it again after a theme builds the prompt anew", () =>
             withTempDirAsync(async (dir) => {
               const root = makeRoot(dir);
+              // In zsh it moves itself to the end, as Powerlevel10k's hook does.
               const hook =
                 shell === "zsh"
-                  ? "precmd_functions+=(theme)"
+                  ? "precmd_functions+=(theme)\nlast() { precmd_functions=(${precmd_functions:#theme} theme); }\nprecmd_functions+=(last)"
                   : String.raw`PROMPT_COMMAND="$PROMPT_COMMAND"$'\n'theme`;
               appendFileSync(
                 join(root, "home", `.${shell}rc`),
                 `theme() { PS1='themed> '; }\n${hook}\n`,
               );
               const { screen } = await prompted(root, ["true", "true"]);
-              assert.ok(screen.includes(` ${LABEL}  themed> true`), screen);
+              const labelled = count(screen, ` ${LABEL}  themed> `);
+              // bash has no hook that runs after the dotfiles' at the first prompt.
+              assert.ok(labelled >= (shell === "zsh" ? 3 : 2), screen);
             }));
         }
 

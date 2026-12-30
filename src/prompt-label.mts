@@ -38,19 +38,43 @@ export const POSIX_LABEL = String.raw`if [ -n "${"$"}{WEKA_NAME:-}" ]; then
               "0x${"$"}{weka_colour:1:2}" "0x${"$"}{weka_colour:3:2}" "0x${"$"}{weka_colour:5:2}" \
               "0x${"$"}{WEKA_TEXT_COLOR:1:2}" "0x${"$"}{WEKA_TEXT_COLOR:3:2}" "0x${"$"}{WEKA_TEXT_COLOR:5:2}"
           fi
+          # For the first prompt, weka_label runs before the dotfiles' hooks, and then it moves behind
+          # them, so that it sees the prompt they build and leaves them PIPESTATUS. VS Code's shell
+          # integration and bash-preexec take anything outside their wrappers for a typed command.
+          weka_move_label() {
+            local all
+            all=${"$"}{PROMPT_COMMAND-}
+            case $all in
+              *__vsc_prompt_cmd*) all=${"$"}{__vsc_original_prompt_command-} ;;
+            esac
+            # Only at the start: a dotfile can join its own hook to weka's with a ";".
+            case $all in
+              weka_label) all= ;;
+              weka_label$'\n'* | 'weka_label;'*) all=${"$"}{all#weka_label?} ;;
+            esac
+            case $all in
+              *__bp_interactive_mode*) all=${"$"}{all/__bp_interactive_mode/weka_label$'\n'__bp_interactive_mode} ;;
+              *) all=${"$"}{all:+$all$'\n'}weka_label ;;
+            esac
+            case ${"$"}{PROMPT_COMMAND-} in
+              *__vsc_prompt_cmd*) __vsc_original_prompt_command=$all ;;
+              *) PROMPT_COMMAND=$all ;;
+            esac
+          }
           weka_label() {
             local weka_status=$?
-            if [ -z "${"$"}{weka_label_last:-}" ]; then
-              weka_label_last=1
-              case $(declare -p PROMPT_COMMAND 2>/dev/null) in
-                'declare -a'*) PROMPT_COMMAND+=(weka_label) ;;
-                *) PROMPT_COMMAND="${"$"}{PROMPT_COMMAND-}"$'\n'weka_label ;;
-              esac
+            if [ -z "${"$"}{weka_label_moved:-}" ]; then
+              weka_label_moved=1
+              weka_move_label
             fi
-            if [ "${"$"}{WEKA_PROMPT:-}" != 0 ]; then
+            if [ "${"$"}{WEKA_PROMPT:-}" != 0 ] && shopt -q promptvars; then
               case ${"$"}{PS1-} in
                 *'${"$"}{WEKA_NAME}'*) ;;
-                *) PS1="$weka_prefix${"$"}{PS1-}" ;;
+                *)
+                  # VS Code wraps a prompt that it hasn't wrapped itself, so it is told of the label.
+                  if [ "${"$"}{PS1-}" = "${"$"}{__vsc_custom_PS1-}" ]; then __vsc_custom_PS1="$weka_prefix${"$"}{PS1-}"; fi
+                  PS1="$weka_prefix${"$"}{PS1-}"
+                  ;;
               esac
             fi
             case $- in *e*) return 0 ;; esac
@@ -61,15 +85,31 @@ $PROMPT_COMMAND}"
         elif [ -n "${"$"}{ZSH_VERSION:-}" ]; then
           weka_prefix='[%9v] '
           if [ -n "$weka_colour" ]; then weka_prefix="%K{$weka_colour}%F{$WEKA_TEXT_COLOR} %9v %f%k "; fi
-          weka_label() {
+          weka_add_label() {
+            [[ -o prompt_percent && ${"$"}{WEKA_PROMPT:-} != 0 ]] || return 1
+            # Without the user's options, such as ksh_arrays, which changes what an index means.
+            emulate -L zsh
+            psvar[9]=$WEKA_NAME
+            [[ ${"$"}{PS1-} != *'%9v'* ]] || return 1
+            PS1="$weka_prefix${"$"}{PS1-}"
+          }
+          # A hook that runs after weka_label, as Powerlevel10k's does, can build the prompt anew.
+          # This one runs as zsh starts to read the line, after all of them.
+          weka_line_init() { if weka_add_label; then zle reset-prompt; fi; }
+          weka_move_label() {
+            emulate -L zsh
             precmd_functions=(${"$"}{precmd_functions:#weka_label} weka_label)
-            if [ "${"$"}{WEKA_PROMPT:-}" != 0 ]; then
-              psvar[9]=$WEKA_NAME
-              case ${"$"}{PS1-} in
-                *'%9v'*) ;;
-                *) PS1="$weka_prefix${"$"}{PS1-}" ;;
-              esac
+          }
+          weka_label() {
+            local weka_status=$?
+            weka_move_label
+            if [[ -z ${"$"}{weka_hooked:-} && -o zle ]]; then
+              weka_hooked=1
+              # zsh loads its line editor only as it reads the first line, and the hook needs it.
+              zmodload zsh/zle && autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init weka_line_init
             fi
+            weka_add_label
+            return $weka_status
           }
           precmd_functions+=(weka_label)
         fi
@@ -92,11 +132,9 @@ export const FISH_LABEL = `    if test -n "$WEKA_NAME"
                 return
             end
             functions -c fish_prompt weka_inner_prompt
-            function weka_return
-                return $argv[1]
-            end
             function fish_prompt
-                set -l weka_status $status
+                # First, so that it sees the last command's $status and $pipestatus.
+                set -l weka_prompt (weka_inner_prompt | string collect -N)
                 if test "$WEKA_SHELL" = plain; or test -n "$NO_COLOR"
                     echo -n -s '[' $WEKA_NAME '] '
                 else
@@ -106,8 +144,7 @@ export const FISH_LABEL = `    if test -n "$WEKA_NAME"
                     set_color normal
                     echo -n ' '
                 end
-                weka_return $weka_status
-                weka_inner_prompt
+                echo -n -s -- $weka_prompt
             end
         end
     end`;

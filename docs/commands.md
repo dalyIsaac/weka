@@ -301,7 +301,8 @@ To show the name your own way, for example in a Starship or Powerlevel10k theme,
 
 Set `WEKA_PROMPT=0` in your dotfiles to keep Weka out of your prompt.
 With `NO_COLOR`, the name is in brackets, without colour.
-In bash and zsh, a theme that builds the prompt anew each time shows the name from the second prompt.
+In bash, a theme that builds the prompt anew each time shows the name from the second prompt.
+In a prompt of your own, put the variables in single quotes, as in `PS1='$WEKA_NAME> '`, so that a branch name can't run commands.
 If your dotfiles replace bash's `PROMPT_COMMAND` instead of adding to it, bash shows no name.
 
 For that, `weka up` runs as root in the container and edits the system-wide startup files of the shells that are installed: bash, zsh and fish.

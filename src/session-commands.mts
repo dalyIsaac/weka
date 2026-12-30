@@ -33,6 +33,7 @@ import {
   resolveHarnesses,
   type Harness,
 } from "./harnesses.mts";
+import { addKnownHosts } from "./known-hosts.mts";
 import { defaultRunner } from "./prerequisites.mts";
 import { recordedName } from "./recorded-name.mts";
 import { keepNetworkLimited } from "./network.mts";
@@ -328,6 +329,9 @@ export async function codeWorktree(
   context: Context,
 ): Promise<RunResult> {
   let warnings = "";
+  const warn = (text: string): void => {
+    warnings += `warning: ${text}\n`;
+  };
   try {
     requireCode();
     const target = openTarget(context, parsed);
@@ -336,14 +340,16 @@ export async function codeWorktree(
       target,
       parsed,
       context,
-      (text) => {
-        warnings += `warning: ${text}\n`;
-      },
+      warn,
     );
     const { config } = loadTarget(entry, context);
     const session = sessionFor(config, entry.path);
     if (started === undefined) {
       startSigner(container.id, entry.path, "keep", session.githubLogin);
+      // For a container that was already running. up does it for the others.
+      const project = composeProjectName(key.repo, key.worktree);
+      const env = { ...process.env, ...projectEnv(project) };
+      addKnownHosts(entry.path, container.id, env, warn);
     }
     keepNetworkLimited(container.id, entry.path, session.limits, warnNow);
     const uri = devContainerUri(

@@ -411,6 +411,8 @@ To have VS Code stop it instead, set [`shutdownAction`](https://containers.dev/i
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
 In WSL with VS Code on Windows, weka gives VS Code the Windows form of the worktree's path, such as `\\wsl.localhost\Ubuntu\home\me\repo.worktrees\my-branch`.
+If your Windows `.ssh\known_hosts` is empty, `weka up` and `weka code` also create an empty one in the container.
+Otherwise the Dev Containers extension ends its own connection while it copies yours, and the first window fails to open.
 
 ## `weka claude [<branch or name>] [-- <args>]`
 
@@ -517,6 +519,10 @@ Weka sets a user namespace only when all of these are true:
 - Podman runs without root. On Windows, that means a rootless Podman machine, which is the default.
 - `remoteUser` or `containerUser` in the `devcontainer` section of `weka.json` names a user other than root.
 - You haven't set one yourself, with `userns_mode` in your Compose file, or with `--userns`, `--uidmap` or `--gidmap` in the section's `runArgs`.
+
+With `keep-id`, Podman 6.2 and later run a Compose service that sets no `user` as your user, not as the image's user.
+If the service's command needs root, set `user: root` on it.
+`remoteUser` still says who your shells and commands run as.
 
 On Windows, if the container's user has another ID, set it with [`podman`](weka-json.md#podman) in `weka.json`.
 

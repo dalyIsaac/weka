@@ -2,6 +2,9 @@ services:
   dev:
     build: .
     command: start-docker
+    # With rootless Podman 6.2 or later, weka's keep-id user namespace would
+    # otherwise run start-docker as your own user. The engine needs root.
+    user: root
     init: true
     # Needed to run a Docker engine inside.
     privileged: true

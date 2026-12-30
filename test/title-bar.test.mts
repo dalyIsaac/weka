@@ -414,13 +414,20 @@ describe("the name in terminals", { skip: NO_TERMINAL }, () => {
 
           it("goes before the cursor with Powerlevel10k's two lines", () =>
             withTempDirAsync(async (dir) => {
-              const root = makeRoot(dir);
-              appendFileSync(
-                join(root, "home/.zshrc"),
-                "POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(dir newline)\nPROMPT='two> '\n",
-              );
-              const { screen } = await prompted(root, ["true"]);
-              assert.ok(screen.includes(`two>  ${LABEL} `), screen);
+              for (const [i, setting] of [
+                "POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(dir newline)",
+                "POWERLEVEL9K_PROMPT_ON_NEWLINE=true",
+              ].entries()) {
+                const root = makeRoot(join(dir, String(i)));
+                appendFileSync(
+                  join(root, "home/.zshrc"),
+                  `${setting}\nPROMPT='two> '\n`,
+                );
+                // One at a time, as both would use the same file for `pwned`.
+                // oxlint-disable-next-line no-await-in-loop
+                const { screen } = await prompted(root, ["true"]);
+                assert.ok(screen.includes(`two>  ${LABEL} `), screen);
+              }
             }));
 
           it("keeps the other hooks with ksh_arrays", () =>
@@ -437,6 +444,19 @@ describe("the name in terminals", { skip: NO_TERMINAL }, () => {
         }
 
         if (shell === "bash") {
+          it("stays open and quiet with set -eu", () =>
+            withTempDirAsync(async (dir) => {
+              const root = makeRoot(dir);
+              appendFileSync(join(root, "home/.bashrc"), "set -eu\n");
+              const { screen } = await prompted(root, [
+                "true",
+                "echo still $((1 + 1))",
+              ]);
+              assert.ok(screen.includes("still 2"), screen);
+              assert.ok(screen.includes(` ${LABEL} `), screen);
+              assert.doesNotMatch(screen, /unbound variable/);
+            }));
+
           it("has it after a theme in an array PROMPT_COMMAND", () =>
             withTempDirAsync(async (dir) => {
               const root = makeRoot(dir);
@@ -451,10 +471,13 @@ describe("the name in terminals", { skip: NO_TERMINAL }, () => {
           it("stays inside VS Code's wrapper of PROMPT_COMMAND", () =>
             withTempDirAsync(async (dir) => {
               const root = makeRoot(dir);
-              // As VS Code's shell integration does, after the dotfiles.
+              // As VS Code's shell integration does, after the dotfiles, which
+              // add to an array here.
               appendFileSync(
                 join(root, "home/.bashrc"),
                 [
+                  "theme() { PS1='themed> '; }",
+                  "PROMPT_COMMAND+=(theme)",
                   "__vsc_original_prompt_command=$PROMPT_COMMAND",
                   "__vsc_custom_PS1=$PS1",
                   '__vsc_prompt_cmd_original() { eval "$__vsc_original_prompt_command"; }',
@@ -464,13 +487,14 @@ describe("the name in terminals", { skip: NO_TERMINAL }, () => {
               );
               const { screen } = await prompted(root, [
                 'echo "now $PROMPT_COMMAND"',
-                '[ "$PS1" = "$__vsc_custom_PS1" ] && echo told',
+                'echo "entries ${#PROMPT_COMMAND[@]}"',
               ]);
               assert.ok(
                 screen.includes("now __vsc_prompt_cmd_original"),
                 screen,
               );
-              assert.ok(screen.includes("\ntold"), screen);
+              assert.ok(screen.includes("entries 1"), screen);
+              assert.ok(screen.includes(` ${LABEL}  themed> `), screen);
             }));
         }
 

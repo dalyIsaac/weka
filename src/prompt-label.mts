@@ -42,10 +42,23 @@ export const POSIX_LABEL = String.raw`if [ -n "${"$"}{WEKA_NAME:-}" ]; then
           # them, so that it sees the prompt they build and leaves them PIPESTATUS. VS Code's shell
           # integration and bash-preexec take anything outside their wrappers for a typed command.
           weka_move_label() {
-            local all
+            local all array= entry
+            case $(declare -p PROMPT_COMMAND 2>/dev/null) in 'declare -a'*) array=1 ;; esac
             all=${"$"}{PROMPT_COMMAND-}
             case $all in
-              *__vsc_prompt_cmd*) all=${"$"}{__vsc_original_prompt_command-} ;;
+              *__vsc_prompt_cmd*)
+                all=${"$"}{__vsc_original_prompt_command-}
+                # VS Code wraps only the first entry of an array, so the others join it.
+                if [ -n "$array" ]; then
+                  for entry in "${"$"}{!PROMPT_COMMAND[@]}"; do
+                    if [ "$entry" != 0 ]; then
+                      all=${"$"}{all:+$all$'\n'}${"$"}{PROMPT_COMMAND[entry]}
+                      unset "PROMPT_COMMAND[$entry]"
+                    fi
+                  done
+                  array=
+                fi
+                ;;
             esac
             # Only at the start: a dotfile can join its own hook to weka's with a ";".
             case $all in
@@ -56,7 +69,7 @@ export const POSIX_LABEL = String.raw`if [ -n "${"$"}{WEKA_NAME:-}" ]; then
               *__bp_interactive_mode*) all=${"$"}{all/__bp_interactive_mode/weka_label$'\n'__bp_interactive_mode} ;;
               *)
                 # An array's later entries run after its first, so it goes at the end of the array.
-                if [ "${"$"}{#PROMPT_COMMAND[@]}" -gt 1 ] && [[ ${"$"}{PROMPT_COMMAND-} != *__vsc_prompt_cmd* ]]; then
+                if [ -n "$array" ] && [ "${"$"}{#PROMPT_COMMAND[@]}" -gt 1 ]; then
                   PROMPT_COMMAND=$all
                   PROMPT_COMMAND+=(weka_label)
                   return
@@ -104,7 +117,7 @@ $PROMPT_COMMAND}" ;;
             psvar[9]=$WEKA_NAME
             [[ ${"$"}{PS1-} != *'%9v'* ]] || return 1
             # Powerlevel10k draws the first of two lines over whatever is before it.
-            if (( ${"$"}{POWERLEVEL9K_LEFT_PROMPT_ELEMENTS[(I)newline]} )); then
+            if (( ${"$"}{POWERLEVEL9K_LEFT_PROMPT_ELEMENTS[(I)newline]} )) || [[ ${"$"}{POWERLEVEL9K_PROMPT_ON_NEWLINE:-} == true ]]; then
               PS1="${"$"}{PS1-}$weka_prefix"
             else
               PS1="$weka_prefix${"$"}{PS1-}"

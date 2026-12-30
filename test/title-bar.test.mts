@@ -392,6 +392,37 @@ describe("the name in terminals", { skip: NO_TERMINAL }, () => {
           }));
 
         if (shell === "zsh") {
+          it("stays open and quiet with strict options", () =>
+            withTempDirAsync(async (dir) => {
+              for (const [i, option] of ["", "sh_glob"].entries()) {
+                const root = makeRoot(join(dir, String(i)));
+                appendFileSync(
+                  join(root, "home/.zshrc"),
+                  `setopt err_exit warn_create_global ${option}\n`,
+                );
+                // One at a time, as both would use the same file for `pwned`.
+                // oxlint-disable-next-line no-await-in-loop
+                const { screen } = await prompted(root, [
+                  "true",
+                  "echo still $((1 + 1))",
+                ]);
+                assert.ok(screen.includes("still 2"), screen);
+                assert.ok(screen.includes(` ${LABEL} `), screen);
+                assert.doesNotMatch(screen, /No such widget|created globally/);
+              }
+            }));
+
+          it("goes before the cursor with Powerlevel10k's two lines", () =>
+            withTempDirAsync(async (dir) => {
+              const root = makeRoot(dir);
+              appendFileSync(
+                join(root, "home/.zshrc"),
+                "POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(dir newline)\nPROMPT='two> '\n",
+              );
+              const { screen } = await prompted(root, ["true"]);
+              assert.ok(screen.includes(`two>  ${LABEL} `), screen);
+            }));
+
           it("keeps the other hooks with ksh_arrays", () =>
             withTempDirAsync(async (dir) => {
               const root = makeRoot(dir);
@@ -406,6 +437,17 @@ describe("the name in terminals", { skip: NO_TERMINAL }, () => {
         }
 
         if (shell === "bash") {
+          it("has it after a theme in an array PROMPT_COMMAND", () =>
+            withTempDirAsync(async (dir) => {
+              const root = makeRoot(dir);
+              appendFileSync(
+                join(root, "home/.bashrc"),
+                "theme() { PS1='themed> '; }\nPROMPT_COMMAND+=(theme)\n",
+              );
+              const { screen } = await prompted(root, ["true", "true"]);
+              assert.ok(screen.includes(` ${LABEL}  themed> `), screen);
+            }));
+
           it("stays inside VS Code's wrapper of PROMPT_COMMAND", () =>
             withTempDirAsync(async (dir) => {
               const root = makeRoot(dir);

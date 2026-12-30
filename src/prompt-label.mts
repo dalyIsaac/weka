@@ -54,7 +54,15 @@ export const POSIX_LABEL = String.raw`if [ -n "${"$"}{WEKA_NAME:-}" ]; then
             esac
             case $all in
               *__bp_interactive_mode*) all=${"$"}{all/__bp_interactive_mode/weka_label$'\n'__bp_interactive_mode} ;;
-              *) all=${"$"}{all:+$all$'\n'}weka_label ;;
+              *)
+                # An array's later entries run after its first, so it goes at the end of the array.
+                if [ "${"$"}{#PROMPT_COMMAND[@]}" -gt 1 ] && [[ ${"$"}{PROMPT_COMMAND-} != *__vsc_prompt_cmd* ]]; then
+                  PROMPT_COMMAND=$all
+                  PROMPT_COMMAND+=(weka_label)
+                  return
+                fi
+                all=${"$"}{all:+$all$'\n'}weka_label
+                ;;
             esac
             case ${"$"}{PROMPT_COMMAND-} in
               *__vsc_prompt_cmd*) __vsc_original_prompt_command=$all ;;
@@ -80,8 +88,12 @@ export const POSIX_LABEL = String.raw`if [ -n "${"$"}{WEKA_NAME:-}" ]; then
             case $- in *e*) return 0 ;; esac
             return $weka_status
           }
-          PROMPT_COMMAND="weka_label${"$"}{PROMPT_COMMAND:+
-$PROMPT_COMMAND}"
+          # Not again when the dotfiles read this file a second time.
+          case ${"$"}{PROMPT_COMMAND-} in
+            *weka_label*) ;;
+            *) PROMPT_COMMAND="weka_label${"$"}{PROMPT_COMMAND:+
+$PROMPT_COMMAND}" ;;
+          esac
         elif [ -n "${"$"}{ZSH_VERSION:-}" ]; then
           weka_prefix='[%9v] '
           if [ -n "$weka_colour" ]; then weka_prefix="%K{$weka_colour}%F{$WEKA_TEXT_COLOR} %9v %f%k "; fi
@@ -91,24 +103,34 @@ $PROMPT_COMMAND}"
             emulate -L zsh
             psvar[9]=$WEKA_NAME
             [[ ${"$"}{PS1-} != *'%9v'* ]] || return 1
-            PS1="$weka_prefix${"$"}{PS1-}"
+            # Powerlevel10k draws the first of two lines over whatever is before it.
+            if (( ${"$"}{POWERLEVEL9K_LEFT_PROMPT_ELEMENTS[(I)newline]} )); then
+              PS1="${"$"}{PS1-}$weka_prefix"
+            else
+              PS1="$weka_prefix${"$"}{PS1-}"
+            fi
           }
           # A hook that runs after weka_label, as Powerlevel10k's does, can build the prompt anew.
           # This one runs as zsh starts to read the line, after all of them.
           weka_line_init() { if weka_add_label; then zle reset-prompt; fi; }
+          # The user's options, such as err_exit, don't apply in here.
           weka_move_label() {
+            # zsh runs the hooks of a line-init under the user's options, and fails with sh_glob.
+            local weka_hook=1
+            [[ -o sh_glob ]] && weka_hook=
             emulate -L zsh
             precmd_functions=(${"$"}{precmd_functions:#weka_label} weka_label)
+            if [[ -n $weka_hook && -z ${"$"}{weka_hooked:-} && -o zle ]]; then
+              typeset -g weka_hooked=1
+              # zsh loads its line editor only as it reads the first line, and the hook needs it.
+              zmodload zsh/zle && autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init weka_line_init
+            fi
           }
           weka_label() {
             local weka_status=$?
             weka_move_label
-            if [[ -z ${"$"}{weka_hooked:-} && -o zle ]]; then
-              weka_hooked=1
-              # zsh loads its line editor only as it reads the first line, and the hook needs it.
-              zmodload zsh/zle && autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init weka_line_init
-            fi
-            weka_add_label
+            weka_add_label || :
+            [[ -o err_exit ]] && return 0
             return $weka_status
           }
           precmd_functions+=(weka_label)

@@ -22,8 +22,4 @@ git config --global --add safe.directory '*'
 git clone --quiet . ~/checkout
 cd ~/checkout
 npm ci
-# Temporary: without the fix for #171, to see the test fail.
-sed -i '/^    user: root$/d' .devcontainer/compose.yml
-test "$(grep -c "user: root" .devcontainer/compose.yml)" = 0
-# The test copies the files as they are now.
 WEKA_WSL_TESTS=1 npm run test:wsl

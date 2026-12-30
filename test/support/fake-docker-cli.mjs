@@ -873,7 +873,7 @@ function dockerExec(rest) {
       `${JSON.stringify({ args: rest, input: script })}\n`,
     );
   }
-  if (script.includes("weka_title"))
+  if (script.includes("add_to_bash"))
     return execInside(rest[3], { input: script });
   const runs = (text) => [script, ...rest].some((arg) => arg.includes(text));
   if (runs("$(id -u):")) console.log("1000:1000");

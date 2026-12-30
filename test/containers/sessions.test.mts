@@ -208,23 +208,17 @@ describe(
       );
       assert.match(colours.stdout, /xterm-256color truecolor/);
 
-      // In a terminal, the title stays in the top row.
+      // In a terminal, the name is shown once, and then before each prompt.
       const terminal = inTerminal(`"${process.execPath}" "${DIST_CLI}" shell`, {
         cwd: worktree,
         env: environment(),
         input: "exit\n",
       });
       assert.equal(terminal.status, 0, terminal.stdout);
-      // script gives its terminal this size when it has none to copy. The
-      // shell takes the title off the screen as it exits.
-      const erased = "\x1b7\x1b[r\x1b[H\x1b[2K\x1b8";
-      const atExit = await screenAfter(terminal.stdout, 24, 80);
-      assert.ok(!atExit.screen.includes(` ${slug}`), atExit.screen.join("\n"));
-      const [drawn = ""] = terminal.stdout.split(erased);
-      const { screen } = await screenAfter(drawn, 24, 80);
-      assert.equal(screen[0], ` ${slug}`, screen.join("\n"));
-      const bars = screen.filter((line) => line === ` ${slug}`);
-      assert.equal(bars.length, 1, screen.join("\n"));
+      const { screen } = await screenAfter(terminal.stdout, 24, 80);
+      assert.ok(screen.includes(` ${slug}`), screen.join("\n"));
+      const prompt = screen.filter((line) => line.startsWith(` ${slug}  `));
+      assert.ok(prompt.length > 0, screen.join("\n"));
 
       setShell("/bin/zsh");
       const zsh = weka(["shell"], 'echo "zsh $ZSH_VERSION"\n');

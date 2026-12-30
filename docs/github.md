@@ -94,8 +94,8 @@ For SSH, that is also `gpg.ssh.allowedSignersFile`.
 
 Weka replaces these config files each time `weka up` runs, so don't edit them.
 
-The `title` and `title-plain` files there aren't for git.
-They hold the worktree's name for the [top of the terminal](commands.md#colours-and-title).
+The `name`, `colour` and `text-colour` files there aren't for git.
+They are for the [name before your prompts](commands.md#colours-and-title).
 
 ## What is protected
 

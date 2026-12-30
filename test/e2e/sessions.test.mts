@@ -454,6 +454,7 @@ describe("weka code", () => {
         writeFileSync(
           wslpath,
           `#!/bin/sh
+if [ "$1" = -u ]; then printf '%s\\n' "$HOME_AT"; exit; fi
 case "$2" in
   */code) printf '%s\\n' "$CODE_AT" ;;
   *) printf '%s%s\\n' '\\\\wsl.localhost\\Test' "$2" ;;
@@ -461,9 +462,28 @@ esac
 `,
           { mode: 0o755 },
         );
-        fx.ok(["code"], {
-          fake: { WSL_DISTRO_NAME: "Test", CODE_AT: codeAt },
-        });
+        // The Windows user's folder, with an empty known_hosts.
+        const home = join(fx.fake.dataDir, "home");
+        writeText(join(home, ".ssh", "known_hosts"), "");
+        writeFileSync(
+          join(fx.fake.binDir, "cmd.exe"),
+          `#!/bin/sh\nprintf '%s\\n' 'C:\\Users\\me'\n`,
+          { mode: 0o755 },
+        );
+        const fake = {
+          WSL_DISTRO_NAME: "Test",
+          CODE_AT: codeAt,
+          HOME_AT: home,
+        };
+        const added = (): number =>
+          fx
+            .calls("devcontainer")
+            .filter((args) => args.at(-1)?.includes("known_hosts")).length;
+        fx.ok(["up"], { fake });
+        assert.equal(added(), windows ? 1 : 0);
+        // Once more, for a container that was already running.
+        fx.ok(["code"], { fake });
+        assert.equal(added(), windows ? 2 : 0);
         const uri = fx.calls("code")[0]?.[1] ?? "";
         const hex = /\+([0-9a-f]+)\//.exec(uri)?.[1] ?? "";
         const host = Buffer.from(hex, "hex").toString("utf8");

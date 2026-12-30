@@ -5,7 +5,7 @@ import { exec, type Exec } from "./exec.mts";
  * WSL too. The `code` in a WSL terminal of Windows' VS Code is a Linux file,
  * in a remote-cli folder, but opens its windows on Windows.
  */
-function isLinuxCode(run: Exec): boolean {
+export function isLinuxCode(run: Exec): boolean {
   const code = run("sh", ["-c", 'readlink -f "$(command -v code)"']);
   if (!code.ok || code.stdout.includes("/remote-cli/")) return false;
   // Windows reaches the files of a distro at \\\\wsl.localhost, and its own at C:.

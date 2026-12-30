@@ -396,8 +396,22 @@ export async function upCommand(
   }
   const started = await upWorktree(parsed, context);
   if (started.exitCode !== 0) return started;
+  // A no to recreating it leaves it as it was, which may be stopped. weka code
+  // would start it, and ask the same question again.
+  const target = findTarget(context, parsed);
+  if (ownContainer(target)?.running !== true) {
+    return {
+      exitCode: 1,
+      stdout: started.stdout,
+      stderr: `${started.stderr}weka up: didn't open VS Code, because the dev container for ${target.entry.label} isn't running.\n`,
+    };
+  }
   const opened = await codeWorktree({ ...parsed, flags: [] }, context);
-  const command = ["weka code", ...parsed.positionals].join(" ");
+  // Quoted when it has a space, so that it stays one argument.
+  const names = parsed.positionals.map((name) =>
+    /\s/.test(name) ? `"${name}"` : name,
+  );
+  const command = ["weka code", ...names].join(" ");
   const retry =
     opened.exitCode === 0
       ? ""

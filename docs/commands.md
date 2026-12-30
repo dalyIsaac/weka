@@ -231,7 +231,7 @@ Weka identifies containers and ports by the worktree's folder name.
 Case and characters that Docker doesn't allow are ignored, so `my feature` and `my-feature` count as the same name.
 To fix this, rename one of the folders with `git worktree move`.
 
-`--code` opens it in VS Code once its dev container has started, as [`weka code`](#weka-code-branch-or-name) does:
+`weka up --code` also opens the worktree or primary clone in VS Code once its dev container has started, as [`weka code`](#weka-code-branch-or-name) does:
 
 ```sh
 weka up --code
@@ -239,6 +239,7 @@ weka up --code
 
 Without VS Code's `code` command on `PATH`, `weka up --code` fails before it starts anything.
 If VS Code fails to open, the dev container is kept, so run `weka code` to try again.
+If you answer no to [recreating the container](#image-and-container), VS Code opens the container that was kept, or doesn't open when that one is stopped.
 
 ### initializeCommand
 

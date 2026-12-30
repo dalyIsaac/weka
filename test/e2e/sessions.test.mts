@@ -608,6 +608,61 @@ esac
     assert.deepEqual(fx.calls("code"), []);
   });
 
+  it("passes --rebuild and --yes on to up with weka up --code", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const result = fx.ok(["up", "--rebuild", "--yes", "--code"]);
+    assert.match(result.stdout, /because --rebuild was given\./);
+    assert.match(result.stdout, /\nOpened feat\/one in VS Code\.\n$/);
+  });
+
+  it("opens the kept container after a no to recreating it", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const result = fx.ok(["up", "--rebuild", "--code"]);
+    assert.match(result.stderr, /wasn't rebuilt, and was left running/);
+    assert.match(result.stdout, /^Opened feat\/one in VS Code\.\n$/);
+  });
+
+  it("asks once, and opens nothing, when the kept container is stopped", () => {
+    const fx = fixture();
+    const compose = (tag: string): void =>
+      writeText(
+        join(fx.worktree, "compose.json"),
+        JSON.stringify({
+          services: { app: { image: `a:${tag}` }, db: { image: "b:1" } },
+        }),
+      );
+    compose("1");
+    writeText(
+      join(fx.worktree, "weka.json"),
+      JSON.stringify({
+        minimumVersion: "0.1.0",
+        devcontainer: {
+          dockerComposeFile: "../compose.json",
+          service: "app",
+          workspaceFolder: "/w",
+        },
+      }),
+    );
+    fx.ok(["up"]);
+    const app = fx.fake
+      .state()
+      .containers.find((c) => c.labels["com.docker.compose.service"] === "app");
+    assert.ok(app);
+    execFileSync("docker", ["stop", app.id], {
+      cwd: fx.worktree,
+      env: fx.environment(),
+      shell: WINDOWS,
+    });
+    compose("2");
+    const result = fx.weka(["up", "--code"]);
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.match(/was left running/g)?.length, 1);
+    assert.match(result.stderr, /didn't open VS Code/);
+    assert.deepEqual(fx.calls("code"), []);
+  });
+
   it("opens a new worktree with weka new --code", () => {
     const fx = fixture();
     const result = fx.weka(["new", "two", "--code"], { cwd: fx.primary });

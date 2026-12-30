@@ -270,6 +270,9 @@ describe(
         // As `${localEnv:...}` leaves them.
         assert.equal(await gh({ GH_TOKEN: "", WEKA_GH_TOKEN: "" }), "new");
         assert.equal(await gh({}, ["auth", "login"]), "");
+        const flagged = ["auth", "--hostname", "github.com", "login"];
+        assert.equal(await gh({}, flagged), "");
+        assert.equal(await gh({}, ["auth", "status"]), "new");
       }));
 
     it("gets the token with settings, or a login for another host", () =>
@@ -302,16 +305,34 @@ describe(
             // oxlint-disable-next-line no-await-in-loop -- one relay serves them in turn
             assert.equal(await gh(env), "");
           }
-          // \`gh\` would send the token to it too.
-          writeFileSync(
-            join(folder, "hosts.yml"),
+          for (const hosts of [
+            // `gh` would send the token to it too.
             "acme.ghe.com:\n    user: me\n",
-          );
-          // oxlint-disable-next-line no-await-in-loop -- one relay serves them in turn
-          assert.equal(await gh(env), "");
+            // As edited by hand.
+            '"github.com":\n    "user": me\n',
+            "'github.com':\n    user: me\n",
+            "github.com:\n# mine\n    user: me\n",
+            "github.com:\r\n\r\n    user: me\r\n",
+            "github.com: {git_protocol: ssh, user: me}\n",
+          ]) {
+            writeFileSync(join(folder, "hosts.yml"), hosts);
+            // oxlint-disable-next-line no-await-in-loop -- one relay serves them in turn
+            assert.equal(await gh(env), "", hosts);
+          }
           rmSync(join(folder, "hosts.yml"));
         }
       }));
+
+    it(
+      "leaves a login in a file that it can't read",
+      { skip: process.getuid?.() === 0 ? "root can read any file" : false },
+      () =>
+        withContainerGh(async (gh, root) => {
+          mkdirSync(join(root, ".config/gh"), { recursive: true });
+          writeFileSync(join(root, ".config/gh/hosts.yml"), "", { mode: 0 });
+          assert.equal(await gh({}), "");
+        }),
+    );
 
     it("leaves a login that it can't check for, without awk", () =>
       withContainerGh(async (gh, root) => {

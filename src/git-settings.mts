@@ -247,10 +247,11 @@ else
   hosts="\${GH_CONFIG_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"
   if [ ! -e "$hosts" ]; then
     ask=1
-  else
-    # A login, not only settings for the host, such as git_protocol.
-    awk '/^[^ ]/ { host = /^(github\\.com|[^ #]+\\.ghe\\.com):/ } host && /^ +(oauth_token|users?):/ { found = 1 } END { exit !found }' "$hosts" 2>/dev/null
-    # Not when awk is missing or can't read the file, as a login may be there.
+  elif [ -r "$hosts" ]; then
+    # A login, not only settings for the host, such as git_protocol. Also as
+    # edited by hand: with quotes, comments, CRLF or braces on the host's line.
+    awk '/^[^ #\\r]/ { host = /^.?(github\\.com|[^ #]+\\.ghe\\.com).?:/ } host && /(^ +|[{,] *)[^ #]?(oauth_token|users?)[^ ]?:/ { found = 1 } END { exit !found }' "$hosts" 2>/dev/null
+    # Not when awk is missing or fails, as a login may be there.
     if [ $? = 1 ]; then ask=1; fi
   fi
 fi
@@ -272,7 +273,7 @@ printf %s "$t"
 const ghScript = (tokenFile: string): string => `#!/bin/sh
 ${GH_MARKER}: 'weka up' writes this file.
 # \`gh auth login\` refuses to run with a token in its environment.
-if [ -x ${tokenFile} ] && [ "$1 $2" != "auth login" ]; then
+if [ -x ${tokenFile} ] && { [ "$1" != auth ] || case " $* " in *" login "*) false ;; esac; }; then
   t=$(${tokenFile})
   # Only a swapped token counts as forwarded, never one that was set here.
   if [ "$t" != "\${GH_TOKEN:-$GITHUB_TOKEN}" ]; then export GH_TOKEN="$t" ${FORWARDED_TOKEN}="$t"; fi

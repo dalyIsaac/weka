@@ -32,7 +32,7 @@ Don't run `gh auth setup-git` in the container, because git then keeps the old t
 If Weka got the token from `gh auth login` on your machine, they also ask when they have no token at all, such as in a VS Code that didn't get one.
 That includes a shell where you unset `GH_TOKEN`.
 Without a token, a `gh auth login` in the container for `github.com` or a `ghe.com` domain wins: `gh` uses it, and Weka's git helper leaves git to the other helpers.
-They also don't ask if the container can't check for that login, because it has no `awk`.
+They also don't ask if the container can't check for that login, because it has no `awk` or can't read `gh`'s `hosts.yml`.
 
 Weka's process on your machine hands out the token.
 A token that comes from `GH_TOKEN` or `GITHUB_TOKEN` on your machine isn't refreshed.

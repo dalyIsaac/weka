@@ -411,6 +411,8 @@ To have VS Code stop it instead, set [`shutdownAction`](https://containers.dev/i
 It needs VS Code's `code` command on `PATH`, and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
 In WSL with VS Code on Windows, weka gives VS Code the Windows form of the worktree's path, such as `\\wsl.localhost\Ubuntu\home\me\repo.worktrees\my-branch`.
+If your Windows `.ssh\known_hosts` is empty, `weka up` and `weka code` also create an empty one in the container.
+Otherwise the Dev Containers extension ends its own connection while it copies yours, and the first window fails to open.
 
 ## `weka claude [<branch or name>] [-- <args>]`
 

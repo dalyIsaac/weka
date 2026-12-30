@@ -97,6 +97,7 @@ import {
   type SetUp,
 } from "./harness-files.mts";
 import { claudeTokenEnv, harnessEnv, resolveHarnesses } from "./harnesses.mts";
+import { addKnownHosts } from "./known-hosts.mts";
 import { canonicalPath } from "./paths.mts";
 import { heldPorts, reservePorts, type WorktreeKey } from "./ports.mts";
 import {
@@ -1260,6 +1261,7 @@ export async function up(
     folder,
     warn,
   });
+  addKnownHosts(worktree, startedContainer(output, worktree)?.id, env, warn);
 
   return upSummary(entry, decision, ports);
 }

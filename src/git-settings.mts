@@ -230,16 +230,34 @@ fi
 /**
  * Prints GH_TOKEN, or GITHUB_TOKEN without it. In place of the token that weka
  * forwarded, which stops working once the host's \`gh\` refreshes it, it asks the
- * relay for the current one. It keeps the old one when weka can't answer.
+ * relay for the current one. It keeps the old one when weka can't answer. It
+ * also asks without any token, as in a VS Code that didn't get one, unless
+ * \`gh auth login\` in the container stored a login that \`gh\` would drop for a
+ * token: one for github.com or a ghe.com domain.
  */
 const tokenScript = (dir: string): string => `#!/bin/sh
 # 'weka up' writes this file.
 ${ALIVE}
 umask 022
 t=\${GH_TOKEN:-$GITHUB_TOKEN}
+ask=
+if [ -n "$t" ]; then
+  if [ "$t" = "$${FORWARDED_TOKEN}" ]; then ask=1; fi
+else
+  hosts="\${GH_CONFIG_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"
+  if [ ! -e "$hosts" ]; then
+    ask=1
+  elif [ -r "$hosts" ]; then
+    # A login, not only settings for the host, such as git_protocol. Also as
+    # edited by hand: with quotes, comments, CRLF or braces on the host's line.
+    awk '/^[^ #\\r]/ { host = /^.?(github\\.com|[^ #]+\\.ghe\\.com).?:/ } host && /(^ +|[{,] *)[^ #]?(oauth_token|users?)[^ ]?:/ { found = 1 } END { exit !found }' "$hosts" 2>/dev/null
+    # Not when awk is missing or fails, as a login may be there.
+    if [ $? = 1 ]; then ask=1; fi
+  fi
+fi
 pid=$(cat ${dir}/pid 2>/dev/null)
 # Only the folder's owner: root mustn't write where another user can put links.
-if [ -n "$t" ] && [ "$t" = "$${FORWARDED_TOKEN}" ] && [ -O ${dir} ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
+if [ -n "$ask" ] && [ -O ${dir} ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
   trap 'rm -rf "$job"' EXIT
   trap 'exit 130' HUP INT TERM
   printf '${TOKEN_REQUEST.replace("\n", "\\n")}' | base64 | tr -d '\\r\\n' > "$job/payload"
@@ -254,7 +272,8 @@ printf %s "$t"
 /** Runs the image's \`gh\` with the current token. */
 const ghScript = (tokenFile: string): string => `#!/bin/sh
 ${GH_MARKER}: 'weka up' writes this file.
-if [ -x ${tokenFile} ]; then
+# \`gh auth login\` refuses to run with a token in its environment.
+if [ -x ${tokenFile} ] && { [ "$1" != auth ] || case " $* " in *" login "*) false ;; esac; }; then
   t=$(${tokenFile})
   # Only a swapped token counts as forwarded, never one that was set here.
   if [ "$t" != "\${GH_TOKEN:-$GITHUB_TOKEN}" ]; then export GH_TOKEN="$t" ${FORWARDED_TOKEN}="$t"; fi

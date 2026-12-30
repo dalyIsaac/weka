@@ -561,6 +561,53 @@ esac
     refused({ WEKA_FAKE_DOCKER_DOWN: "1" }, /container engine isn't running/);
   });
 
+  it("starts the current worktree's container and opens it with weka up --code", () => {
+    const fx = fixture();
+    const ups = (): number =>
+      fx.calls("devcontainer").filter((args) => args[0] === "up").length;
+    const created = fx.ok(["up", "--code"]);
+    assert.match(
+      created.stdout,
+      /^Created the dev container for feat\/one\.\n(.*\n)*Opened feat\/one in VS Code\.\n$/,
+    );
+    const [flag, uri] = fx.calls("code")[0] ?? [];
+    assert.equal(flag, "--folder-uri");
+    const hex = /\+([0-9a-f]+)\//.exec(uri ?? "")?.[1] ?? "";
+    const host = Buffer.from(hex, "hex").toString("utf8");
+    assert.equal(canonicalPath(host), canonicalPath(fx.worktree));
+
+    const upsBefore = ups();
+    const again = fx.ok(["up", "feat/one", "--code"], { cwd: fx.primary });
+    assert.match(
+      again.stdout,
+      /^The dev container for feat\/one is already running\.\n(.*\n)*Opened feat\/one in VS Code\.\n$/,
+    );
+    assert.equal(ups(), upsBefore + 1);
+    assert.equal(fx.calls("code").length, 2);
+  });
+
+  it("keeps the container when weka up --code can't open it", () => {
+    const fx = fixture();
+    const result = fx.weka(["up", "--code"], {
+      fake: { WEKA_FAKE_FAIL: "code:--folder-uri" },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /^Created the dev container for feat\/one/);
+    assert.match(result.stderr, /weka code: code failed: exit code 1/);
+    assert.match(result.stderr, /kept\. .*'weka code'/);
+    assert.equal(fx.fake.state().containers[0]?.running, true);
+  });
+
+  it("doesn't open VS Code when weka up --code can't start the container", () => {
+    const fx = fixture();
+    const result = fx.weka(["up", "--code"], {
+      fake: { WEKA_FAKE_FAIL: "devcontainer:up" },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /weka up: devcontainer up/);
+    assert.deepEqual(fx.calls("code"), []);
+  });
+
   it("opens a new worktree with weka new --code", () => {
     const fx = fixture();
     const result = fx.weka(["new", "two", "--code"], { cwd: fx.primary });
@@ -624,6 +671,13 @@ esac
       missing.stderr,
       /weka code: VS Code's 'code' command isn't on/,
     );
+    assert.deepEqual(fx.fake.state().containers, [], "nothing was started");
+
+    const upped = fx.weka(["up", "--code"], {
+      env: { ...Object.fromEntries(others), PATH: path },
+    });
+    assert.equal(upped.status, 1);
+    assert.match(upped.stderr, /weka up: VS Code's 'code' command isn't on/);
     assert.deepEqual(fx.fake.state().containers, [], "nothing was started");
 
     const made = fx.weka(["new", "two", "--code"], {

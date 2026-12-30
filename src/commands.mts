@@ -21,11 +21,7 @@ import {
   type Syntax,
 } from "./command-line.mts";
 import { SHELLS, completionCommand } from "./completion-scripts.mts";
-import {
-  downWorktree,
-  envWorktree,
-  upWorktree,
-} from "./container-commands.mts";
+import { downWorktree, envWorktree } from "./container-commands.mts";
 import { addGitAttribute, associateJsonc } from "./editor.mts";
 import { resolveHarnesses } from "./harnesses.mts";
 import { cdCommand, pathCommand } from "./folder-commands.mts";
@@ -36,6 +32,7 @@ import {
   codeWorktree,
   execWorktree,
   runHarness,
+  upCommand,
   shellWorktree,
 } from "./session-commands.mts";
 import { primaryCloneRoot, setup } from "./setup.mts";
@@ -157,6 +154,7 @@ export const COMMANDS: readonly Command[] = [
     summary: "Start the dev container",
     maxPositionals: 1,
     flags: {
+      "--code": "Open it in VS Code once its dev container has started",
       "--rebuild":
         "Recreate the container and update its base image, even if nothing changed",
       "--yes": "Recreate a running container without asking first",
@@ -164,7 +162,7 @@ export const COMMANDS: readonly Command[] = [
     passthrough: false,
     // The handler refreshes the target worktree's copy, not the current one's.
     refreshesSchema: false,
-    handler: upWorktree,
+    handler: upCommand,
   },
   {
     name: "down",

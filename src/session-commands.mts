@@ -12,6 +12,7 @@ import {
   requireTools,
   sessionFor,
   up,
+  upWorktree,
   type Session,
   type Target,
 } from "./container-commands.mts";
@@ -379,4 +380,31 @@ export async function codeWorktree(
   } catch (error) {
     return failure("code", error, warnings);
   }
+}
+
+/** `weka up`, and with --code, `weka code` once the dev container has started. */
+export async function upCommand(
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
+  if (!parsed.flags.includes("--code")) return upWorktree(parsed, context);
+  try {
+    // Before anything starts, because starting a container takes a while.
+    requireCode();
+  } catch (error) {
+    return failure("up", error);
+  }
+  const started = await upWorktree(parsed, context);
+  if (started.exitCode !== 0) return started;
+  const opened = await codeWorktree({ ...parsed, flags: [] }, context);
+  const command = ["weka code", ...parsed.positionals].join(" ");
+  const retry =
+    opened.exitCode === 0
+      ? ""
+      : `The dev container was kept. Fix the problem, then run '${command}'.\n`;
+  return {
+    exitCode: opened.exitCode,
+    stdout: `${started.stdout}${opened.stdout}`,
+    stderr: `${started.stderr}${opened.stderr}${retry}`,
+  };
 }

@@ -208,7 +208,8 @@ for (const sh of SHELLS) {
         const result = run(sh, [failing, `echo ${path}`]);
         assert.ok(linesOf(result.stdout).includes("FAILED"), result.stdout);
         assert.match(result.stderr, /npm ci failed, so weka wasn't set up/);
-        assert.doesNotMatch(result.stdout, /weka now runs from|local-bin/);
+        // Not any local-bin, as PATH may already hold the one of a set up checkout.
+        assert.doesNotMatch(result.stdout, /weka now runs from|my checkout's/);
       } finally {
         cpSync(moved, dep);
       }

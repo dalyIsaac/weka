@@ -166,6 +166,8 @@ export function makeFakeDocker(): FakeDocker {
       for (const key of Object.keys(env)) {
         if (key.startsWith("WEKA_FAKE_")) delete env[key];
       }
+      // Else `weka code` on a developer's WSL would ask for Windows paths.
+      delete env.WSL_DISTRO_NAME;
       Object.assign(env, overrides);
       // Windows may spell the variable "Path"; drop every casing before setting PATH.
       const rest: string[] = [];

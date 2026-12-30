@@ -5,6 +5,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  writeFileSync,
   rmSync,
   symlinkSync,
 } from "node:fs";
@@ -439,6 +440,43 @@ const uriOf = (worktree: string): string =>
   `vscode-remote://dev-container+${Buffer.from(worktree).toString("hex")}/workspaces/feat-one`;
 
 describe("weka code", () => {
+  for (const [name, codeAt, windows] of [
+    ["VS Code on Windows", "C:\\VS Code\\bin\\code", true],
+    ["a Linux VS Code", "\\\\wsl.localhost\\Test\\usr\\bin\\code", false],
+  ] as const) {
+    it(
+      `in WSL, gives ${name} a path that it can read`,
+      { skip: process.platform === "win32" && "WSL paths are Linux ones" },
+      () => {
+        const fx = fixture();
+        // Says where Windows finds `code`, and puts other paths in the distro.
+        const wslpath = join(fx.fake.binDir, "wslpath");
+        writeFileSync(
+          wslpath,
+          `#!/bin/sh
+case "$2" in
+  */code) printf '%s\\n' "$CODE_AT" ;;
+  *) printf '%s%s\\n' '\\\\wsl.localhost\\Test' "$2" ;;
+esac
+`,
+          { mode: 0o755 },
+        );
+        fx.ok(["code"], {
+          fake: { WSL_DISTRO_NAME: "Test", CODE_AT: codeAt },
+        });
+        const uri = fx.calls("code")[0]?.[1] ?? "";
+        const hex = /\+([0-9a-f]+)\//.exec(uri)?.[1] ?? "";
+        const host = Buffer.from(hex, "hex").toString("utf8");
+        const prefix = "\\\\wsl.localhost\\Test";
+        assert.equal(host.startsWith(prefix), windows, host);
+        assert.equal(
+          canonicalPath(windows ? host.slice(prefix.length) : host),
+          canonicalPath(fx.worktree),
+        );
+      },
+    );
+  }
+
   it("opens a running container without starting it again", () => {
     const fx = fixture();
     fx.ok(["up"]);

@@ -17,6 +17,9 @@ _weka_setup_local() {
   # Git Bash doesn't convert a path with an apostrophe in it for node.
   if command -v cygpath >/dev/null 2>&1; then install=$(cygpath -m -- "$install"); fi
   node "$install" || return 1
+  # A checkout can lose the executable bit, and the shell then skips this file
+  # and runs an installed weka.
+  [ -x "$scripts/local-bin/weka" ] || chmod +x "$scripts/local-bin/weka" || return 1
 
   case $PATH in
     "$scripts/local-bin":*) ;;

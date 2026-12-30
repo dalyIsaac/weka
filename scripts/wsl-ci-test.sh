@@ -7,6 +7,9 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 systemctl --user start podman.socket
 docker info
+# Without both, the test couldn't catch a missing `user: root` (#171).
+test "$(docker info --format '{{.Host.Security.Rootless}}')" = true
+docker --version | grep -E 'version (6\.([2-9]|[1-9][0-9])|[7-9])\.'
 
 # Without the prompt to install the WSL extension, which nobody can answer.
 export DONT_PROMPT_WSL_INSTALL=1

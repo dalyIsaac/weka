@@ -337,6 +337,8 @@ jobs:
             "task.allowAutomaticTasks" = "on"
             "telemetry.telemetryLevel" = "off"
             "update.mode" = "none"
+            "extensions.autoUpdate" = $false
+            "extensions.autoCheckUpdates" = $false
           } | ConvertTo-Json | Set-Content "$user/settings.json"
       - name: Set up WSL
         shell: pwsh
@@ -348,10 +350,13 @@ jobs:
           wsl -d $env:DISTRO -u root --cd "$env:GITHUB_WORKSPACE" -- bash scripts/wsl-ci-setup.sh downloads
           if ($LASTEXITCODE -ne 0) { throw "setup failed" }
           wsl -d $env:DISTRO -u root -- loginctl enable-linger weka
+          if ($LASTEXITCODE -ne 0) { throw "couldn't enable lingering" }
           wsl --terminate $env:DISTRO
           wsl --set-default $env:DISTRO
+      # A hang ends here, before the job's limit, so the logs are collected.
       - name: Run the WSL tests
         shell: pwsh
+        timeout-minutes: 30
         run: |
           wsl -d $env:DISTRO -u weka --cd "$env:GITHUB_WORKSPACE" -- bash scripts/wsl-ci-test.sh $env:VSCODE
           exit $LASTEXITCODE

@@ -14,8 +14,10 @@ tar -xzf "$downloads/podman.tar.gz" -C /usr/local --strip-components=3 \
   --no-same-owner podman-linux-amd64/usr/local
 tar -xJf "$downloads/node.tar.xz" -C /usr/local --strip-components=1 --no-same-owner
 install -m 755 "$downloads/docker-compose" /usr/local/bin/docker-compose
-# As the podman-docker package does, but it ends a command that hangs.
-install -m 755 scripts/podman-docker.sh /usr/local/bin/docker
+# As the podman-docker package does. Not scripts/podman-docker.sh, which would
+# end the long-running commands that VS Code starts.
+printf '#!/bin/sh\nexec /usr/local/bin/podman "$@"\n' >/usr/local/bin/docker
+chmod 755 /usr/local/bin/docker
 
 # Weka's dev container maps its own user to this one.
 useradd --create-home --shell /bin/bash weka

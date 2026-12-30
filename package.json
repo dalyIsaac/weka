@@ -50,7 +50,8 @@
     "schema:check": "node scripts/build-schema.mts --check",
     "test:containers": "node scripts/run-tests.mts --test-concurrency=1 \"test/containers/**/*.test.mts\"",
     "test:shells": "node scripts/run-tests.mts \"test/shells/**/*.test.mts\"",
-    "test:e2e": "node scripts/run-tests.mts \"test/e2e/**/*.test.mts\""
+    "test:e2e": "node scripts/run-tests.mts \"test/e2e/**/*.test.mts\"",
+    "test:wsl": "node scripts/run-tests.mts \"test/wsl/**/*.test.mts\""
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",

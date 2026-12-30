@@ -283,6 +283,11 @@ With the variable set, a missing engine fails them.
 CI runs them on Linux only, in one job with Docker and one for each supported version of Podman.
 Another job runs Podman on Windows, with a rootless and a rootful machine, and only checks that a container's user can write to the worktree, a volume and the git config.
 
+`test/wsl/` runs `weka up` and `weka code` on Weka's own dev container, from WSL, with VS Code on Windows.
+CI sets up the distro with `scripts/wsl-ci-setup.sh`.
+To run it, use `WEKA_WSL_TESTS=1 npm run test:wsl` in a WSL distro where `weka code` works.
+It opens a VS Code window, and VS Code must have the `task.allowAutomaticTasks` setting on and workspace trust off.
+
 To run them locally, you need a running container engine.
 With Podman, see [what Weka needs](docs/commands.md#podman), and allow the tests' registry in `~/.config/containers/registries.conf`:
 

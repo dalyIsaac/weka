@@ -297,6 +297,80 @@ jobs:
         env:
           ROOT: rootful
 
+  # Weka in a WSL distro, with rootless Podman and Windows' VS Code.
+  wsl:
+    name: weka code from WSL (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      DISTRO: Ubuntu-24.04
+      VSCODE: C:\vscode
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the tools
+        shell: bash
+        run: |
+          mkdir downloads && cd downloads
+          curl -fsSL -o podman.tar.gz \
+            https://github.com/mgoltzsche/podman-static/releases/download/v6.2.1/podman-linux-amd64.tar.gz
+          echo "e95435d3ad37be41ec00a6b10ea5063563c9f8b485da47fbb1cbc21eb102464f  podman.tar.gz" | sha256sum --check
+          curl -fsSL -o docker-compose \
+            https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64
+          echo "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  docker-compose" | sha256sum --check
+          curl -fsSL -o node.tar.xz https://nodejs.org/dist/v24.18.0/node-v24.18.0-linux-x64.tar.xz
+          echo "55aa7153f9d88f28d765fcdad5ae6945b5c0f98a36881703817e4c450fa76742  node.tar.xz" | sha256sum --check
+          curl -fsSL -o vscode.zip https://update.code.visualstudio.com/1.151.0/win32-x64-archive/stable
+          echo "ecb55cc9a429bb3330731731471398aca60a108f6d60384513ba88f50b3b062e  vscode.zip" | sha256sum --check
+      - name: Install VS Code
+        shell: pwsh
+        run: |
+          Expand-Archive downloads/vscode.zip $env:VSCODE
+          & "$env:VSCODE/bin/code.cmd" --install-extension ms-vscode-remote.remote-containers@0.491.0
+          if ($LASTEXITCODE -ne 0) { throw "couldn't install the Dev Containers extension" }
+          $user = "$env:APPDATA/Code/User"
+          New-Item -ItemType Directory -Force $user | Out-Null
+          @{
+            "dev.containers.executeInWSL" = $true
+            "dev.containers.executeInWSLDistro" = $env:DISTRO
+            "security.workspace.trust.enabled" = $false
+            "task.allowAutomaticTasks" = "on"
+            "telemetry.telemetryLevel" = "off"
+            "update.mode" = "none"
+          } | ConvertTo-Json | Set-Content "$user/settings.json"
+      - name: Set up WSL
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          wsl --install -d $env:DISTRO --web-download --no-launch
+          # Registers the distro, without asking for a user.
+          if (Get-Command ubuntu2404.exe -ErrorAction Ignore) { ubuntu2404.exe install --root }
+          wsl -d $env:DISTRO -u root --cd "$env:GITHUB_WORKSPACE" -- bash scripts/wsl-ci-setup.sh downloads
+          if ($LASTEXITCODE -ne 0) { throw "setup failed" }
+          wsl -d $env:DISTRO -u root -- loginctl enable-linger weka
+          wsl --terminate $env:DISTRO
+          wsl --set-default $env:DISTRO
+      - name: Run the WSL tests
+        shell: pwsh
+        run: |
+          wsl -d $env:DISTRO -u weka --cd "$env:GITHUB_WORKSPACE" -- bash scripts/wsl-ci-test.sh $env:VSCODE
+          exit $LASTEXITCODE
+      - name: Collect VS Code's logs
+        if: failure() || cancelled()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force diagnostics | Out-Null
+          Copy-Item -Recurse "$env:APPDATA/Code/logs" diagnostics -ErrorAction Continue
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $image.Save("$PWD/diagnostics/screen.png")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: wsl-diagnostics
+          path: diagnostics
+
   shells:
     name: shell completion tests (ubuntu-latest)
     runs-on: ubuntu-latest

@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
@@ -16,13 +15,12 @@ import { shortHash } from "../../src/names.mts";
 import { canonicalPath } from "../../src/paths.mts";
 import {
   DIST_CLI,
-  REPO_ROOT,
   ensureBuilt,
   makeTempDir,
   removeDir,
 } from "../e2e/helpers.mts";
+import { worktreeOfCheckout } from "../support/checkout.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
-import { createRepoTemplate } from "../support/repo-template.mts";
 
 const ENABLED = process.env["WEKA_REAL_CONTAINERS"] === "1";
 const SKIP_REASON =
@@ -31,22 +29,6 @@ const SKIP_REASON =
 /** Waits for the engine that the container's main process starts. */
 const WAIT_FOR_ENGINE =
   "for i in $(seq 60); do docker info >/dev/null 2>&1 && break; sleep 1; done; docker info";
-
-function git(cwd: string, ...args: string[]): void {
-  const result = exec("git", args, { cwd, env: isolatedGitEnv() });
-  assert.ok(result.ok, `git ${args.join(" ")}: ${result.stderr}`);
-}
-
-/** Copies this checkout's tracked files, as they are now, into `dest`. */
-function copyCheckout(dest: string): void {
-  const list = exec("git", ["ls-files", "-z"], { cwd: REPO_ROOT });
-  assert.ok(list.ok, list.stderr);
-  for (const file of list.stdout.split("\0").filter(Boolean)) {
-    // A file that is deleted but not staged is still listed.
-    const source = join(REPO_ROOT, file);
-    if (existsSync(source)) cpSync(source, join(dest, file));
-  }
-}
 
 describe(
   "weka's own dev container",
@@ -98,15 +80,8 @@ describe(
       assert.ok(exec("docker", ["info"]).ok, "docker info");
       ensureBuilt();
       dir = makeTempDir("weka-real-");
-      const template = createRepoTemplate();
-      const primary = template.cloneTemplate(dir).clone;
+      const { primary, worktree } = worktreeOfCheckout(dir, slug);
       clone = primary;
-      template.dispose();
-      copyCheckout(primary);
-      git(primary, "add", "-A");
-      git(primary, "commit", "-q", "-m", "Copy of weka");
-      const worktree = join(`${primary}.worktrees`, slug);
-      git(primary, "worktree", "add", "-q", "-b", slug, worktree);
 
       const upAndRun = (): void => {
         const up = weka(worktree, "up");

@@ -138,6 +138,7 @@ Security updates don't wait, and get their own pull requests.
 It opens a pull request for each one, once a week, and also waits until a release is 7 days old.
 It keeps the base image on the same versions of Node.js and Debian, so change those by hand.
 To download another tool in `ci.yml`, put its full version in a GitHub release URL, and its hash in double quotes within the next four lines, or Renovate doesn't find it.
+The WSL job also downloads Node.js, VS Code and the Dev Containers extension, which Renovate doesn't find, so update those by hand.
 Renovate's Dependency Dashboard issue lists what it finds, and any lookups that failed.
 
 CI runs on Dependabot's pull requests with a read-only token and no secrets, so they can't publish.
@@ -301,6 +302,15 @@ In PowerShell, set `$env:WEKA_REAL_CONTAINERS = "1"` first.
 The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu`, `node:22-bookworm` and `registry:2` when they are missing.
 The `--rebuild` test runs a registry on a loopback address, so that it can publish a newer base image.
 They remove the containers, networks, volumes and images that they create, but keep those three images and the build cache.
+
+### WSL tests
+
+`test/wsl/` runs `weka up` and `weka code` on Weka's own dev container, from WSL, with VS Code on Windows.
+CI sets up the distro with `scripts/wsl-ci-setup.sh`.
+
+To run it, use `WEKA_WSL_TESTS=1 npm run test:wsl` in a WSL distro where `weka code` works with a container engine.
+It opens a VS Code window.
+In VS Code's settings on Windows, `dev.containers.executeInWSL` must be on for that distro, `task.allowAutomaticTasks` on, and workspace trust off.
 
 ### Shell completion tests
 

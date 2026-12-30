@@ -302,8 +302,31 @@ describe(
             // oxlint-disable-next-line no-await-in-loop -- one relay serves them in turn
             assert.equal(await gh(env), "");
           }
+          // \`gh\` would send the token to it too.
+          writeFileSync(
+            join(folder, "hosts.yml"),
+            "acme.ghe.com:\n    user: me\n",
+          );
+          // oxlint-disable-next-line no-await-in-loop -- one relay serves them in turn
+          assert.equal(await gh(env), "");
           rmSync(join(folder, "hosts.yml"));
         }
+      }));
+
+    it("leaves a login that it can't check for, without awk", () =>
+      withContainerGh(async (gh, root) => {
+        // As a shell exits when it finds no such program.
+        writeFileSync(join(root, "bin/awk"), "#!/bin/sh\nexit 127\n", {
+          mode: 0o755,
+        });
+        // Without a file, there is no login to check for.
+        assert.equal(await gh({}), "new");
+        mkdirSync(join(root, ".config/gh"), { recursive: true });
+        writeFileSync(
+          join(root, ".config/gh/hosts.yml"),
+          "github.com:\n    user: me\n",
+        );
+        assert.equal(await gh({}), "");
       }));
 
     it("still runs after a set-up without the login", () =>

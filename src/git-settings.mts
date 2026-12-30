@@ -232,7 +232,8 @@ fi
  * forwarded, which stops working once the host's \`gh\` refreshes it, it asks the
  * relay for the current one. It keeps the old one when weka can't answer. It
  * also asks without any token, as in a VS Code that didn't get one, unless
- * \`gh auth login\` in the container stored a login.
+ * \`gh auth login\` in the container stored a login that \`gh\` would drop for a
+ * token: one for github.com or a ghe.com domain.
  */
 const tokenScript = (dir: string): string => `#!/bin/sh
 # 'weka up' writes this file.
@@ -242,9 +243,16 @@ t=\${GH_TOKEN:-$GITHUB_TOKEN}
 ask=
 if [ -n "$t" ]; then
   if [ "$t" = "$${FORWARDED_TOKEN}" ]; then ask=1; fi
-# A login, not only settings for github.com, such as git_protocol.
-elif ! awk '/^[^ ]/ { host = /^github\\.com:/ } host && /^ +(oauth_token|users?):/ { found = 1 } END { exit !found }' "\${GH_CONFIG_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml" 2>/dev/null; then
-  ask=1
+else
+  hosts="\${GH_CONFIG_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"
+  if [ ! -e "$hosts" ]; then
+    ask=1
+  else
+    # A login, not only settings for the host, such as git_protocol.
+    awk '/^[^ ]/ { host = /^(github\\.com|[^ #]+\\.ghe\\.com):/ } host && /^ +(oauth_token|users?):/ { found = 1 } END { exit !found }' "$hosts" 2>/dev/null
+    # Not when awk is missing or can't read the file, as a login may be there.
+    if [ $? = 1 ]; then ask=1; fi
+  fi
 fi
 pid=$(cat ${dir}/pid 2>/dev/null)
 # Only the folder's owner: root mustn't write where another user can put links.

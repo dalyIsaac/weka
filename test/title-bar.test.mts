@@ -468,6 +468,25 @@ describe("the name in terminals", { skip: NO_TERMINAL }, () => {
               assert.ok(screen.includes(` ${LABEL}  themed> `), screen);
             }));
 
+          it("tells VS Code about the label, so that it doesn't wrap it again", () =>
+            withTempDirAsync(async (dir) => {
+              const root = makeRoot(dir);
+              appendFileSync(
+                join(root, "home/.bashrc"),
+                [
+                  "__vsc_custom_PS1=$PS1",
+                  "__vsc_original_prompt_command=$PROMPT_COMMAND",
+                  '__vsc_prompt_cmd_original() { eval "$__vsc_original_prompt_command"; }',
+                  "PROMPT_COMMAND=__vsc_prompt_cmd_original",
+                  "",
+                ].join("\n"),
+              );
+              const { screen } = await prompted(root, [
+                '[ "$PS1" = "$__vsc_custom_PS1" ] && echo to""ld',
+              ]);
+              assert.ok(screen.includes("\ntold"), screen);
+            }));
+
           it("stays inside VS Code's wrapper of PROMPT_COMMAND", () =>
             withTempDirAsync(async (dir) => {
               const root = makeRoot(dir);

@@ -1,6 +1,6 @@
 {
   "$schema": "./.weka/schema.json",
-  "minimumVersion": "0.11.0",
+  "minimumVersion": "0.11.1",
   "cli": {
     "wk": "scripts/wk.mts"
   },

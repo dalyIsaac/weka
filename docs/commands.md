@@ -53,6 +53,7 @@ weka
 ```text
 weka
 ├── up [<branch or name>]               Start the worktree's dev container
+│   ├── --code                          Open it in VS Code once its dev container has started
 │   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
 │   └── --yes                           Don't ask before recreating a running container
 │
@@ -229,6 +230,16 @@ Weka identifies containers and ports by the worktree's folder name.
 `weka up` and `weka down` refuse a worktree when another one has the same folder name, or had it before it was moved.
 Case and characters that Docker doesn't allow are ignored, so `my feature` and `my-feature` count as the same name.
 To fix this, rename one of the folders with `git worktree move`.
+
+`weka up --code` also opens the worktree or primary clone in VS Code once its dev container has started, as [`weka code`](#weka-code-branch-or-name) does:
+
+```sh
+weka up --code
+```
+
+Without VS Code's `code` command on `PATH`, `weka up --code` fails before it starts anything.
+If VS Code fails to open, the dev container is kept, so run `weka code` to try again.
+If you answer no to [recreating the container](#image-and-container), VS Code opens the container that was kept, or doesn't open when that one is stopped.
 
 ### initializeCommand
 

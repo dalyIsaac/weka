@@ -1,5 +1,5 @@
 /**
- * `weka up` and `weka code` on weka's own dev container, from WSL, with Windows'
+ * `weka up` and `weka up --code` on weka's own dev container, from WSL, with Windows'
  * VS Code. It runs only with WEKA_WSL_TESTS=1 (see CONTRIBUTING.md).
  */
 import assert from "node:assert/strict";
@@ -81,7 +81,7 @@ describe(
       assert.equal(up.status, 0, up.stderr);
     });
 
-    it("has VS Code attach to it with weka code", async () => {
+    it("has VS Code attach to it with weka up --code", async () => {
       const host = weka(worktree, "exec", "--", "hostname");
       assert.equal(host.status, 0, host.stderr);
       mkdirSync(join(worktree, ".vscode"), { recursive: true });
@@ -89,7 +89,7 @@ describe(
         join(worktree, ".vscode", "tasks.json"),
         JSON.stringify(TASKS),
       );
-      const code = weka(worktree, "code");
+      const code = weka(worktree, "up", "--code");
       assert.equal(code.status, 0, code.stderr);
 
       const marker = join(worktree, "vscode-attached");

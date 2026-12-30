@@ -305,7 +305,7 @@ They remove the containers, networks, volumes and images that they create, but k
 
 ### WSL tests
 
-`test/wsl/` runs `weka up` and `weka code` on Weka's own dev container, from WSL, with VS Code on Windows.
+`test/wsl/` runs `weka up` and `weka up --code` on Weka's own dev container, from WSL, with VS Code on Windows.
 CI sets up the distro with `scripts/wsl-ci-setup.sh`.
 
 To run it, use `WEKA_WSL_TESTS=1 npm run test:wsl` in a WSL distro where `weka code` works with a container engine.

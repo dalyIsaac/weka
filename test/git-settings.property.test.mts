@@ -178,7 +178,7 @@ describe("requests for the GitHub token", () => {
 /** Runs the container's scripts on this machine, with a `gh` that prints its token. */
 async function withContainerGh(
   test: (
-    gh: (env: Record<string, string>) => Promise<string>,
+    gh: (env: Record<string, string>, args?: string[]) => Promise<string>,
     root: string,
   ) => Promise<void>,
 ): Promise<void> {
@@ -190,6 +190,8 @@ async function withContainerGh(
     const env = {
       PATH: `${bin}:${process.env["PATH"]}`,
       GIT_CONFIG_SYSTEM: join(root, "system"),
+      // So that no login of this machine's user counts.
+      HOME: root,
     };
     const script = gitSetUpScript(
       {
@@ -229,9 +231,9 @@ async function withContainerGh(
         // oxlint-disable-next-line no-await-in-loop -- it polls until the relay is up
         await setTimeout(20);
       }
-      await test(async (extra) => {
+      await test(async (extra, args = []) => {
         // Through a link, as some PATHs have it.
-        const child = spawn(join(root, "gh"), [], {
+        const child = spawn(join(root, "gh"), args, {
           env: { ...env, ...extra },
           timeout: 10_000,
         });
@@ -260,7 +262,48 @@ describe(
         assert.equal(await gh({ GH_TOKEN: "own" }), "own");
         // Left unset, so that nothing under it takes it for the forwarded one.
         assert.equal(await gh({ GITHUB_TOKEN: "own" }), "");
-        assert.equal(await gh({}), "");
+      }));
+
+    it("gets the token without one, as in a VS Code that got none", () =>
+      withContainerGh(async (gh) => {
+        assert.equal(await gh({}), "new");
+        // As `${localEnv:...}` leaves them.
+        assert.equal(await gh({ GH_TOKEN: "", WEKA_GH_TOKEN: "" }), "new");
+        assert.equal(await gh({}, ["auth", "login"]), "");
+      }));
+
+    it("gets the token with settings, or a login for another host", () =>
+      withContainerGh(async (gh, root) => {
+        const folder = join(root, ".config/gh");
+        mkdirSync(folder, { recursive: true });
+        for (const hosts of [
+          "github.com:\n    git_protocol: ssh\n",
+          "ghe.example.com:\n    oauth_token: own\n",
+          "github.com:\n    git_protocol: ssh\nghe.example.com:\n    user: me\n",
+        ]) {
+          writeFileSync(join(folder, "hosts.yml"), hosts);
+          // oxlint-disable-next-line no-await-in-loop -- one relay serves them in turn
+          assert.equal(await gh({}), "new", hosts);
+        }
+      }));
+
+    it("leaves a login that was made in the container", () =>
+      withContainerGh(async (gh, root) => {
+        for (const [folder, env] of [
+          [join(root, ".config/gh"), {}],
+          [join(root, "xdg/gh"), { XDG_CONFIG_HOME: join(root, "xdg") }],
+          [join(root, "own"), { GH_CONFIG_DIR: join(root, "own") }],
+        ] as const) {
+          mkdirSync(folder, { recursive: true });
+          // With the token in the file, and in a keyring.
+          for (const login of ["oauth_token: own", "user: me"]) {
+            const hosts = `github.com:\n    ${login}\n`;
+            writeFileSync(join(folder, "hosts.yml"), hosts);
+            // oxlint-disable-next-line no-await-in-loop -- one relay serves them in turn
+            assert.equal(await gh(env), "");
+          }
+          rmSync(join(folder, "hosts.yml"));
+        }
       }));
 
     it("still runs after a set-up without the login", () =>

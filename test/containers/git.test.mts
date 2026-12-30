@@ -237,6 +237,13 @@ describe(
         `${old} printf 'protocol=https\\nhost=github.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill`,
       );
       assert.match(filled, /^password=weka-new-token$/m);
+      // As in a VS Code that got no token.
+      const none = "export GH_TOKEN= WEKA_GH_TOKEN=;";
+      assert.equal(inside(`${none} gh`), "weka-new-token");
+      const unforwarded = inside(
+        `${none} printf 'protocol=https\\nhost=github.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill`,
+      );
+      assert.match(unforwarded, /^password=weka-new-token$/m);
       const variables = [`GH_TOKEN=${TOKEN}`, `WEKA_GH_TOKEN=${TOKEN}`];
       const asRoot = variables.flatMap((variable) => ["-e", variable]);
       const args = ["exec", ...asRoot, "-u", "0", root.at(-1)!, "gh"];

@@ -20,6 +20,9 @@ It only supports github.com, not GitHub Enterprise Server.
 
 `gh` on your machine can refresh its token every few hours, which stops the old one from working.
 So git and `gh` in the container ask your machine for the current token each time they need it.
+If Weka got the token from `gh auth login` on your machine, they also ask when they have no token at all, such as in a VS Code that didn't get one.
+That includes a shell where you unset `GH_TOKEN`.
+Without a token, a `gh auth login` in the container wins: `gh` uses it, and Weka's git helper leaves git to the other helpers.
 `weka up` puts a script where `gh` is in the container for that, and moves the real one to `gh.weka-real` beside it.
 It only finds a `gh` that is on root's `PATH`, so run `weka up` again after you install one.
 Other programs that read `GH_TOKEN` themselves keep the old token until you start them again.
@@ -35,8 +38,10 @@ After your machine restarts, run `weka up` to start it again.
 
 Logging in works the next time you run a Weka command, without recreating the container.
 Run `weka up` after you log in, so that the container can also get refreshed tokens.
-Programs that already run don't get a token if they started without one.
-VS Code gets the token from its own environment, so use `weka code` to open it, and close its other windows first if the token has changed.
+VS Code gets the token from its own environment, so programs there that read `GH_TOKEN` themselves only get one if VS Code had it.
+Windows' VS Code doesn't get it from WSL.
+A token from `GH_TOKEN` or `GITHUB_TOKEN` on your machine, or from the `env` section, only reaches processes that start with it.
+So use `weka code` to open VS Code, and close its other windows first if that token has changed.
 
 ### Limit what the token can do
 

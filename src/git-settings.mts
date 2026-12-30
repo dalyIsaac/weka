@@ -230,16 +230,25 @@ fi
 /**
  * Prints GH_TOKEN, or GITHUB_TOKEN without it. In place of the token that weka
  * forwarded, which stops working once the host's \`gh\` refreshes it, it asks the
- * relay for the current one. It keeps the old one when weka can't answer.
+ * relay for the current one. It keeps the old one when weka can't answer. It
+ * also asks without any token, as in a VS Code that didn't get one, unless
+ * \`gh auth login\` in the container stored a login.
  */
 const tokenScript = (dir: string): string => `#!/bin/sh
 # 'weka up' writes this file.
 ${ALIVE}
 umask 022
 t=\${GH_TOKEN:-$GITHUB_TOKEN}
+ask=
+if [ -n "$t" ]; then
+  if [ "$t" = "$${FORWARDED_TOKEN}" ]; then ask=1; fi
+# A login, not only settings for github.com, such as git_protocol.
+elif ! awk '/^[^ ]/ { host = /^github\\.com:/ } host && /^ +(oauth_token|users?):/ { found = 1 } END { exit !found }' "\${GH_CONFIG_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml" 2>/dev/null; then
+  ask=1
+fi
 pid=$(cat ${dir}/pid 2>/dev/null)
 # Only the folder's owner: root mustn't write where another user can put links.
-if [ -n "$t" ] && [ "$t" = "$${FORWARDED_TOKEN}" ] && [ -O ${dir} ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
+if [ -n "$ask" ] && [ -O ${dir} ] && alive "$pid" && job=$(mktemp -d ${dir}/job.XXXXXX 2>/dev/null); then
   trap 'rm -rf "$job"' EXIT
   trap 'exit 130' HUP INT TERM
   printf '${TOKEN_REQUEST.replace("\n", "\\n")}' | base64 | tr -d '\\r\\n' > "$job/payload"
@@ -254,7 +263,8 @@ printf %s "$t"
 /** Runs the image's \`gh\` with the current token. */
 const ghScript = (tokenFile: string): string => `#!/bin/sh
 ${GH_MARKER}: 'weka up' writes this file.
-if [ -x ${tokenFile} ]; then
+# \`gh auth login\` refuses to run with a token in its environment.
+if [ -x ${tokenFile} ] && [ "$1 $2" != "auth login" ]; then
   t=$(${tokenFile})
   # Only a swapped token counts as forwarded, never one that was set here.
   if [ "$t" != "\${GH_TOKEN:-$GITHUB_TOKEN}" ]; then export GH_TOKEN="$t" ${FORWARDED_TOKEN}="$t"; fi

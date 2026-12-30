@@ -7,7 +7,8 @@ set -eux
 downloads=$1
 
 apt-get update
-apt-get install --yes dbus-user-session git iptables uidmap xz-utils
+# build-essential is for the packages that npm compiles, such as node-pty.
+apt-get install --yes build-essential dbus-user-session git iptables uidmap xz-utils
 
 tar -xzf "$downloads/podman.tar.gz" -C /usr/local --strip-components=3 \
   --no-same-owner podman-linux-amd64/usr/local

@@ -300,6 +300,8 @@ WEKA_REAL_CONTAINERS=1 npm run test:containers
 
 In PowerShell, set `$env:WEKA_REAL_CONTAINERS = "1"` first.
 The tests pull `mcr.microsoft.com/devcontainers/base:ubuntu`, `node:22-bookworm` and `registry:2` when they are missing.
+The `--rebuild` test runs a registry on a loopback address, so that it can publish a newer base image.
+They remove the containers, networks, volumes and images that they create, but keep those three images and the build cache.
 
 ### WSL tests
 
@@ -309,8 +311,6 @@ CI sets up the distro with `scripts/wsl-ci-setup.sh`.
 To run it, use `WEKA_WSL_TESTS=1 npm run test:wsl` in a WSL distro where `weka code` works with a container engine.
 It opens a VS Code window.
 In VS Code's settings on Windows, `dev.containers.executeInWSL` must be on for that distro, `task.allowAutomaticTasks` on, and workspace trust off.
-The `--rebuild` test runs a registry on a loopback address, so that it can publish a newer base image.
-They remove the containers, networks, volumes and images that they create, but keep those three images and the build cache.
 
 ### Shell completion tests
 

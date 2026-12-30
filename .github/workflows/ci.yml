@@ -304,7 +304,8 @@ jobs:
     timeout-minutes: 45
     env:
       DISTRO: Ubuntu-24.04
-      VSCODE: C:\vscode
+      # With \, wsl.exe would drop it on the way into the distro.
+      VSCODE: C:/vscode
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download the tools

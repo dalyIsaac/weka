@@ -22,4 +22,7 @@ git config --global --add safe.directory '*'
 git clone --quiet . ~/checkout
 cd ~/checkout
 npm ci
+# Temporary: without the fix for #167, to see the test fail.
+sed -i 's/editorHostPath(entry.path),/entry.path,/' src/session-commands.mts
+! grep -q "editorHostPath(entry.path)" src/session-commands.mts
 WEKA_WSL_TESTS=1 npm run test:wsl

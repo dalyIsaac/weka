@@ -127,6 +127,8 @@ describe(
             env: {
               ...inherited,
               HOME: home,
+              // GitHub's runners set it, and fish reads it rather than HOME.
+              XDG_CONFIG_HOME: join(home, ".config"),
               WEKA_LINES: JSON.stringify(LINES),
               WEKA_TERMINALS: JSON.stringify(TERMINALS),
               WEKA_RESULTS: results,

@@ -168,6 +168,8 @@ export function makeFakeDocker(): FakeDocker {
       }
       // Else `weka code` on a developer's WSL would ask for Windows paths.
       delete env.WSL_DISTRO_NAME;
+      // It changes the variable that devcontainer.json names for Claude's token.
+      delete env.WEKA_CLAUDE_CODE_OAUTH_TOKEN;
       Object.assign(env, overrides);
       // Windows may spell the variable "Path"; drop every casing before setting PATH.
       const rest: string[] = [];

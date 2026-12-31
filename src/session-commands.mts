@@ -379,15 +379,58 @@ export async function codeWorktree(
   }
 }
 
-/** `weka up`, and with --code, `weka code` once the dev container has started. */
+/** `weka code` for a dev container that `weka up` has started. */
+async function codeAfterUp(
+  parsed: Parsed,
+  context: Context,
+  started: RunResult,
+  command: (name: string) => string,
+): Promise<RunResult> {
+  const opened = await codeWorktree(parsed, context);
+  const retry =
+    opened.exitCode === 0
+      ? ""
+      : `The dev container was kept. Fix the problem, then run '${command("code")}'.\n`;
+  return {
+    exitCode: opened.exitCode,
+    stdout: `${started.stdout}${opened.stdout}`,
+    stderr: `${started.stderr}${opened.stderr}${retry}`,
+  };
+}
+
+/** `weka shell` for a dev container that `weka up` has started, once `before` is printed. */
+function shellAfterUp(
+  parsed: Parsed,
+  context: Context,
+  before: RunResult,
+  command: (name: string) => string,
+): RunResult {
+  // Written now, because the shell takes over the terminal.
+  process.stdout.write(before.stdout);
+  process.stderr.write(before.stderr);
+  const shell = shellWorktree(parsed, context);
+  // Only weka's own failure has a message. The shell prints its own.
+  if (shell.stderr === "") return shell;
+  return {
+    ...shell,
+    stderr: `${shell.stderr}The dev container was kept. Fix the problem, then run '${command("shell")}'.\n`,
+  };
+}
+
+/**
+ * `weka up`, and once the dev container has started, `weka code` with --code and
+ * `weka shell` with --shell.
+ */
 export async function upCommand(
   parsed: Parsed,
   context: Context,
 ): Promise<RunResult> {
-  if (!parsed.flags.includes("--code")) return upWorktree(parsed, context);
+  const code = parsed.flags.includes("--code");
+  const shell = parsed.flags.includes("--shell");
+  if (!code && !shell) return upWorktree(parsed, context);
   try {
     // Before anything starts, because starting a container takes a while.
-    requireCode();
+    if (code) requireCode();
   } catch (error) {
     return failure("up", error);
   }
@@ -397,25 +440,24 @@ export async function upCommand(
   // would start it, and ask the same question again.
   const target = findTarget(context, parsed);
   if (ownContainer(target)?.running !== true) {
+    const skipped = [code && "VS Code", shell && "a shell"]
+      .filter(Boolean)
+      .join(" or ");
     return {
       exitCode: 1,
       stdout: started.stdout,
-      stderr: `${started.stderr}weka up: didn't open VS Code, because the dev container for ${target.entry.label} isn't running.\n`,
+      stderr: `${started.stderr}weka up: didn't open ${skipped}, because the dev container for ${target.entry.label} isn't running.\n`,
     };
   }
-  const opened = await codeWorktree({ ...parsed, flags: [] }, context);
   // Quoted when it has a space, so that it stays one argument.
   const names = parsed.positionals.map((name) =>
     /\s/.test(name) ? `"${name}"` : name,
   );
-  const command = ["weka code", ...names].join(" ");
-  const retry =
-    opened.exitCode === 0
-      ? ""
-      : `The dev container was kept. Fix the problem, then run '${command}'.\n`;
-  return {
-    exitCode: opened.exitCode,
-    stdout: `${started.stdout}${opened.stdout}`,
-    stderr: `${started.stderr}${opened.stderr}${retry}`,
-  };
+  const command = (name: string): string => ["weka", name, ...names].join(" ");
+  const rest = { ...parsed, flags: [] };
+  const opened = code
+    ? await codeAfterUp(rest, context, started, command)
+    : started;
+  if (!shell || opened.exitCode !== 0) return opened;
+  return shellAfterUp(rest, context, opened, command);
 }

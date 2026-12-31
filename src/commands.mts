@@ -157,6 +157,7 @@ export const COMMANDS: readonly Command[] = [
       "--code": "Open it in VS Code once its dev container has started",
       "--rebuild":
         "Recreate the container and update its base image, even if nothing changed",
+      "--shell": "Open a shell in the dev container once it has started",
       "--yes": "Recreate a running container without asking first",
     },
     passthrough: false,

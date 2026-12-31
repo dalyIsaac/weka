@@ -37,6 +37,7 @@
 //                          first, "env" names a variable of this process to
 //                          print the value of, and "inside" names one that the
 //                          command would see in the container.
+//                          `"kill": true` ends the fake with SIGKILL.
 //   WEKA_FAKE_NO_LOGIN     "1" when nobody has logged in to Claude Code in a container.
 //   WEKA_FAKE_NO_IPTABLES  "1" when the container can't get network rules.
 //   WEKA_FAKE_UNKNOWN_HOSTS  The allowed hosts that have no address, one on each line.
@@ -1320,6 +1321,7 @@ function execInside(id, { added = () => ({}), input } = {}) {
     process.stdout.write(env[fake.inside] ?? "unset");
   }
   process.stderr.write(fake.stderr ?? "");
+  if (fake.kill) process.kill(process.pid, "SIGKILL");
   return fake.status ?? 0;
 }
 

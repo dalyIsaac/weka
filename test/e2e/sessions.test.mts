@@ -135,6 +135,7 @@ const behaviour = (value: {
   stdin?: boolean;
   env?: string;
   inside?: string;
+  kill?: boolean;
 }): Record<string, string> => ({ WEKA_FAKE_EXEC: JSON.stringify(value) });
 
 const ENV_CONFIG = {
@@ -600,6 +601,60 @@ esac
     assert.match(result.stdout, /\nOpened feat\/one in VS Code\.\n$/);
   });
 
+  it("opens a shell with weka up --shell, and exits as the shell does", () => {
+    const fx = fixture();
+    const result = fx.weka(["up", "--shell"], {
+      fake: behaviour({ status: 3, stdout: "in the shell\n" }),
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(
+      result.stdout,
+      /^Created the dev container for feat\/one\.\n(.*\n)*in the shell\n$/,
+    );
+    assert.doesNotMatch(result.stderr, /kept/);
+    assert.deepEqual(fx.lastCommand().slice(0, 2), ["sh", "-c"]);
+    assert.deepEqual(fx.calls("code"), []);
+  });
+
+  it("opens VS Code and then a shell with weka up --code --shell", () => {
+    const fx = fixture();
+    const result = fx.ok(["up", "feat/one", "--code", "--shell"], {
+      cwd: fx.primary,
+      fake: behaviour({ stdout: "in the shell\n" }),
+    });
+    assert.match(
+      result.stdout,
+      /\nOpened feat\/one in VS Code\.\nin the shell\n$/,
+    );
+    assert.equal(fx.calls("code").length, 1);
+  });
+
+  it("opens no shell when weka up --code --shell can't open VS Code", () => {
+    const fx = fixture();
+    const result = fx.weka(["up", "--code", "--shell"], {
+      fake: {
+        WEKA_FAKE_FAIL: "code:--folder-uri",
+        ...behaviour({ stdout: "in the shell\n" }),
+      },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /kept\. .*'weka code'/);
+    assert.doesNotMatch(result.stdout, /in the shell/);
+  });
+
+  it("opens no shell when weka up --shell can't start the container", () => {
+    const fx = fixture();
+    const result = fx.weka(["up", "--shell"], {
+      fake: { WEKA_FAKE_FAIL: "devcontainer:up" },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /weka up: devcontainer up/);
+    assert.equal(
+      fx.calls("devcontainer").filter((args) => args[0] === "exec").length,
+      0,
+    );
+  });
+
   it("opens the kept container after a no to recreating it", () => {
     const fx = fixture();
     fx.ok(["up"]);
@@ -607,6 +662,36 @@ esac
     assert.match(result.stderr, /wasn't rebuilt, and was left running/);
     assert.match(result.stdout, /^Opened feat\/one in VS Code\.\n$/);
   });
+
+  it("opens a shell in the kept container after a no to recreating it", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const result = fx.weka(["up", "--rebuild", "--shell"], {
+      fake: behaviour({ status: 3, stdout: "in the shell\n" }),
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stderr, /wasn't rebuilt, and was left running/);
+    assert.equal(result.stdout, "in the shell\n");
+  });
+
+  // Windows has no signals, so there the fake would just exit.
+  it(
+    "points to weka shell when weka up --shell can't run one",
+    {
+      skip: WINDOWS,
+    },
+    () => {
+      const fx = fixture();
+      const result = fx.weka(["up", "feat/one", "--shell"], {
+        cwd: fx.primary,
+        fake: behaviour({ kill: true }),
+      });
+      assert.equal(result.status, 1);
+      assert.match(result.stdout, /^Created the dev container for feat\/one/);
+      assert.match(result.stderr, /weka shell: devcontainer exec failed/);
+      assert.match(result.stderr, /kept\. .*'weka shell feat\/one'/);
+    },
+  );
 
   it("asks once, and opens nothing, when the kept container is stopped", () => {
     const fx = fixture();
@@ -643,8 +728,13 @@ esac
     const result = fx.weka(["up", "--code"]);
     assert.equal(result.status, 1);
     assert.equal(result.stderr.match(/was left running/g)?.length, 1);
-    assert.match(result.stderr, /didn't open VS Code/);
+    assert.match(result.stderr, /didn't open VS Code, because/);
     assert.deepEqual(fx.calls("code"), []);
+    const shell = fx.weka(["up", "--shell"]);
+    assert.equal(shell.status, 1);
+    assert.match(shell.stderr, /didn't open a shell, because/);
+    const both = fx.weka(["up", "--code", "--shell"]);
+    assert.match(both.stderr, /didn't open VS Code or a shell, because/);
   });
 
   it("opens a new worktree with weka new --code", () => {

@@ -304,9 +304,9 @@ These two override your VS Code user settings, so change them in `weka.json`.
 With `forwardOnOpen` off, `localhost:<container port>` also opens as written, for ports in `ports` too.
 It reaches your server only when VS Code forwards that port to the same number on your machine.
 If VS Code forwarded it to another number, the link can reach another worktree's server, or nothing.
-Use the host port in links, `localhost:$WEKA_HOST_PORT_<NAME>`.
+Use the host port in links, `localhost:$WEKA_HOST_PORT_<NAME>`, and add a port to `ports` if it has none.
 
-A container with `ports` that an older Weka made is out of date, so `weka up` offers to recreate it.
+A container with `ports` that an older Weka made is out of date, so `weka up` recreates it, and asks first if it's running.
 
 Programs that open the browser themselves, through `$BROWSER`, still go to the dead address, because VS Code has no setting for that.
 Open the address yourself instead.

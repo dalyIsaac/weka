@@ -203,14 +203,31 @@ function coloursOf(name: string): Record<string, string> {
   return colours;
 }
 
+/** The VS Code settings that keep it off the worktree's host ports, which `file` publishes. */
+function portSettings(file: { appPort: string[] }): Record<string, unknown> {
+  return {
+    "remote.forwardOnOpen": false,
+    "remote.portsAttributes": Object.fromEntries(
+      file.appPort.map((spec) => [
+        spec.split(":")[1],
+        { onAutoForward: "ignore" },
+      ]),
+    ),
+  };
+}
+
 /** The customizations of a worktree called `name`, for a user with the others and a status bar of their own. */
-function withOwnStatusBar(name: string): unknown {
+function withOwnStatusBar(
+  name: string,
+  ports: Record<string, unknown>,
+): unknown {
   const { "statusBar.foreground": _, ...rest } = coloursOf(name);
   return {
     vscode: {
       extensions: ["a.b"],
       settings: {
         "editor.tabSize": 2,
+        ...ports,
         "workbench.colorCustomizations": {
           ...rest,
           "statusBar.background": "#010203",
@@ -359,14 +376,13 @@ describe("weka up and down", { concurrency: 4 }, () => {
         },
       },
     });
-    const colours = (): unknown =>
-      Reflect.get(
-        JSON.parse(readText(generatedPath(fx.worktree))),
-        "customizations",
-      );
+    const file = () => JSON.parse(readText(generatedPath(fx.worktree)));
+    const colours = (): unknown => file().customizations;
+    const expected = (name: string): unknown =>
+      withOwnStatusBar(name, portSettings(file()));
     // Not the folder's name, feat-one. A plain `weka up` is enough.
     await fx.ok(["up"]);
-    assert.deepEqual(colours(), withOwnStatusBar("feat/one"));
+    assert.deepEqual(colours(), expected("feat/one"));
     const { id } = fx.container();
 
     for (const args of [
@@ -378,7 +394,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
       // Each step starts from the one before.
       // oxlint-disable-next-line no-await-in-loop
       assert.match((await fx.ok(["up"])).stdout, /already running/);
-      assert.deepEqual(colours(), withOwnStatusBar("feat/one"));
+      assert.deepEqual(colours(), expected("feat/one"));
       const calls = fx.fake.calls().filter((c) => c.args[0] === "exec");
       const last = calls.findLast((c) => c.args.includes("feat/one"));
       assert.equal(last?.tool, "docker");
@@ -402,7 +418,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
     const gitDir = git(fx.worktree, ["rev-parse", "--absolute-git-dir"]);
     writeText(join(gitDir, "weka-title"), "another\n");
     assert.match((await fx.ok(["up"])).stdout, /already running/);
-    assert.deepEqual(colours(), withOwnStatusBar("another"));
+    assert.deepEqual(colours(), expected("another"));
     assert.equal(fx.container().id, id);
     assert.ok(!existsSync(join(fx.worktree, ".vscode", "settings.json")));
   });
@@ -415,11 +431,14 @@ describe("weka up and down", { concurrency: 4 }, () => {
     const file = JSON.parse(readText(generatedPath(fx.worktree)));
     assert.deepEqual(file.customizations, {
       vscode: {
-        settings: { "workbench.colorCustomizations": coloursOf("feat/one") },
+        settings: {
+          ...portSettings(file),
+          "workbench.colorCustomizations": coloursOf("feat/one"),
+        },
       },
     });
     // What weka hashes: no colours, no label yet, and no host values here.
-    delete file.customizations;
+    delete file.customizations.vscode.settings["workbench.colorCustomizations"];
     assert.deepEqual(file.runArgs.splice(-2), [
       "--label",
       `weka.config=${label}`,

@@ -235,16 +235,55 @@ function addColour(
   return result;
 }
 
-/** The devcontainer section with `colour`, if given, in its VS Code settings. */
-function withColour(
-  section: Record<string, unknown>,
-  colour: Colour | undefined,
+/**
+ * Stops VS Code forwarding the host ports again from inside the container,
+ * where nothing listens on them. That gives a dead address, such as when a link
+ * to one is followed. `ignore` covers ports read from a program's output, and
+ * `forwardOnOpen` covers links, which forward a port whether it is ignored or
+ * not. The user's own settings win.
+ */
+function addPortSettings(
+  user: Record<string, unknown>,
+  ports: Readonly<Record<string, PortMapping>>,
 ): Record<string, unknown> {
-  if (colour === undefined) return section;
+  const ignored = Object.fromEntries(
+    Object.values(ports).map(({ host }) => [
+      String(host),
+      { onAutoForward: "ignore" },
+    ]),
+  );
+  return {
+    "remote.forwardOnOpen": false,
+    ...user,
+    "remote.portsAttributes": changeAt(
+      user["remote.portsAttributes"],
+      [],
+      (found) => ({ ...ignored, ...found }),
+    ),
+  };
+}
+
+/**
+ * The devcontainer section with weka's VS Code settings added: those for the
+ * ports, if there are any, and `colour`, if given.
+ */
+function withVsCodeSettings(
+  section: Record<string, unknown>,
+  { ports, colour }: Pick<GenerateInput, "ports" | "colour">,
+): Record<string, unknown> {
+  const hasPorts = Object.keys(ports).length > 0;
+  if (!hasPorts && colour === undefined) return section;
   const customizations = changeAt(
     section["customizations"],
-    ["vscode", "settings", "workbench.colorCustomizations"],
-    (found) => addColour(found, colour),
+    ["vscode", "settings"],
+    (found) => {
+      const settings = hasPorts ? addPortSettings(found, ports) : found;
+      if (colour === undefined) return settings;
+      const key = "workbench.colorCustomizations";
+      return asRecord(
+        changeAt(settings, [key], (colours) => addColour(colours, colour)),
+      );
+    },
   );
   return { ...section, customizations };
 }
@@ -402,8 +441,9 @@ function overrideText(
  * (see ownedFieldProblems) is an error and throws. weka's `name`, `appPort`
  * and `workspaceMount` replace the section's, and `mounts`, `runArgs`,
  * `containerEnv`, `remoteEnv` and (for Compose) `dockerComposeFile` are merged rather than
- * replaced. The worktree's colour is added to the VS Code settings in
- * `customizations`, where the user's own colours win.
+ * replaced. The worktree's colour, and settings that keep VS Code off the host
+ * ports, are added to the VS Code settings in `customizations`, where the user's
+ * own settings win.
  *
  * Git works in the container because the git common directory is mounted, and
  * copies of the two files that hold host paths are mounted over the originals
@@ -428,7 +468,7 @@ export function generateDevcontainer(input: GenerateInput): Generated {
       `the devcontainer section conflicts with weka: ${problems.join("; ")}`,
     );
   }
-  const user = withColour({ ...input.devcontainer }, input.colour);
+  const user = withVsCodeSettings({ ...input.devcontainer }, input);
   const name = containerName(input.repo, input.worktree);
   const labels: Record<string, string> = {
     [LABEL_REPO]: shortHash(input.repo),

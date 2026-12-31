@@ -470,3 +470,31 @@ describe("weka setup in a terminal", () => {
     });
   }
 });
+
+describe("weka shell with a stale running container, in a terminal", () => {
+  it("asks, and opens the kept container after a no", async () => {
+    const fx = repoWith("feat/one");
+    const cwd = fx.path("feat/one");
+    const config = (remoteUser: string): void =>
+      writeText(
+        join(cwd, "weka.json"),
+        JSON.stringify({
+          minimumVersion: "0.1.0",
+          devcontainer: { image: "a:1", remoteUser },
+        }),
+      );
+    config("a");
+    assert.equal((await open(cwd, "up").exit()).status, 0);
+    config("b");
+    const answer = async (key: string, pattern: RegExp): Promise<void> => {
+      const shell = open(cwd, "shell");
+      await shell.waitFor(/Recreate the dev container/);
+      shell.type(key);
+      const result = await shell.exit();
+      assert.equal(result.status, 0, result.output);
+      assert.match(result.output, pattern);
+    };
+    await answer("n", /is out of date, and was left running/);
+    await answer("y", /Recreated the dev container for feat\/one/);
+  });
+});

@@ -58,7 +58,7 @@ If a host stops working because its address has changed, run `weka up` again.
   The next `weka up`, `weka shell`, `weka exec`, `weka code` or harness sets them.
   Use `weka code` to open VS Code.
 - Code in the container can edit the worktree's `weka.json`, including the allowlist.
-  Look at its changes before you run `weka up`.
+  Look at its changes before you run `weka up`, `weka shell`, `weka code` or a harness, which can all recreate the container with them.
 - A container that is privileged, has the `NET_ADMIN` capability or can use the Docker socket can remove the rules.
   Weka warns about the first two.
 - Other services of a Compose config aren't limited, and the container can connect to them.

@@ -270,6 +270,7 @@ If it fails to open, no shell opens.
 ### initializeCommand
 
 `initializeCommand` runs on your machine **twice** on each `weka up`: once by Weka, before it builds anything, and once by the dev container CLI.
+[`weka shell` and `weka code`](#checking-the-container) run it too, even when the container is already running.
 Make it safe to repeat.
 If it fails, `weka up` stops.
 
@@ -279,7 +280,7 @@ Weka replaces `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`, `${l
 
 ### Generated files
 
-`weka up` writes these files in the worktree or primary clone, and overwrites any edits to them:
+`weka up`, `weka shell` and `weka code` write these files in the worktree or primary clone, and overwrite any edits to them:
 
 - `.devcontainer/devcontainer.json`
 - `.devcontainer/weka.compose.override.yml`, for a Compose config
@@ -407,7 +408,7 @@ With `sh`, or another shell that `weka up` didn't set up, the name is printed on
 They also build its images, using the cache, to find out whether the [configuration or an image changed](#image-and-container).
 When one did, or a stopped container's setup didn't finish, they recreate it.
 They ask first when other processes could be running in it.
-If you answer no, they open the container that was kept.
+If you answer no, they open the container that was kept, or fail when that one is stopped.
 When there is no one to ask, because stdin isn't a terminal, they keep it and warn.
 
 A running container that is up to date is left as it is, so its lifecycle commands don't run again.

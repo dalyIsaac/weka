@@ -500,6 +500,42 @@ describe("weka exec and shell", () => {
     assert.equal(fx.weka(["shell"], { fake }).status, 1);
   });
 
+  it("shell warns about an unfinished setup, and doesn't recreate", () => {
+    const fx = fixture();
+    const failed = fx.weka(["up"], {
+      fake: { WEKA_FAKE_FAIL: "devcontainer:run-user-commands" },
+    });
+    assert.equal(failed.status, 1);
+    const id = fx.fake.state().containers[0]?.id;
+    const result = fx.ok(["shell", "--yes"]);
+    assert.match(result.stderr, /may be only partly set up\. If nothing/);
+    assert.equal(fx.fake.state().containers[0]?.id, id);
+  });
+
+  it("shell fails when recreating fails after the old container is gone", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const result = fx.weka(["shell", "--yes", "--rebuild"], {
+      fake: { WEKA_FAKE_FAIL: "devcontainer:up" },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /weka shell: devcontainer up/);
+    writeText(
+      join(fx.worktree, "weka.json"),
+      JSON.stringify({
+        ...CONFIG,
+        devcontainer: { ...CONFIG.devcontainer, remoteUser: "a" },
+      }),
+    );
+    fx.ok(["up", "--yes"]);
+    writeText(join(fx.worktree, "weka.json"), JSON.stringify(CONFIG));
+    const stale = fx.weka(["shell", "--yes"], {
+      fake: { WEKA_FAKE_FAIL: "devcontainer:up" },
+    });
+    assert.equal(stale.status, 1);
+    assert.doesNotMatch(stale.stderr, /couldn't check/);
+  });
+
   it("exec passes everything after -- to the container unchanged", () => {
     const fx = fixture();
     fx.ok(["up"]);

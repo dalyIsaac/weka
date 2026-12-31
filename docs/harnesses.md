@@ -202,4 +202,5 @@ What isn't protected:
   That includes installed plugins.
   The same goes for [shell history](commands.md#shell-history).
 - A repository's `weka.json` chooses what is copied from your home folder, and its `initializeCommand` runs on your machine.
-  Only run `weka up` in repositories that you trust.
+  `weka up`, `weka shell` and `weka code` run it, and so does a harness that starts the container.
+  Only run them in repositories that you trust.

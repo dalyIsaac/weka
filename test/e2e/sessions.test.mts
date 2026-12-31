@@ -452,6 +452,24 @@ describe("weka exec and shell", () => {
     }
   });
 
+  it("shell and code take --rebuild and --yes", () => {
+    for (const command of ["shell", "code"]) {
+      const fx = fixture();
+      fx.ok(["up"]);
+      const id = (): string | undefined => fx.fake.state().containers[0]?.id;
+      const made = id();
+      const kept = fx.ok([command, "--rebuild"]);
+      assert.match(kept.stderr, /wasn't rebuilt, and was left running/);
+      assert.equal(id(), made);
+      const result = fx.ok([command, "--rebuild", "--yes"]);
+      assert.match(
+        result.stdout + result.stderr,
+        /Recreated .* because --rebuild was given\./,
+      );
+      assert.notEqual(id(), made);
+    }
+  });
+
   it("exec passes everything after -- to the container unchanged", () => {
     const fx = fixture();
     fx.ok(["up"]);

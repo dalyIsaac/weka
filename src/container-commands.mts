@@ -1053,11 +1053,16 @@ function leftAlone(
   onlyIfNeeded: boolean,
   current: Current | undefined,
   label: string,
+  rebuild: boolean,
   { label: name }: Entry,
   warn: (text: string) => void,
 ): boolean {
   if (!onlyIfNeeded || current === undefined) return false;
-  const { action } = decideUp({ ...current, unfinished: false }, label, false);
+  const { action } = decideUp(
+    { ...current, unfinished: false },
+    label,
+    rebuild,
+  );
   if (action !== "none") return false;
   if (current.unfinished) {
     warn(
@@ -1274,7 +1279,7 @@ export async function up(
     }),
   );
 
-  if (leftAlone(onlyIfNeeded, current, label, entry, warn)) return "";
+  if (leftAlone(onlyIfNeeded, current, label, rebuild, entry, warn)) return "";
 
   if (decision.action === "recreate") {
     const { reason } = decision;

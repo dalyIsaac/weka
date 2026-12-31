@@ -61,8 +61,12 @@ weka
 │
 ├── down [<branch or name>]             Stop the dev container
 ├── shell [<branch or name>]            Open a shell in the dev container, starting it if needed
+│   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
+│   └── --yes                           Don't ask before recreating a running container
 ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
 ├── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
+│   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
+│   └── --yes                           Don't ask before recreating a running container
 ├── env [<branch or name>]              List the environment variables that the dev container gets
 │   └── --reveal                        Show the values that come from the host, instead of ********
 └── claude [<branch or name>] [-- <args>]  Run Claude Code, or another harness by its name, starting the container if needed
@@ -410,7 +414,12 @@ A running container that is up to date is left as it is, so its lifecycle comman
 Changes to the `cli`, git and harness settings alone don't recreate it, so run `weka up` to apply them.
 A running container whose setup didn't finish, and that is otherwise up to date, is opened with a warning, because another terminal may still be setting it up.
 `initializeCommand` does run, because the build may need it.
-Neither command pulls newer base images, so use `weka up --rebuild` for that.
+Neither command pulls newer base images unless you pass `--rebuild`, which recreates the container as `weka up --rebuild` does.
+`--yes` recreates a running container without asking, also when there is no one to ask:
+
+```sh
+weka shell --rebuild --yes
+```
 
 ### Shell history
 

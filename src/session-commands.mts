@@ -215,7 +215,8 @@ function workspaceFolder(worktree: string): string {
 
 /**
  * Starts the target's container if it isn't running. With `checkStale`, also
- * recreates one that is out of date, asking first when a person can answer.
+ * recreates one that is out of date, asking first when a person can answer, and
+ * takes `--rebuild` and `--yes` as `weka up` does.
  * Returns the container, and what `weka up` printed if it did anything.
  */
 async function ensureRunning(
@@ -239,7 +240,7 @@ async function ensureRunning(
   // Without a person, stdin belongs to the shell, so nothing may read it.
   const asks = context.interactive === true || context.confirm !== undefined;
   const output = await up(
-    { ...parsed, flags: [] },
+    { ...parsed, flags: checkStale ? parsed.flags : [] },
     checkStale && !asks ? { ...context, confirm: () => false } : context,
     warn,
     { onlyIfNeeded: checkStale },

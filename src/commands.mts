@@ -106,6 +106,11 @@ const BRANCH = "[<branch or name>]";
 /** A required argument, for commands with no default. */
 const REQUIRED_BRANCH = "<branch or name>";
 
+/** How `up`, `shell` and `code` recreate a dev container. */
+const REBUILD =
+  "Recreate the container and update its base image, even if nothing changed";
+const YES = "Recreate a running container without asking first";
+
 export const COMMANDS: readonly Command[] = [
   {
     name: "init",
@@ -156,10 +161,9 @@ export const COMMANDS: readonly Command[] = [
     maxPositionals: 1,
     flags: {
       "--code": "Open it in VS Code once its dev container has started",
-      "--rebuild":
-        "Recreate the container and update its base image, even if nothing changed",
+      "--rebuild": REBUILD,
       "--shell": "Open a shell in the dev container once it has started",
-      "--yes": "Recreate a running container without asking first",
+      "--yes": YES,
     },
     passthrough: false,
     // The handler refreshes the target worktree's copy, not the current one's.
@@ -183,7 +187,7 @@ export const COMMANDS: readonly Command[] = [
     args: BRANCH,
     summary: "Open a shell in the dev container, starting it if needed",
     maxPositionals: 1,
-    flags: {},
+    flags: { "--rebuild": REBUILD, "--yes": YES },
     passthrough: false,
     refreshesSchema: false,
     handler: shellCommand,
@@ -206,7 +210,7 @@ export const COMMANDS: readonly Command[] = [
     summary:
       "Open the worktree's dev container in VS Code, starting it if needed",
     maxPositionals: 1,
-    flags: {},
+    flags: { "--rebuild": REBUILD, "--yes": YES },
     passthrough: false,
     refreshesSchema: false,
     handler: codeCommand,

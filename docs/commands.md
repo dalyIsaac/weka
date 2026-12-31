@@ -55,6 +55,7 @@ weka
 ├── up [<branch or name>]               Start the worktree's dev container
 │   ├── --code                          Open it in VS Code once its dev container has started
 │   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
+│   ├── --shell                         Open a shell in the dev container once it has started
 │   └── --yes                           Don't ask before recreating a running container
 │
 ├── down [<branch or name>]             Stop the dev container
@@ -240,6 +241,17 @@ weka up --code
 Without VS Code's `code` command on `PATH`, `weka up --code` fails before it starts anything.
 If VS Code fails to open, the dev container is kept, so run `weka code` to try again.
 If you answer no to [recreating the container](#image-and-container), VS Code opens the container that was kept, or doesn't open when that one is stopped.
+
+`weka up --shell` opens a shell in the dev container once it has started, as [`weka shell`](#weka-shell-branch-or-name) does:
+
+```sh
+weka up --shell
+```
+
+`weka up --shell` exits with the shell's exit code.
+If you answer no to recreating the container, the shell opens in the container that was kept, or doesn't open when that one is stopped.
+With `--code` too, VS Code opens first.
+If it fails to open, no shell opens.
 
 ### initializeCommand
 

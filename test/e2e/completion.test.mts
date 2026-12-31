@@ -117,7 +117,8 @@ describe("weka __complete", () => {
   });
 
   it("lists worktrees, from the clone and from a worktree", () => {
-    const all = ["detached one", "feature/one", HOSTILE].toSorted();
+    // "h" is a folder name that was chosen, so it completes beside its branch.
+    const all = ["detached one", "feature/one", HOSTILE, "h"].toSorted();
     // The primary clone, on main, has a dev container too.
     const up = [...all, "main"].toSorted();
     assert.deepEqual(completions(clone, "up", ""), up);
@@ -171,7 +172,7 @@ describe("weka __complete", () => {
   });
 
   it("offers cd the other worktrees only, and path all of them", () => {
-    const all = ["detached one", "feature/one", HOSTILE].toSorted();
+    const all = ["detached one", "feature/one", HOSTILE, "h"].toSorted();
     const inside = join(root, "wt", "feature-one", "src");
     assert.deepEqual(completions(clone, "cd", ""), all);
     assert.deepEqual(

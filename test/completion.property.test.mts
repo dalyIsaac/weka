@@ -15,6 +15,7 @@ import {
 import { SHELLS } from "../src/completion-scripts.mts";
 import { COMMANDS } from "../src/commands.mts";
 import { run } from "../src/index.mts";
+import { slugify } from "../src/names.mts";
 import { branchName } from "./support/generators.mts";
 import { isolatedGitEnv } from "./support/git-env.mts";
 import {
@@ -161,7 +162,12 @@ describe("complete()", () => {
         const branches = tc.draw(gs.arrays(branchName(), { maxSize: 5 }));
         const worktrees = tc
           .draw(gs.arrays(branchName(), { maxSize: 5 }))
-          .map((name, i) => ({ name, slug: `folder-${i}`, current: i === 0 }));
+          .map((name, i) => {
+            const alias = tc.draw(gs.booleans());
+            // A folder name that was chosen, or the one weka makes.
+            const slug = alias ? `folder-${i}` : slugify(name);
+            return { name, slug, alias, current: i === 0 };
+          });
         const command = tc.draw(gs.sampledFrom([...COMMANDS]));
         const flags = Object.keys(command.flags);
         const given = flags.filter(() => tc.draw(gs.booleans()));
@@ -180,7 +186,9 @@ describe("complete()", () => {
               command.name === "rm" || command.name === "cd"
                 ? worktrees.slice(1)
                 : worktrees;
-            expected = offered.map((w) => w.name);
+            expected = offered.flatMap((w) =>
+              w.alias ? [w.name, w.slug] : [w.name],
+            );
             if (expected.length === 0) {
               expected = offered.map((w) => w.slug);
             }
@@ -259,7 +267,7 @@ describe("complete()", () => {
     );
   });
 
-  it("completes a folder name only when no branch matches", () => {
+  it("offers a chosen folder name, and a made one only when nothing else matches", () => {
     const names = namesOf({
       worktrees: [
         { name: "feature/x", slug: "feature-x", current: false },
@@ -272,7 +280,7 @@ describe("complete()", () => {
     assert.deepEqual(up("feature"), ["feature/x"]);
     assert.deepEqual(up("feature-"), ["feature-x"]);
     assert.deepEqual(up("o"), ["other"]);
-    assert.deepEqual(up(""), ["feature/x", "main-2"]);
+    assert.deepEqual(up(""), ["feature/x", "main-2", "other"]);
   });
 });
 

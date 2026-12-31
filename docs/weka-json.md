@@ -299,9 +299,14 @@ Without them, VS Code takes a host port that a program prints for a port in the 
 - `remote.forwardOnOpen` is `false`, so following a link in the terminal or the debug console opens the address as written.
 
 The settings in your `weka.json` win.
+These two override your VS Code user settings, so change them in `weka.json`.
 
-With `forwardOnOpen` off, a link to a port that isn't in `ports` works only when VS Code already forwards that port to the same number on your machine.
-`ports` publishes a port on another number, so use the address with the host port, `WEKA_HOST_PORT_<NAME>`.
+With `forwardOnOpen` off, `localhost:<container port>` also opens as written, for ports in `ports` too.
+It reaches your server only when VS Code forwards that port to the same number on your machine.
+If VS Code forwarded it to another number, the link can reach another worktree's server, or nothing.
+Use the host port in links, `localhost:$WEKA_HOST_PORT_<NAME>`.
+
+A container with `ports` that an older Weka made is out of date, so `weka up` offers to recreate it.
 
 Programs that open the browser themselves, through `$BROWSER`, still go to the dead address, because VS Code has no setting for that.
 Open the address yourself instead.

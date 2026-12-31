@@ -558,7 +558,11 @@ describe("generateDevcontainer properties", () => {
           ...(tc.draw(gs.booleans()) ? { "editor.tabSize": 2 } : {}),
           ...(tc.draw(gs.booleans()) ? { "remote.forwardOnOpen": true } : {}),
           ...(tc.draw(gs.booleans())
-            ? { "remote.portsAttributes": attributes }
+            ? {
+                "remote.portsAttributes": tc.draw(
+                  gs.sampledFrom<unknown>([attributes, null, "text", [1]]),
+                ),
+              }
             : {}),
         };
         const input = {
@@ -577,13 +581,14 @@ describe("generateDevcontainer properties", () => {
         const ignored = Object.fromEntries(
           hosts.map((host) => [host, { onAutoForward: "ignore" }]),
         );
+        const theirs = settings["remote.portsAttributes"];
+        let merged: unknown = theirs;
+        if (theirs === undefined) merged = ignored;
+        else if (isRecord(theirs)) merged = { ...ignored, ...theirs };
         assert.deepEqual(given, {
           "remote.forwardOnOpen": false,
           ...settings,
-          "remote.portsAttributes": {
-            ...ignored,
-            ...settings["remote.portsAttributes"],
-          },
+          "remote.portsAttributes": merged,
         });
       },
       { testCases: 300 },

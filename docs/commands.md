@@ -582,8 +582,8 @@ Tab completes:
 - every branch, local or on `origin`, for `weka new --from`;
 - file names, where weka has nothing to offer, such as after `--` in `weka exec`, but never for `weka cd` and `weka path`.
 
-A worktree completes by its branch, and by its folder name if you chose it, as with `weka new --name`.
-A folder name that Weka made from the branch is completed only when nothing else matches what you typed.
+A worktree completes by its branch, and also by its folder name when that doesn't come from the branch it has checked out, as with `weka new --name` or after you switch its branch.
+A folder name that Weka made from that branch is completed only when nothing else matches what you typed.
 Completion only reads the repository.
 It doesn't fetch, so a new branch on `origin` appears after your next `git fetch`.
 

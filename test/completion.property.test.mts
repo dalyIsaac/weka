@@ -16,6 +16,7 @@ import { SHELLS } from "../src/completion-scripts.mts";
 import { COMMANDS } from "../src/commands.mts";
 import { run } from "../src/index.mts";
 import { slugify } from "../src/names.mts";
+import { pickSlug } from "../src/worktrees.mts";
 import { branchName } from "./support/generators.mts";
 import { isolatedGitEnv } from "./support/git-env.mts";
 import {
@@ -163,9 +164,12 @@ describe("complete()", () => {
         const worktrees = tc
           .draw(gs.arrays(branchName(), { maxSize: 5 }))
           .map((name, i) => {
-            const alias = tc.draw(gs.booleans());
-            // A folder name that was chosen, or the one weka makes.
-            const slug = alias ? `folder-${i}` : slugify(name);
+            // A folder name that was chosen, or one weka makes, with a hash
+            // when the plain one is taken.
+            const plain = slugify(name);
+            const made = [plain, pickSlug(name, [plain])];
+            const slug = tc.draw(gs.sampledFrom([`folder-${i}`, ...made]));
+            const alias = !made.includes(slug);
             return { name, slug, alias, current: i === 0 };
           });
         const command = tc.draw(gs.sampledFrom([...COMMANDS]));

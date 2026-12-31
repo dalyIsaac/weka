@@ -76,8 +76,8 @@ function worktreeNames(
   }
   const all = [...linked, ...primary];
   const offered = all.filter((w) => !(options.skipCurrent && w.current));
-  // labelOf adds the folder names that were chosen, as with `weka new --name`.
-  // Nobody chose the primary clone's as a worktree's name.
+  // labelOf adds the folder names that don't come from the branch, as with
+  // `weka new --name`. The primary clone's was never a worktree's name.
   const byName = offered
     .flatMap((w) =>
       primary.includes(w) ? [w.name] : [w.name, labelOf(w, all)],

@@ -23,7 +23,7 @@ import {
 } from "../e2e/helpers.mts";
 import { isolatedGitEnv } from "../support/git-env.mts";
 import { screenAfter } from "../support/screen.mts";
-import { inTerminal } from "../support/terminal.mts";
+import { inTerminal, openTerminal } from "../support/terminal.mts";
 import { createRepoTemplate } from "../support/repo-template.mts";
 
 const ENABLED = process.env["WEKA_REAL_CONTAINERS"] === "1";
@@ -209,13 +209,14 @@ describe(
       assert.match(colours.stdout, /xterm-256color truecolor/);
 
       // In a terminal, the name is shown once, and then before each prompt.
-      const terminal = inTerminal(`"${process.execPath}" "${DIST_CLI}" shell`, {
-        cwd: worktree,
-        env: environment(),
-        input: "exit\n",
-      });
-      assert.equal(terminal.status, 0, terminal.stdout);
-      const { screen } = await screenAfter(terminal.stdout, 24, 80);
+      // Typed once the prompt is up: what is typed while weka still checks the
+      // container is echoed among the lines.
+      const shell = openTerminal(worktree, ["shell"], environment());
+      await shell.waitFor(new RegExp(`/workspaces/${slug}[^\\n]*\\$ `));
+      shell.type("exit\r");
+      const terminal = await shell.exit();
+      assert.equal(terminal.status, 0, terminal.output);
+      const { screen } = await screenAfter(terminal.output, 24, 80);
       assert.ok(screen.includes(` ${slug}`), screen.join("\n"));
       const prompt = screen.filter((line) => line.startsWith(` ${slug}  `));
       assert.ok(prompt.length > 0, screen.join("\n"));

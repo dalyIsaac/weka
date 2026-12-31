@@ -59,7 +59,7 @@ weka
 │   └── --yes                           Don't ask before recreating a running container
 │
 ├── down [<branch or name>]             Stop the dev container
-├── shell [<branch or name>]            Open a shell in the dev container
+├── shell [<branch or name>]            Open a shell in the dev container, starting it if needed
 ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
 ├── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
 ├── env [<branch or name>]              List the environment variables that the dev container gets
@@ -382,10 +382,25 @@ It doesn't remove containers or free their host ports.
 
 ## `weka shell [<branch or name>]`
 
-The container must be running.
-`weka shell` starts the user's login shell in the workspace folder, and falls back to `bash`, then `sh`.
+`weka shell` first [checks the container](#checking-the-container).
+It then starts the user's login shell in the workspace folder, and falls back to `bash`, then `sh`.
 In a terminal, it shows the worktree's [name in its colour](#colours-and-title) at the top, or without colour when `NO_COLOR` is set.
 With `sh`, or another shell that `weka up` didn't set up, the name is printed once.
+
+### Checking the container
+
+`weka shell` and `weka code` create or start the container when it isn't running, as [`weka up`](#weka-up-branch-or-name) does.
+They also build its images, using the cache, to find out whether the [configuration or an image changed](#image-and-container).
+When one did, or a stopped container's setup didn't finish, they recreate it.
+They ask first when other processes could be running in it.
+If you answer no, they open the container that was kept.
+When there is no one to ask, because stdin isn't a terminal, they keep it and warn.
+
+A running container that is up to date is left as it is, so its lifecycle commands don't run again.
+Changes to the `cli`, git and harness settings alone don't recreate it, so run `weka up` to apply them.
+A running container whose setup didn't finish, and that is otherwise up to date, is opened with a warning, because another terminal may still be setting it up.
+`initializeCommand` does run, because the build may need it.
+Neither command pulls newer base images, so use `weka up --rebuild` for that.
 
 ### Shell history
 
@@ -432,8 +447,7 @@ Either let [`weka setup`](#your-shell) fix that, or quote every `--`, as in `wek
 
 ## `weka code [<branch or name>]`
 
-If the container is already running, `weka code` doesn't apply changes to `weka.json`.
-Run [`weka up`](#weka-up-branch-or-name) first to apply them.
+`weka code` first [checks the container](#checking-the-container), and then opens it in VS Code.
 See [colours and title](#colours-and-title) for the colour of the window.
 
 Closing the window leaves the container running, until you run [`weka down`](#weka-down-branch-or-name).

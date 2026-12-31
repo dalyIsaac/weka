@@ -29,11 +29,11 @@ import { logo } from "./logo.mts";
 import { askForMissing, type Prompter } from "./missing.mts";
 import { installSchema } from "./schema.mts";
 import {
-  codeWorktree,
+  codeCommand,
   execWorktree,
   runHarness,
   upCommand,
-  shellWorktree,
+  shellCommand,
 } from "./session-commands.mts";
 import { primaryCloneRoot, setup } from "./setup.mts";
 import { DEFAULT_INTERVAL_MINUTES, checkPrimaryClone } from "./update.mts";
@@ -180,12 +180,12 @@ export const COMMANDS: readonly Command[] = [
     name: "shell",
     aliases: [],
     args: BRANCH,
-    summary: "Open a shell in the dev container",
+    summary: "Open a shell in the dev container, starting it if needed",
     maxPositionals: 1,
     flags: {},
     passthrough: false,
     refreshesSchema: false,
-    handler: shellWorktree,
+    handler: shellCommand,
   },
   {
     name: "exec",
@@ -208,7 +208,7 @@ export const COMMANDS: readonly Command[] = [
     flags: {},
     passthrough: false,
     refreshesSchema: false,
-    handler: codeWorktree,
+    handler: codeCommand,
   },
   {
     name: "env",

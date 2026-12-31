@@ -367,6 +367,25 @@ function writeGenerated(worktree: string, generated: Generated): void {
   }
 }
 
+/** Returns a function that puts the files of writeGenerated back as they are now. */
+function keepGenerated(worktree: string, { gitFiles }: Generated): () => void {
+  const dir = join(worktree, DEVCONTAINER_DIR);
+  const files = [
+    join(dir, DEVCONTAINER_FILE),
+    join(dir, COMPOSE_OVERRIDE_FILE),
+    ...gitFiles.map((file) => file.path),
+  ].map((path) => ({
+    path,
+    content: existsSync(path) ? readFileSync(path) : undefined,
+  }));
+  return () => {
+    for (const { path, content } of files) {
+      if (content === undefined) rmSync(path, { force: true });
+      else writeFileSync(path, content);
+    }
+  };
+}
+
 /** The dev container CLI's own explanation, from the JSON it prints on stdout. */
 function cliError(command: string, result: ExecResult): Error {
   let detail: string | undefined;
@@ -1025,6 +1044,29 @@ function prepareLabel(
   ])}.${configHash(contents)}`;
 }
 
+/**
+ * Whether `weka shell` and `weka code` leave the container as it is: it is up to
+ * date. One that is running with its setup unfinished gets a warning, not an offer
+ * to recreate it, because another terminal may be setting it up right now.
+ */
+function leftAlone(
+  onlyIfNeeded: boolean,
+  current: Current | undefined,
+  label: string,
+  { label: name }: Entry,
+  warn: (text: string) => void,
+): boolean {
+  if (!onlyIfNeeded || current === undefined) return false;
+  const { action } = decideUp({ ...current, unfinished: false }, label, false);
+  if (action !== "none") return false;
+  if (current.unfinished) {
+    warn(
+      `the dev container for ${name} may be only partly set up. If nothing is setting it up, run 'weka up'.`,
+    );
+  }
+  return true;
+}
+
 /** Asks whether to recreate a running container. After a no, returns what to say about the one that stays. */
 async function askToRecreate(
   context: Context,
@@ -1039,13 +1081,14 @@ async function askToRecreate(
   if (await askYesNo(context, "", question)) return undefined;
 
   const what = `the dev container for ${entry.label}`;
+  const left = current.running ? "was left running" : "was kept";
   const now = decideUp({ ...current, unfinished: false }, given.label, false);
   if (now.action === "recreate") {
-    return `${what} is out of date, and was left running`;
+    return `${what} is out of date, and ${left}`;
   }
   return current.unfinished
-    ? `${what} may be only partly set up, and was left running`
-    : `${what} wasn't rebuilt, and was left running`;
+    ? `${what} may be only partly set up, and ${left}`
+    : `${what} wasn't rebuilt, and ${left}`;
 }
 
 /** Removes the container that a new one replaces. */
@@ -1111,10 +1154,16 @@ function upSummary(
   return `${summary}\n${lines.join("")}`;
 }
 
+/**
+ * What `weka up` does, and returns what it prints. With `onlyIfNeeded`, a running
+ * container that is up to date is left alone. Returns "" when the container is
+ * left as it was.
+ */
 export async function up(
   parsed: Parsed,
   context: Context,
   warn: (text: string) => void,
+  { onlyIfNeeded = false } = {},
 ): Promise<string> {
   const rebuild = parsed.flags.includes("--rebuild");
   const target = findTarget(context, parsed);
@@ -1187,6 +1236,7 @@ export async function up(
     remoteEnv: remoteEnv({}),
     env: { ...entries, remoteEnv: {} },
   });
+  const restoreGenerated = keepGenerated(worktree, generated);
   writeGenerated(worktree, generated);
 
   const label = prepareLabel(generated, declared, {
@@ -1224,16 +1274,21 @@ export async function up(
     }),
   );
 
+  if (leftAlone(onlyIfNeeded, current, label, entry, warn)) return "";
+
   if (decision.action === "recreate") {
-    const running = containers.all.some((c) => c.running);
-    if (running && !parsed.flags.includes("--yes")) {
-      const { reason } = decision;
-      const given = { reason, label, compose };
-      const kept = await askToRecreate(context, entry, current!, given);
-      if (kept !== undefined) {
-        warn(kept);
-        return "";
-      }
+    const { reason } = decision;
+    const asks =
+      containers.all.some((c) => c.running) && !parsed.flags.includes("--yes");
+    const given = { reason, label, compose };
+    const kept = asks
+      ? await askToRecreate(context, entry, current!, given)
+      : undefined;
+    if (kept !== undefined) {
+      // What runs in the kept container goes by the files it was made with.
+      restoreGenerated();
+      warn(kept);
+      return "";
     }
     removeReplaced(containers, worktree, compose);
   }

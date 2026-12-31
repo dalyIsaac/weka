@@ -383,13 +383,11 @@ describe("weka exec and shell", () => {
       fx.calls("devcontainer").filter((args) => args[0] === "exec").length;
     const refused = (pattern: RegExp, fake = {}): void => {
       const execsBefore = execs();
-      for (const args of [["exec", "--", "x"], ["shell"]]) {
-        const result = fx.weka(args, { fake });
-        assert.equal(result.status, 1);
-        assert.equal(result.stdout, "");
-        assert.ok(result.stderr.startsWith(`weka ${args[0]}: `));
-        assert.match(result.stderr, pattern);
-      }
+      const result = fx.weka(["exec", "--", "x"], { fake });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      assert.ok(result.stderr.startsWith("weka exec: "));
+      assert.match(result.stderr, pattern);
       assert.equal(execs(), execsBefore);
     };
     refused(/feat\/one has no dev container.*'weka up feat\/one'/);
@@ -397,6 +395,61 @@ describe("weka exec and shell", () => {
     fx.ok(["down"]);
     refused(/feat\/one isn't running.*'weka up feat\/one'/);
     refused(/container engine isn't running/, { WEKA_FAKE_DOCKER_DOWN: "1" });
+  });
+
+  it("leave exec to refuse, and shell to start, when nothing is running", () => {
+    const fx = fixture();
+    const created = fx.ok(["shell"], {
+      fake: behaviour({ stdout: "in the shell\n" }),
+    });
+    assert.equal(created.stdout, "in the shell\n");
+    assert.match(created.stderr, /isn't running, so weka is starting it/);
+    assert.match(created.stderr, /Created the dev container for feat\/one\./);
+  });
+
+  it("shell and code recreate a stale stopped container", () => {
+    for (const command of ["shell", "code"]) {
+      const fx = fixture();
+      fx.ok(["up"]);
+      fx.ok(["down"]);
+      const id = fx.fake.state().containers[0]?.id;
+      writeText(
+        join(fx.worktree, "weka.json"),
+        JSON.stringify({
+          ...CONFIG,
+          devcontainer: { ...CONFIG.devcontainer, remoteUser: "a" },
+        }),
+      );
+      const result = fx.ok([command]);
+      assert.match(
+        result.stdout + result.stderr,
+        /Recreated .* because the configuration changed\./,
+      );
+      assert.notEqual(fx.fake.state().containers[0]?.id, id);
+    }
+  });
+
+  it("shell and code keep a stale running container when no one can answer", () => {
+    const fx = fixture();
+    fx.ok(["up"]);
+    const file = join(fx.worktree, ".devcontainer", "devcontainer.json");
+    const made = readText(file);
+    const id = fx.fake.state().containers[0]?.id;
+    writeText(
+      join(fx.worktree, "weka.json"),
+      JSON.stringify({
+        ...CONFIG,
+        devcontainer: { ...CONFIG.devcontainer, remoteUser: "a" },
+      }),
+    );
+    for (const command of ["shell", "code"]) {
+      // The input is the shell's, so it can't answer.
+      const result = fx.ok([command], { input: "y\n" });
+      assert.match(result.stderr, /is out of date, and was left running/);
+      assert.doesNotMatch(result.stderr, /\[y\/N\]/);
+      assert.equal(fx.fake.state().containers[0]?.id, id);
+      assert.equal(readText(file), made);
+    }
   });
 
   it("exec passes everything after -- to the container unchanged", () => {
@@ -727,7 +780,7 @@ esac
     compose("2");
     const result = fx.weka(["up", "--code"]);
     assert.equal(result.status, 1);
-    assert.equal(result.stderr.match(/was left running/g)?.length, 1);
+    assert.equal(result.stderr.match(/is out of date, and/g)?.length, 1);
     assert.match(result.stderr, /didn't open VS Code, because/);
     assert.deepEqual(fx.calls("code"), []);
     const shell = fx.weka(["up", "--shell"]);
@@ -833,8 +886,7 @@ esac
     assert.match(failed.stderr, /weka code: code failed: exit code 1/);
 
     rmSync(join(fx.worktree, ".devcontainer", "devcontainer.json"));
-    const unreadable = fx.weka(["code"]);
-    assert.equal(unreadable.status, 1);
-    assert.match(unreadable.stderr, /can't read .*devcontainer\.json/);
+    // The check writes it again.
+    fx.ok(["code"]);
   });
 });

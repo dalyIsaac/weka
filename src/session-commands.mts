@@ -213,21 +213,38 @@ function workspaceFolder(worktree: string): string {
   return folder;
 }
 
-/** Starts the target's container if it isn't running. Returns it, and what `weka up` printed. */
+/**
+ * Starts the target's container if it isn't running. With `checkStale`, also
+ * recreates one that is out of date, asking first when a person can answer.
+ * Returns the container, and what `weka up` printed if it did anything.
+ */
 async function ensureRunning(
   target: Target,
   parsed: Parsed,
   context: Context,
   warn: (text: string) => void,
+  { checkStale = false } = {},
 ): Promise<{ container: Container; started: string | undefined }> {
   const { label } = target.entry;
   const before = ownContainer(target);
-  if (before?.running) return { container: before, started: undefined };
-  // Written now, because starting it can take minutes and shows its own output.
-  process.stderr.write(
-    `The dev container for ${label} isn't running, so weka is starting it.\n`,
+  if (before?.running && !checkStale) {
+    return { container: before, started: undefined };
+  }
+  if (!before?.running) {
+    // Written now, because starting it can take minutes and shows its own output.
+    process.stderr.write(
+      `The dev container for ${label} isn't running, so weka is starting it.\n`,
+    );
+  }
+  // Without a person, stdin belongs to the shell, so nothing may read it.
+  const asks = context.interactive === true || context.confirm !== undefined;
+  const output = await up(
+    { ...parsed, flags: [] },
+    checkStale && !asks ? { ...context, confirm: () => false } : context,
+    warn,
+    { onlyIfNeeded: checkStale },
   );
-  const started = await up({ ...parsed, flags: [] }, context, warn);
+  const started = output === "" ? undefined : output;
   const container = ownContainer(target);
   if (container?.running !== true) {
     throw new Error(`the dev container for ${label} isn't running`);
@@ -322,9 +339,11 @@ export function requireCode(): void {
   }
 }
 
+/** Opens the target in VS Code. `checkStale` is as for ensureRunning. */
 export async function codeWorktree(
   parsed: Parsed,
   context: Context,
+  { checkStale = false } = {},
 ): Promise<RunResult> {
   let warnings = "";
   const warn = (text: string): void => {
@@ -339,6 +358,7 @@ export async function codeWorktree(
       parsed,
       context,
       warn,
+      { checkStale },
     );
     const { config } = loadTarget(entry, context);
     const session = sessionFor(config, entry.path);
@@ -377,6 +397,32 @@ export async function codeWorktree(
   } catch (error) {
     return failure("code", error, warnings);
   }
+}
+
+/** `weka code`, which first recreates a dev container that is out of date. */
+export function codeCommand(
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
+  return codeWorktree(parsed, context, { checkStale: true });
+}
+
+/** `weka shell`, which first starts or recreates the dev container as needed. */
+export async function shellCommand(
+  parsed: Parsed,
+  context: Context,
+): Promise<RunResult> {
+  try {
+    const target = openTarget(context, parsed);
+    const { started } = await ensureRunning(target, parsed, context, warnNow, {
+      checkStale: true,
+    });
+    // Not on stdout, which is the shell's own.
+    if (started !== undefined) process.stderr.write(started);
+  } catch (error) {
+    return failure("shell", error);
+  }
+  return shellWorktree(parsed, context);
 }
 
 /** `weka code` for a dev container that `weka up` has started. */

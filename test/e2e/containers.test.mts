@@ -1011,7 +1011,7 @@ describe("weka up and down", { concurrency: 4 }, () => {
     const removable = await fx.ok(["__complete", "rm", ""]);
     assert.doesNotMatch(removable.stdout, /^main$/m);
 
-    const none = await fx.weka(["shell"], inPrimary);
+    const none = await fx.weka(["exec", "--", "x"], inPrimary);
     assert.match(none.stderr, /Create it with 'weka up' in the primary clone/);
 
     const own = generatedPath(fx.primary);

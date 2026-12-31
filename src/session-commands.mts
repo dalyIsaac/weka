@@ -214,6 +214,28 @@ function workspaceFolder(worktree: string): string {
 }
 
 /**
+ * Warns and returns when the check of a running container fails and nothing has
+ * replaced it, so it can still be opened. Otherwise, and when `--rebuild` asked
+ * for a new one, throws `error`.
+ */
+function openUnchecked(
+  target: Target,
+  before: Container | undefined,
+  parsed: Parsed,
+  error: unknown,
+  warn: (text: string) => void,
+): { container: Container; started: undefined } {
+  if (!before?.running || parsed.flags.includes("--rebuild")) throw error;
+  const now = ownContainer(target);
+  if (now?.id !== before.id || !now.running) throw error;
+  const reason = error instanceof Error ? error.message : String(error);
+  warn(
+    `couldn't check whether the dev container for ${target.entry.label} is up to date, so it is opened as it is: ${reason}`,
+  );
+  return { container: now, started: undefined };
+}
+
+/**
  * Starts the target's container if it isn't running. With `checkStale`, also
  * recreates one that is out of date, asking first when a person can answer, and
  * takes `--rebuild` and `--yes` as `weka up` does.
@@ -239,12 +261,18 @@ async function ensureRunning(
   }
   // Without a person, stdin belongs to the shell, so nothing may read it.
   const asks = context.interactive === true || context.confirm !== undefined;
-  const output = await up(
-    { ...parsed, flags: checkStale ? parsed.flags : [] },
-    checkStale && !asks ? { ...context, confirm: () => false } : context,
-    warn,
-    { onlyIfNeeded: checkStale },
-  );
+  let output: string;
+  try {
+    output = await up(
+      { ...parsed, flags: checkStale ? parsed.flags : [] },
+      checkStale && !asks ? { ...context, confirm: () => false } : context,
+      warn,
+      { onlyIfNeeded: checkStale },
+    );
+  } catch (error) {
+    // Only a check can get here with a running container.
+    return openUnchecked(target, before, parsed, error, warn);
+  }
   const started = output === "" ? undefined : output;
   const container = ownContainer(target);
   if (container?.running !== true) {

@@ -1072,6 +1072,19 @@ function leftAlone(
   return true;
 }
 
+/** prepareLabel, which puts the generated files back when it fails: `weka shell` and `weka code` may then open the container made with them. */
+function labelOrRestore(
+  restore: () => void,
+  ...args: Parameters<typeof prepareLabel>
+): string {
+  try {
+    return prepareLabel(...args);
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}
+
 /** Asks whether to recreate a running container. After a no, returns what to say about the one that stays. */
 async function askToRecreate(
   context: Context,
@@ -1244,7 +1257,7 @@ export async function up(
   const restoreGenerated = keepGenerated(worktree, generated);
   writeGenerated(worktree, generated);
 
-  const label = prepareLabel(generated, declared, {
+  const label = labelOrRestore(restoreGenerated, generated, declared, {
     worktree,
     devcontainer,
     composeFiles: userComposeFiles && [

@@ -470,6 +470,36 @@ describe("weka exec and shell", () => {
     }
   });
 
+  it("shell and code open the running container when the check fails", () => {
+    const fx = fixture();
+    writeText(
+      join(fx.worktree, "weka.json"),
+      JSON.stringify({
+        ...CONFIG,
+        devcontainer: { build: { dockerfile: "../Dockerfile" } },
+      }),
+    );
+    writeText(join(fx.worktree, "Dockerfile"), "FROM a:1\n");
+    fx.ok(["up"]);
+    const file = join(fx.worktree, ".devcontainer", "devcontainer.json");
+    const made = readText(file);
+    const id = fx.fake.state().containers[0]?.id;
+    const fake = { WEKA_FAKE_FAIL: "devcontainer:build" };
+    for (const command of ["shell", "code"]) {
+      const result = fx.ok([command], { fake });
+      assert.match(
+        result.stderr,
+        /warning: couldn't check whether .*feat\/one/,
+      );
+      assert.equal(readText(file), made);
+      const forced = fx.weka([command, "--rebuild"], { fake });
+      assert.equal(forced.status, 1);
+    }
+    assert.equal(fx.fake.state().containers[0]?.id, id);
+    fx.ok(["down"]);
+    assert.equal(fx.weka(["shell"], { fake }).status, 1);
+  });
+
   it("exec passes everything after -- to the container unchanged", () => {
     const fx = fixture();
     fx.ok(["up"]);

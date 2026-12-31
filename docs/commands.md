@@ -421,6 +421,9 @@ Neither command pulls newer base images unless you pass `--rebuild`, which recre
 weka shell --rebuild --yes
 ```
 
+If the check fails, for example because a Dockerfile doesn't build or `initializeCommand` fails, they warn and open the running container as it is.
+They stop with the error when the container wasn't running, when you passed `--rebuild`, or when the failure came after the old container was removed.
+
 ### Shell history
 
 bash, zsh and fish keep their history in a folder on your machine, so it outlives the container.

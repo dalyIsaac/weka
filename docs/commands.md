@@ -28,7 +28,8 @@ weka
 ├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
 │   ├── --from <branch>                 Create the branch from this one, instead of from the default branch
 │   ├── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
-│   └── --code                          Open it in VS Code once its dev container has started
+│   ├── --code                          Open it in VS Code once its dev container has started
+│   └── --shell                         Open a shell in the dev container once it has started
 │
 ├── ls                                  List worktrees, with their dev containers and ports (alias list)
 ├── cd [<branch or name>]               Change to a worktree's folder (needs a shell function)
@@ -59,9 +60,13 @@ weka
 │   └── --yes                           Don't ask before recreating a running container
 │
 ├── down [<branch or name>]             Stop the dev container
-├── shell [<branch or name>]            Open a shell in the dev container
+├── shell [<branch or name>]            Open a shell in the dev container, starting it if needed
+│   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
+│   └── --yes                           Don't ask before recreating a running container
 ├── exec [<branch or name>] -- <cmd>    Run a command in the dev container
 ├── code [<branch or name>]             Open the worktree's dev container in VS Code, starting it if needed
+│   ├── --rebuild                       Recreate the container even if nothing changed, and pull a newer base image
+│   └── --yes                           Don't ask before recreating a running container
 ├── env [<branch or name>]              List the environment variables that the dev container gets
 │   └── --reveal                        Show the values that come from the host, instead of ********
 └── claude [<branch or name>] [-- <args>]  Run Claude Code, or another harness by its name, starting the container if needed
@@ -126,6 +131,15 @@ weka new my-branch --code
 
 Without VS Code's `code` command on `PATH`, `weka new --code` fails before it creates anything.
 If VS Code fails to open, the worktree and its running dev container are kept, so run `weka code` to try again.
+
+`--shell` opens a shell in the dev container once it has started, as [`weka shell`](#weka-shell-branch-or-name) does, and `weka new` exits with the shell's exit code:
+
+```sh
+weka new my-branch --shell
+```
+
+With `--code` too, VS Code opens first.
+If it fails to open, no shell opens.
 
 When the dev container has started, `weka new` lists commands to run next.
 They include one for each [harness](harnesses.md) in the new worktree's `weka.json`, and `weka claude`, which is built in.
@@ -256,6 +270,7 @@ If it fails to open, no shell opens.
 ### initializeCommand
 
 `initializeCommand` runs on your machine **twice** on each `weka up`: once by Weka, before it builds anything, and once by the dev container CLI.
+[`weka shell` and `weka code`](#checking-the-container) run it too, even when the container is already running.
 Make it safe to repeat.
 If it fails, `weka up` stops.
 
@@ -265,7 +280,7 @@ Weka replaces `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`, `${l
 
 ### Generated files
 
-`weka up` writes these files in the worktree or primary clone, and overwrites any edits to them:
+`weka up`, `weka shell` and `weka code` write these files in the worktree or primary clone, and overwrite any edits to them:
 
 - `.devcontainer/devcontainer.json`
 - `.devcontainer/weka.compose.override.yml`, for a Compose config
@@ -382,10 +397,33 @@ It doesn't remove containers or free their host ports.
 
 ## `weka shell [<branch or name>]`
 
-The container must be running.
-`weka shell` starts the user's login shell in the workspace folder, and falls back to `bash`, then `sh`.
+`weka shell` first [checks the container](#checking-the-container).
+It then starts the user's login shell in the workspace folder, and falls back to `bash`, then `sh`.
 In a terminal, it shows the worktree's [name in its colour](#colours-and-title) at the top, or without colour when `NO_COLOR` is set.
 With `sh`, or another shell that `weka up` didn't set up, the name is printed once.
+
+### Checking the container
+
+`weka shell` and `weka code` create or start the container when it isn't running, as [`weka up`](#weka-up-branch-or-name) does.
+They also build its images, using the cache, to find out whether the [configuration or an image changed](#image-and-container).
+When one did, or a stopped container's setup didn't finish, they recreate it.
+They ask first when other processes could be running in it.
+If you answer no, they open the container that was kept, or fail when that one is stopped.
+When there is no one to ask, because stdin isn't a terminal, they keep it and warn.
+
+A running container that is up to date is left as it is, so its lifecycle commands don't run again.
+Changes to the `cli`, git and harness settings alone don't recreate it, so run `weka up` to apply them.
+A running container whose setup didn't finish, and that is otherwise up to date, is opened with a warning, because another terminal may still be setting it up.
+`initializeCommand` does run, because the build may need it.
+Neither command pulls newer base images unless you pass `--rebuild`, which recreates the container as `weka up --rebuild` does.
+`--yes` recreates a running container without asking, also when there is no one to ask:
+
+```sh
+weka shell --rebuild --yes
+```
+
+If the check fails, for example because a Dockerfile doesn't build or `initializeCommand` fails, they warn and open the running container as it is.
+They stop with the error when the container wasn't running, when you passed `--rebuild`, or when the failure came after the old container was removed.
 
 ### Shell history
 
@@ -432,8 +470,7 @@ Either let [`weka setup`](#your-shell) fix that, or quote every `--`, as in `wek
 
 ## `weka code [<branch or name>]`
 
-If the container is already running, `weka code` doesn't apply changes to `weka.json`.
-Run [`weka up`](#weka-up-branch-or-name) first to apply them.
+`weka code` first [checks the container](#checking-the-container), and then opens it in VS Code.
 See [colours and title](#colours-and-title) for the colour of the window.
 
 Closing the window leaves the container running, until you run [`weka down`](#weka-down-branch-or-name).

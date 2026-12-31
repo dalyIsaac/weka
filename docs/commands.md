@@ -28,7 +28,8 @@ weka
 ├── new <branch or name>                Create a worktree from a branch, or from the default branch, and start its dev container
 │   ├── --from <branch>                 Create the branch from this one, instead of from the default branch
 │   ├── --name <name>                   Name the worktree's folder and dev container this, instead of after the branch
-│   └── --code                          Open it in VS Code once its dev container has started
+│   ├── --code                          Open it in VS Code once its dev container has started
+│   └── --shell                         Open a shell in the dev container once it has started
 │
 ├── ls                                  List worktrees, with their dev containers and ports (alias list)
 ├── cd [<branch or name>]               Change to a worktree's folder (needs a shell function)
@@ -126,6 +127,15 @@ weka new my-branch --code
 
 Without VS Code's `code` command on `PATH`, `weka new --code` fails before it creates anything.
 If VS Code fails to open, the worktree and its running dev container are kept, so run `weka code` to try again.
+
+`--shell` opens a shell in the dev container once it has started, as [`weka shell`](#weka-shell-branch-or-name) does, and `weka new` exits with the shell's exit code:
+
+```sh
+weka new my-branch --shell
+```
+
+With `--code` too, VS Code opens first.
+If it fails to open, no shell opens.
 
 When the dev container has started, `weka new` lists commands to run next.
 They include one for each [harness](harnesses.md) in the new worktree's `weka.json`, and `weka claude`, which is built in.

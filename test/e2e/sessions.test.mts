@@ -801,6 +801,19 @@ esac
     assert.doesNotMatch(result.stdout, /weka code two/);
   });
 
+  it("opens a shell in a new worktree with weka new --shell", () => {
+    const fx = fixture();
+    const result = fx.weka(["new", "two", "--code", "--shell"], {
+      cwd: fx.primary,
+      fake: behaviour({ status: 3, stdout: "in the shell\n" }),
+    });
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stdout, /\nOpened two in VS Code\.\n/);
+    assert.match(result.stdout, /\nin the shell\n$/);
+    assert.doesNotMatch(result.stdout, /weka (shell|code) two/);
+    assert.equal(fx.calls("code").length, 1);
+  });
+
   it("keeps the new worktree when weka new --code can't open it", () => {
     const fx = fixture();
     const result = fx.weka(["new", "two", "--code"], {

@@ -129,6 +129,7 @@ export const COMMANDS: readonly Command[] = [
     maxPositionals: 1,
     flags: {
       "--code": "Open it in VS Code once its dev container has started",
+      "--shell": "Open a shell in the dev container once it has started",
     },
     valueFlags: {
       "--from": {

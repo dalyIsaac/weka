@@ -445,7 +445,7 @@ async function codeAfterUp(
 }
 
 /** `weka shell` for a dev container that `weka up` has started, once `before` is printed. */
-function shellAfterUp(
+export function shellAfterUp(
   parsed: Parsed,
   context: Context,
   before: RunResult,

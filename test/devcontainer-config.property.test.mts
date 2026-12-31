@@ -540,6 +540,61 @@ describe("generateDevcontainer properties", () => {
     );
   });
 
+  it("keeps VS Code off every host port, and leaves the user's own settings to them", () => {
+    hegel.test(
+      (tc) => {
+        const base = drawInput(tc);
+        const hosts = Object.values(base.ports).map(({ host }) => String(host));
+        const attributes = Object.fromEntries(
+          tc
+            .draw(
+              gs.arrays(gs.sampledFrom([...hosts, "3000", "8000-9000"]), {
+                maxSize: 3,
+              }),
+            )
+            .map((key) => [key, { onAutoForward: "notify" }]),
+        );
+        const settings = {
+          ...(tc.draw(gs.booleans()) ? { "editor.tabSize": 2 } : {}),
+          ...(tc.draw(gs.booleans()) ? { "remote.forwardOnOpen": true } : {}),
+          ...(tc.draw(gs.booleans())
+            ? {
+                "remote.portsAttributes": tc.draw(
+                  gs.sampledFrom<unknown>([attributes, null, "text", [1]]),
+                ),
+              }
+            : {}),
+        };
+        const input = {
+          ...base,
+          devcontainer: {
+            ...record(base.devcontainer),
+            customizations: { vscode: { settings } },
+          },
+        };
+        const out = generateDevcontainer(input).devcontainer;
+        const given = coloursAt(out, ["customizations", "vscode", "settings"]);
+        if (hosts.length === 0) {
+          assert.deepEqual(given, settings);
+          return;
+        }
+        const ignored = Object.fromEntries(
+          hosts.map((host) => [host, { onAutoForward: "ignore" }]),
+        );
+        const theirs = settings["remote.portsAttributes"];
+        let merged: unknown = theirs;
+        if (theirs === undefined) merged = ignored;
+        else if (isRecord(theirs)) merged = { ...ignored, ...theirs };
+        assert.deepEqual(given, {
+          "remote.forwardOnOpen": false,
+          ...settings,
+          "remote.portsAttributes": merged,
+        });
+      },
+      { testCases: 300 },
+    );
+  });
+
   it("adds only the user namespace for Podman, and the SELinux option to a Compose service", () => {
     hegel.test(
       (tc) => {

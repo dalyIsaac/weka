@@ -290,6 +290,31 @@ Add both to `.gitignore`, and don't edit them: `weka up` overwrites them, and re
 
 If you already have a `devcontainer.json`, move its contents into `weka.json` and delete it.
 
+### VS Code and ports
+
+When there are [`ports`](#ports), `weka up` adds two settings to `customizations.vscode.settings`.
+Without them, VS Code takes a host port that a program prints for a port in the container, and forwards it to an address where nothing listens.
+
+- `remote.portsAttributes` ignores each host port, so VS Code doesn't forward it when a program prints it.
+- `remote.forwardOnOpen` is `false`, so following a link in the terminal or the debug console opens the address as written.
+
+The settings in your `weka.json` win.
+These two override your VS Code user settings, so change them in `weka.json`.
+
+With `forwardOnOpen` off, `localhost:<container port>` also opens as written.
+So it no longer works for a port in `ports`, which VS Code would otherwise open on its host port.
+Use the host port in links, `localhost:$WEKA_HOST_PORT_<NAME>`.
+
+A port that isn't in `ports` opens only when VS Code already forwards it to the same number on your machine.
+If VS Code forwarded it to another number, the link can reach another worktree's server, or nothing.
+Add such a port to `ports`, and use its host port in links.
+To keep container port links instead, set `remote.forwardOnOpen` to `true` in `weka.json`, but then host port links open a dead address.
+
+A container with `ports` that an older Weka made is out of date, so `weka up` recreates it, and asks first if it's running.
+
+Programs that open the browser themselves, through `$BROWSER`, still go to the dead address, because VS Code has no setting for that.
+Open the address yourself instead.
+
 ### VS Code colours
 
 `weka up` adds the worktree's [colour](commands.md#colours-and-title) to `customizations.vscode.settings["workbench.colorCustomizations"]`, for the title bar, the activity bar and the status bar.

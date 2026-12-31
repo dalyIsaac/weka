@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import { exec } from "./exec.mts";
 import { listWorktrees } from "./git.mts";
 import { resolveName } from "./names.mts";
+import { labelOf } from "./worktrees.mts";
 
 import type { Command } from "./commands.mts";
 
@@ -75,11 +76,15 @@ function worktreeNames(
   }
   const all = [...linked, ...primary];
   const offered = all.filter((w) => !(options.skipCurrent && w.current));
+  // labelOf adds the folder names that don't come from the branch, as with
+  // `weka new --name`. The primary clone's was never a worktree's name.
   const byName = offered
-    .map((w) => w.name)
+    .flatMap((w) =>
+      primary.includes(w) ? [w.name] : [w.name, labelOf(w, all)],
+    )
     .filter((name) => name.startsWith(prefix));
   if (byName.length > 0) return byName;
-  // Folder names work too, but would only repeat the branches in a full list.
+  // Those that weka made work too, but would only repeat the branches.
   return offered
     .filter((w) => w.slug.startsWith(prefix) && resolveName(w.slug, all) === w)
     .map((w) => w.slug);
